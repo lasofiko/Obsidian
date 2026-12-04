@@ -10,7 +10,11 @@ from backend.processing import process_queue
 
 
 def process():
-    logging.info("Результат прохода: %s", process_queue())
+    logging.info("Начало прохода worker, источник %s", os.getenv("TENDER_SOURCE", "manifest"))
+    result = process_queue()
+    logging.info("Итог прохода %s: state=%s processed=%s published=%s errors=%s",
+                 result.get("id"), result["state"], result.get("processed", 0),
+                 result.get("published", 0), len(result.get("errors", [])))
 
 
 def main():
@@ -20,7 +24,8 @@ def main():
     stop = Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
     scheduler = BackgroundScheduler(timezone="UTC")
     scheduler.add_job(process, "interval", seconds=interval, max_instances=1,
                       coalesce=True, next_run_time=datetime.now(timezone.utc))

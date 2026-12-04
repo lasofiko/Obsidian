@@ -14,49 +14,73 @@ FactScope собирает сведения из открытых источни
 
 Конструктор пока работает на демонстрационных данных. Отдельный режим `api` показывает подтверждённые события из backend. Сбор закупок подключён через список протоколов или ГосПлан. Проверка живого потока и дополнительные типы сигналов находятся в разработке.
 
-## Запуск
+## Первый запуск
 
-Понадобятся Docker и Docker Compose. Все команды выполняются из корня проекта.
+Нужны Docker Engine с Compose v2.24+ на Linux или Docker Desktop на macOS. На хосте для команд `make test` и `make demo` нужны Make и Python 3.9+, для `make smoke` — curl. Приложение и pytest используют Python 3.12 из общего образа.
 
-```bash
-cp -n .env.example .env
-docker compose -p factscope up -d --build api frontend
+1. Из корня репозитория выполните `cp -n .env.example .env`. Для нового стенда задайте в локальном `.env` случайный `POSTGRES_PASSWORD`. Для существующего стенда сохраните его имя Compose-проекта, имя БД, пользователя и действующий пароль.
+2. Запустите **`docker compose up -d --build --wait`**. Эквивалентная команда — `make up`.
+3. Откройте [интерфейс](http://localhost:8501), [Swagger](http://localhost:8000/docs) или [проверку API и БД](http://localhost:8000/health). Статус последнего прохода доступен через [API](http://localhost:8000/api/pipeline/status).
+
+PostgreSQL принимает соединения на `db:5432` в сети проекта. После успешного healthcheck сервис migrate выполняет `alembic upgrade head` и печатает текущую ревизию. Успешное завершение открывает запуск API и одного worker. Streamlit ждёт успешного ответа `/health` и читает события по `API_URL=http://api:8000`. Порты приложений опубликованы на loopback. Для ручного применения миграций есть `make migrate`. Планировщик запускается только в worker. Ручной и плановый проходы используют одну блокировку PostgreSQL.
+
+По умолчанию выбран `FACTSCOPE_FRONTEND_MODE=api`. Пустая лента означает отсутствие опубликованных карточек. При недоступности API интерфейс показывает сообщение об ошибке. Для демонстрационного конструктора явно задайте `FACTSCOPE_FRONTEND_MODE=demo` и примените изменение через `docker compose up -d frontend`.
+
+### Настройки источников и модели
+
+| Задача | Настройка |
+| --- | --- |
+| PostgreSQL | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`. Compose передаёт их приложениям как переменные libpq. `PGCONNECT_TIMEOUT` задаёт таймаут libpq для миграций. |
+| Плановые проходы | `POLL_INTERVAL_SECONDS` задаёт период в секундах, `LOG_LEVEL` — уровень журнала worker. |
+| Протоколы | `TENDER_SOURCE=manifest` читает список из образа. Свой список положите в `TENDER_INPUT_DIR` и укажите `TENDER_PROTOCOLS_FILE=/app/tender-input/имя.json`. |
+| ГосПлан | `TENDER_SOURCE=gosplan`. Заказчик, окно поиска, лимиты и путь кеша заданы в `.env.example`. Кеш хранится в томе проекта. |
+| DeepSeek | Заполните `DEEPSEEK_API_KEY`, при необходимости измените `DEEPSEEK_MODEL`. Оставьте `LLM_BASE_URL` пустым. |
+| Совместимый шлюз | Укажите HTTPS-адрес своего провайдера в `LLM_BASE_URL`, его `LLM_MODEL` и `LLM_API_KEY`. Адаптер при выборе шлюза требует его собственный ключ. |
+| Таймауты HTTP | В текущем коде загрузка источника ограничена 20 с на операцию, вызов LLM — 30 с, запрос ленты — 8 с. Эти значения заданы в модулях. |
+
+Настройки обработки получают worker и API, поскольку API поддерживает ручной запуск очереди. После изменения настроек выполните `make up`. При ошибке вызова модели документ остаётся в очереди для следующего прохода. Для живой карточки нужны доступный источник, загруженный реестр и рабочая модель. Для тестов ключи не нужны. Используйте URL документов без встроенных учётных данных, поскольку ссылки входят в публичные карточки.
+
+### Эксплуатация и диагностика
+
+| Действие | Команда |
+| --- | --- |
+| Состояние контейнеров, включая завершившийся migrate | `make ps` |
+| Проверка опубликованных API и Streamlit | `make smoke` |
+| Логи миграций, БД и worker | `docker compose logs --tail=100 db migrate worker` |
+| Все журналы в реальном времени | `make logs` |
+| Перезапуск процессов приложения | `make restart` |
+| Остановка с сохранением томов | `make down` |
+
+При конфликте порта 8000 или 8501 измените `FACTSCOPE_API_PORT` или `FACTSCOPE_UI_PORT` в `.env` и выполните `make up`. Для одновременного запуска второго экземпляра:
+
+```sh
+FACTSCOPE_API_PORT=28000 FACTSCOPE_UI_PORT=28501 docker compose -p factscope-second up -d --build --wait
+docker compose -p factscope-second down
 ```
 
-- Интерфейс: http://localhost:8501
-- API и Swagger: http://localhost:8000/docs
-- Проверка БД: http://localhost:8000/health
+У каждого имени проекта свои сеть, PostgreSQL и кеш ГосПлан. Каталоги исходных архивов и снимков на хосте выбираются отдельно через `TENDER_INPUT_DIR` и `MSP_DATA_DIR`. Для независимых наборов файлов укажите разные каталоги.
 
-Миграции Alembic применяются автоматически перед запуском API.
+Если API не стартовал, начните с `docker compose ps -a` и логов `db migrate`. На исправном стенде migrate имеет статус `Exited (0)`. При ошибке проверьте `docker compose exec db sh -c 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`. Эта команда проверяет готовность сервера. При ошибке аутентификации сверьте реквизиты в `.env` с действующими в сохранённом томе. PostgreSQL использует переменные инициализации только при создании базы. После исправления запустите `make up`. При ошибке доступа к старому кешу ГосПлан проверьте владельца через `docker compose run --rm --no-deps worker ls -ld /app/tender-cache`. Процесс приложения использует UID/GID 10001. Входные файлы должны быть доступны ему для чтения, каталог кеша — для записи. Для уже существующего тома, созданного прежним root-образом, при ошибке прав остановите обработку и выполните `docker compose run --rm --no-deps --user 0 worker chown -R 10001:10001 /app/tender-cache`. Команда относится к штатному тому кеша ГосПлан.
 
-Если порты заняты, можно передать `FACTSCOPE_API_PORT=18000` и `FACTSCOPE_UI_PORT=18501` перед командой запуска. Чтобы открыть ленту реальных событий, задайте `FACTSCOPE_FRONTEND_MODE=api` и перезапустите сервис frontend:
+**Резервная копия PostgreSQL.** `make backup` создаёт дамп текущего проекта в `backups/`, проверяет чтение оглавления через `pg_restore -l` и печатает имя готового файла. Для проверки восстановления используйте новый проект с пустой БД, запустите в нём только `db`, затем выполните:
 
-```bash
-FACTSCOPE_FRONTEND_MODE=api docker compose -p factscope up -d frontend
+```sh
+docker compose -p factscope-restore up -d --wait db
+docker compose -p factscope-restore exec -T db sh -ec 'exec pg_restore --single-transaction --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backups/ИМЯ.dump
 ```
 
-## Проверка MVP
+Сохраняйте архив ФНС и его SQLite-снимок отдельно от дампа PostgreSQL.
 
-Контрольный адаптер использует размеченный фрагмент протокола DEV-01 и запись реестра. Ключ LLM для него не требуется.
+## Тесты и контрольный сценарий
 
-```bash
-docker compose -p factscope run --rm worker python -m backend.registry_demo
-docker compose -p factscope run --rm worker python -m backend.registry_demo
-curl -fsS http://localhost:8000/api/stats
-curl -fsS http://localhost:8000/events
-curl -fsS http://localhost:8000/api/triggers
-curl -fsS 'http://localhost:8000/notifications?after=0'
+```sh
+make test
+make demo
 ```
 
-На пустой базе первый проход создаёт одно событие, один триггер и одно уведомление. Повтор не создаёт дублей. Это проверка backend с контрольным адаптером; штатная обработка через LLM проверяется отдельно.
+`make test` создаёт отдельный Compose-проект с уникальным именем, случайным паролем, базой `factscope_test`, свободными портами и пустым списком внешних источников. Проверка запускает настоящий Alembic, FastAPI, worker и Streamlit, затем pytest для `tests/`, `ml/` и `frontend/`. В тестах PostgreSQL каждая проверка получает временную схему. Для интеграционных тестов скрипт сам включает `FACTSCOPE_TEST_DB=1`. Он проверяет блокировку старта при сбое миграции, повтор DEV-01 через API, сохранность события после пересоздания контейнеров и второй независимый экземпляр. В конце удаляются ресурсы созданных тестовых проектов.
 
-Тесты (включая PostgreSQL):
-
-```bash
-docker compose -p factscope run --rm -e FACTSCOPE_TEST_DB=1 worker python -m pytest -q tests ml frontend
-```
-
-Для ручной проверки отмены и повторной обработки также доступен `backend.demo` со сценариями `verified`, `unverified`, `unavailable` и `cancelled`. Запускайте их на отдельном стенде.
+`make demo` запускает сокращённый вариант на отдельном временном стенде. Контрольный адаптер дважды обрабатывает DEV-01. Ожидается одна карточка компании с ИНН 6163219921, один триггер и одно уведомление. Для ручных проверок также доступны синтетические сценарии `python -m backend.demo verified|unverified|unavailable|cancelled` (передайте одно имя сценария в отдельном тестовом стенде).
 
 ## Обработка реального протокола
 
@@ -72,16 +96,16 @@ docker compose -p factscope run --rm -e FACTSCOPE_TEST_DB=1 worker python -m pyt
 
 ## Загрузка полного реестра МСП и сбор закупок
 
-Готовый локальный снимок ФНС `data/processed/msp.sqlite3` импортируется через
-существующий репозиторий PostgreSQL. Чтобы заново создать снимок из ZIP ФНС,
-запусти `python3 -m collectors.fns import ПУТЬ_К_ZIP`. Можно указать другой каталог
-со снимком через `MSP_DATA_DIR`.
+Скачайте актуальную полную ZIP-выгрузку «Единый реестр субъектов малого и среднего предпринимательства» из открытых данных ФНС. Сохраните оригинальное имя файла в `data/raw/`. ZIP и готовый SQLite остаются на хосте при пересборке. Выделите место для архива, предыдущего и нового снимков, индексов и PostgreSQL. Загрузка запускается отдельно от старта приложения.
 
 ```sh
-docker compose -p factscope run --build --rm import-companies
-TENDER_SOURCE=gosplan docker compose -p factscope up -d --build worker
-docker compose -p factscope logs --tail=50 worker
+# После make up. Подставьте фактическое имя ZIP. Если ФНС указала SHA-256,
+# добавьте после имени архива аргумент --sha256 с ожидаемым значением.
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" prepare-registry /app/input/ИМЯ_АРХИВА.zip
+docker compose run --rm import-companies
 ```
+
+Первая команда вызывает `collectors.fns import` и атомарно записывает `msp.sqlite3` в `MSP_DATA_DIR` от имени локального пользователя. Каталог назначения должен быть доступен ему для записи, а снимок — для чтения пользователем контейнера. Вторая команда загружает снимок в PostgreSQL. Если снимок уже подготовлен, достаточно второй команды. Для обновления повторите обе команды с более свежим архивом.
 
 При повторном импорте той же версии и SHA-256 результат — `already_loaded`.
 Прерванное обновление оставляет доступным предыдущий снимок. Настройки списка

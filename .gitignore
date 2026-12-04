@@ -18,3 +18,12 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 .agents/
+
+*.log
+*.tmp
+*.pem
+*.key
+backups/
+*.dump
+.cache/
+tender-cache/

@@ -36,6 +36,8 @@ def isolated_db(monkeypatch, request):
     schema = "test_" + uuid4().hex
     admin = create_engine("postgresql+psycopg://")
     with admin.begin() as conn:
+        if conn.scalar(text("SELECT current_database()")) != "factscope_test":
+            pytest.fail("Интеграционные тесты требуют отдельную БД factscope_test. Запустите make test.")
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     monkeypatch.setenv("PGOPTIONS", f"-csearch_path={schema}")
     registry.engine.dispose()
