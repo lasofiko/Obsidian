@@ -6,11 +6,11 @@ from threading import Event
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from backend.pipeline import run_once
+from backend.processing import process_queue
 
 
 def process():
-    logging.info("Новых событий за проход: %s", run_once())
+    logging.info("Результат прохода: %s", process_queue())
 
 
 def main():

@@ -9,3 +9,6 @@ COPY ml ml
 COPY configs configs
 COPY alembic.ini .
 COPY migrations migrations
+COPY shared shared
+COPY data/evaluation/development.json data/evaluation/development.json
+COPY tests tests
