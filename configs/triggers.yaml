@@ -5,3 +5,4 @@ rules:
     verification_status: verified
     type: product
     product: Кредит на исполнение контракта
+    reason: Победа в строительном тендере создаёт потребность в финансировании исполнения контракта.

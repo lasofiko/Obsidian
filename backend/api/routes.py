@@ -1,7 +1,7 @@
 import psycopg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
-from backend.database.events import list_events
+from backend.database.events import list_candidates, list_events, list_notifications
 from backend.models.event import Event
 
 router = APIRouter()
@@ -16,5 +16,21 @@ def status():
 def events():
     try:
         return list_events()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(503, "База событий недоступна") from exc
+
+
+@router.get("/candidates")
+def candidates():
+    try:
+        return list_candidates()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(503, "База событий недоступна") from exc
+
+
+@router.get("/notifications")
+def notifications(after: int = Query(0, ge=0)):
+    try:
+        return list_notifications(after)
     except psycopg.OperationalError as exc:
         raise HTTPException(503, "База событий недоступна") from exc

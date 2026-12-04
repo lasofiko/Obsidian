@@ -7,3 +7,5 @@ COPY frontend frontend
 COPY collectors collectors
 COPY ml ml
 COPY configs configs
+COPY alembic.ini .
+COPY migrations migrations

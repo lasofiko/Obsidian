@@ -6,8 +6,8 @@ x-app: &app
     PGUSER: ${POSTGRES_USER:-obsidian}
     PGPASSWORD: ${POSTGRES_PASSWORD:-obsidian_local}
   depends_on:
-    db:
-      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
 
 services:
   db:
@@ -18,12 +18,18 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-obsidian_local}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backend/database/init.sql:/docker-entrypoint-initdb.d/01-events.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 3s
       timeout: 3s
       retries: 20
+  migrate:
+    build: .
+    environment: *db-env
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
   api:
     <<: *app
     command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
