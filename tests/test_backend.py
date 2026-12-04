@@ -30,7 +30,7 @@ def test_sale_and_risk_rules():
 
 
 @pytest.fixture
-def isolated_db(monkeypatch):
+def isolated_db(monkeypatch, request):
     if os.getenv("OBSIDIAN_TEST_DB") != "1":
         pytest.skip("Для интеграционного теста укажите OBSIDIAN_TEST_DB=1 в тестовой БД")
     schema = "test_" + uuid4().hex
@@ -40,13 +40,37 @@ def isolated_db(monkeypatch):
     monkeypatch.setenv("PGOPTIONS", f"-csearch_path={schema}")
     registry.engine.dispose()
     try:
-        command.upgrade(Config("alembic.ini"), "head")
+        command.upgrade(Config("alembic.ini"), getattr(request, "param", "head"))
         yield
     finally:
         registry.engine.dispose()
         with admin.begin() as conn:
             conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         admin.dispose()
+
+
+@pytest.mark.parametrize("isolated_db", ["0002"], indirect=True)
+def test_upgrade_populated_database(isolated_db):
+    case = json.loads(CASES.read_text())[0]
+    company = Company(inn=case["expected"]["inn"], name=case["expected"]["company_name"],
+                      as_of=case["registry"]["checked_on"])
+    with registry.engine.begin() as conn:
+        conn.execute(text("INSERT INTO companies(inn, normalized_name, as_of, payload) "
+                          "VALUES (:inn, :name, :as_of, CAST(:payload AS jsonb))"),
+                     dict(inn=company.inn, name=company.name.lower(), as_of=company.as_of,
+                          payload=company.model_dump_json()))
+        payload = {"event_id": "migration-test", "triggers": [{"rule_id": "tender_winner_credit"}]}
+        conn.execute(text("INSERT INTO events(event_id,payload) VALUES (:id, CAST(:payload AS jsonb))"),
+                     dict(id=payload["event_id"], payload=json.dumps(payload)))
+    config = Config("alembic.ini")
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    from ml.entity_resolver import company_name_key
+    assert registry.companies_by_match_key(company_name_key(company.name)) == [company]
+    with registry.engine.connect() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
+        assert conn.scalar(text("SELECT payload FROM events WHERE event_id='migration-test'")) == payload
+        assert conn.execute(text("SELECT rule_id FROM triggers WHERE event_id='migration-test'")).scalars().all() == ["tender_winner_credit"]
 
 
 def test_registry_pipeline_api(isolated_db):
@@ -85,6 +109,14 @@ def test_multiple_sources_ambiguous_and_retry(isolated_db):
     result = process_queue(lambda: [document], extract)
     assert result["state"] == "finished"
     assert result["published"] == 0
+    assert len(client.get("/api/events/" + published["event_id"]).json()["sources"]) == 2
+    assert len(client.get("/notifications").json()) == 1
+
+    # Более новая ревизия с исходной карточкой сохраняет второе подтверждение.
+    original = json.loads(CASES.read_text())[0]["raw_document"]
+    updated = dict(original, document_id="unchanged-revision-2")
+    assert process_queue(lambda: [updated], lambda k, r: extract(k, r).model_copy(
+        update={"revision": 2}))["processed"] == 1
     assert len(client.get("/api/events/" + published["event_id"]).json()["sources"]) == 2
     assert len(client.get("/notifications").json()) == 1
 
