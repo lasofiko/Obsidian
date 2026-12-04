@@ -1,0 +1,7 @@
+# Черновик правила для первого сквозного сценария.
+rules:
+  - id: tender_winner_credit
+    event_type: construction_tender_won
+    verification_status: verified
+    type: product
+    product: Кредит на исполнение контракта
