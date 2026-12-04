@@ -1,0 +1,100 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records
+from collectors.tenders import collect_documents
+
+
+NUMBER = "32615933893"
+PUBLISHED = "2026-05-06T08:12:35"
+SINCE = datetime(2026, 5, 6, tzinfo=MOSCOW)
+
+
+def document(*, guid="protocol-id", version="1", published=PUBLISHED, kind="purchaseProtocol", **fields):
+    return {"doc_type": kind, "published_at": published, "source": {
+        "guid": guid, "version": version, "registrationNumber": NUMBER + "-02",
+        "typeName": "Протокол заседания комиссии по подведению итогов", **fields,
+    }}
+
+
+def purchase(*docs):
+    return {"purchase_number": NUMBER, "updated_at": max(d["published_at"] for d in docs),
+            "customer": "5260200603", "object_info": "Строительство тепловой сети", "docs": list(docs)}
+
+
+def index_item(data):
+    return {**data, "docs": [{"doc_type": d["doc_type"], "published_at": d["published_at"]} for d in data["docs"]]}
+
+
+class GosplanTest(unittest.TestCase):
+    def test_discovers_revision_and_replays_cached_documents_with_same_id_and_receipt_time(self):
+        first = document(procedureDate="2026-05-05T00:00:00")
+        second = document(guid="revision-id", version="2", published="2026-05-06T09:00:00")
+        first_state, second_state = purchase(first), purchase(first, second)
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            cache = Path(workdir)
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(first_state)], first_state]) as get:
+                original, = collect_protocol_records(since=SINCE, cache_dir=cache)
+                self.assertEqual(get.call_args_list[1].args, (f"{API}/{NUMBER}",))
+            with patch("collectors.gosplan._get_json", return_value=[index_item(first_state)]) as get:
+                replay, = collect_protocol_records(since=SINCE, cache_dir=cache)
+                self.assertEqual(get.call_count, 1)
+            self.assertEqual(original, replay)
+            self.assertEqual(original.event_date.isoformat(), "2026-05-05")
+            self.assertEqual(original.published_at.isoformat(), PUBLISHED + "+03:00")
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(second_state)], second_state]):
+                older, newer = collect_protocol_records(since=SINCE, cache_dir=cache)
+            self.assertEqual(older, original)
+            self.assertEqual(newer.revision, "2")
+            self.assertNotEqual(newer.raw_document.document_id, original.raw_document.document_id)
+            persisted = next(cache.glob("*/*.json"))
+            self.assertEqual(len(json.loads(persisted.read_bytes())["records"]), 2)
+
+    def test_cancellation_has_own_identity_without_inferred_winner_or_event_date(self):
+        cancelled = document(guid="cancel-id", published="2026-05-06T13:00:00",
+                             typeName="Протокол отмены закупочной процедуры", procedureDate="2026-05-05T00:00:00")
+        result, cancellation = _protocols(purchase(document(), cancelled), SINCE)
+        self.assertEqual(result.kind, "final")
+        self.assertEqual(cancellation.kind, "cancellation")
+        self.assertIsNone(cancellation.event_date)
+        self.assertNotEqual(result.raw_document.document_id, cancellation.raw_document.document_id)
+        self.assertEqual([(p.role, p.inn) for p in cancellation.participants], [("customer", "5260200603")])
+
+    def test_rad_document_yields_winner_only_from_decision(self):
+        notice = document(kind="purchaseNotice", urlVSRZ="https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=demo")
+        final = document(
+            lotApplicationsList={"protocolLotApplications": {"lot": {"ordinalNumber": "1"}, "application": {
+                "applicationNumber": "20", "commissionDecisionPlace": "1",
+            }}},
+            attachments={"document": {"fileName": "итоги.docx", "url": "https://zakupki.gov.ru/example"}},
+        )
+        links = '<a value="итоги.docx" href="/etp/downloadppf?uuid=file">Итоги</a>'.encode()
+        text = ('Заказчик ИНН 5260200603\nПо результатам ранжировки заявок признать Победителем запроса цен:\n'
+                'ООО «Победитель» ИНН/КПП 6163138013/616301001 Юридический адрес: пример')
+        with patch("collectors.gosplan.download", side_effect=[links, b"docx"]), patch("collectors.gosplan._docx_text", return_value=text):
+            record, = _protocols(purchase(notice, final), SINCE)
+        self.assertEqual(record.raw_document.text, text)
+        self.assertEqual(record.representation, "docx")
+        self.assertEqual([(p.role, p.inn) for p in record.participants], [
+            ("customer", "5260200603"), ("participant", None), ("winner", "6163138013"),
+        ])
+        without_attachment, = _protocols(purchase(final), SINCE)
+        self.assertEqual(without_attachment.representation, "structured")
+        self.assertFalse(any(p.role == "winner" for p in without_attachment.participants))
+
+    def test_worker_still_consumes_raw_document(self):
+        record, = _protocols(purchase(document()), SINCE)
+        options = {"TENDER_SOURCE": "gosplan", "GOSPLAN_LIMIT": "12", "GOSPLAN_DETAIL_BUDGET": "2"}
+        with patch.dict("os.environ", options):
+            with patch("collectors.gosplan.collect_protocol_records", return_value=[record]) as collect:
+                queued, = collect_documents()
+        self.assertEqual(collect.call_args.kwargs["limit"], 12)
+        self.assertEqual(collect.call_args.kwargs["detail_budget"], 2)
+        self.assertEqual(queued.source_record_id, record.raw_document.document_id)
+        self.assertEqual(queued.collected_at, record.received_at)
+        self.assertEqual(queued.metadata["protocol"]["revision"], "1")
+        self.assertNotIn("received_at", queued.metadata["protocol"])
