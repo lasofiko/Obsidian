@@ -68,7 +68,7 @@ def test_upgrade_populated_database(isolated_db):
     from ml.entity_resolver import company_name_key
     assert registry.companies_by_match_key(company_name_key(company.name)) == [company]
     with registry.engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0004"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0005"
         assert conn.scalar(text("SELECT payload FROM events WHERE event_id='migration-test'")) == payload
         assert conn.execute(text("SELECT rule_id FROM triggers WHERE event_id='migration-test'")).scalars().all() == ["tender_winner_credit"]
 
@@ -90,6 +90,21 @@ def test_registry_pipeline_api(isolated_db):
     assert trigger["rule_id"] == "tender_winner_credit"
     assert trigger["type"] == "sale"
     assert len(client.get("/notifications").json()) == 1
+
+
+def test_full_snapshot_uses_registry_search_and_rolls_back_an_incomplete_update(isolated_db):
+    company = Company(inn="6163219921", name="ООО Регион-Юг", as_of="2026-11-10",
+                      main_okved="43.21", additional_okveds=["43.21", "43.22"])
+    report = {"version": "2026-11-10", "saved": 1, "sha256": "original"}
+    assert registry.import_companies([company], snapshot=report)["status"] == "loaded"
+    assert registry.import_companies([], snapshot=report)["status"] == "already_loaded"
+    assert [row.inn for row in registry.find_companies_by_okved("43.22")] == [company.inn]
+
+    broken = {"version": "2026-12-10", "saved": 2, "sha256": "broken"}
+    with pytest.raises(ValueError, match="Снимок неполный"):
+        registry.import_companies([], snapshot=broken)
+    assert registry.get_company_by_inn(company.inn).as_of == company.as_of
+    assert [row.inn for row in registry.find_companies_by_okved("43.21")] == [company.inn]
 
 
 def test_multiple_sources_ambiguous_and_retry(isolated_db):

@@ -1,25 +1,33 @@
-"""Поиск в реестре и загрузка записей одной транзакцией на пакет."""
+"""Поиск в реестре, пакетное пополнение и атомарная замена полного снимка."""
+import logging
+from datetime import date
 from itertools import islice
 from unicodedata import normalize
 
+from psycopg.types.json import Jsonb
 from sqlalchemy import create_engine, text
 
 from ml.entity_resolver import company_name_key
 from shared.contracts import Company
 
 engine = create_engine("postgresql+psycopg://", pool_pre_ping=True, connect_args={"connect_timeout": 5})
+logger = logging.getLogger(__name__)
+REGISTRY_WRITE_LOCK = text("SELECT pg_advisory_xact_lock(223, hashtext(current_schema()))")
 
 
 def normalized(name):
     return " ".join(normalize("NFKC", name).casefold().split())
 
 
-def import_companies(records, batch_size=1000):
+def import_companies(records, batch_size=1000, *, snapshot=None):
     if batch_size < 1:
         raise ValueError("batch_size должен быть положительным")
+    if snapshot is not None:
+        return _replace_snapshot(records, snapshot)
     records = iter(records)
     while batch := list(islice(records, batch_size)):
         with engine.begin() as conn:
+            conn.execute(REGISTRY_WRITE_LOCK)
             for record in batch:
                 company = Company.model_validate(record)
                 company.normalized_name = normalized(company.normalized_name or company.name)
@@ -40,6 +48,57 @@ def import_companies(records, batch_size=1000):
                 if codes:
                     conn.execute(text("INSERT INTO company_okveds VALUES (:inn,:code,:main)"),
                                  [dict(inn=company.inn, code=c, main=c == company.main_okved) for c in codes])
+
+
+def _replace_snapshot(records, report):
+    version = date.fromisoformat(report["version"])
+    expected_count = report["saved"]
+    if expected_count < 1:
+        raise ValueError("Снимок реестра пуст")
+    with engine.begin() as conn:
+        conn.execute(REGISTRY_WRITE_LOCK)
+        current = conn.scalar(text("SELECT report FROM company_registry_snapshot WHERE singleton"))
+        if current:
+            if current["version"] > report["version"]:
+                raise ValueError(f"В PostgreSQL уже есть более свежий снимок от {current['version']}")
+            if (current["version"], current["sha256"]) == (report["version"], report["sha256"]):
+                return {**current, "status": "already_loaded"}
+
+        conn.execute(text("DELETE FROM companies"))
+        saved = 0
+        with conn.connection.driver_connection.cursor() as cursor:
+            with cursor.copy("COPY companies (inn, normalized_name, match_key, region, as_of, payload) FROM STDIN") as bulk:
+                for record in records:
+                    company = Company.model_validate(record)
+                    if company.as_of != version:
+                        raise ValueError(f"Дата записи {company.inn} отличается от даты снимка")
+                    company.normalized_name = normalized(company.normalized_name or company.name)
+                    bulk.write_row((company.inn, company.normalized_name, company_name_key(company.name),
+                                    company.region, version, company.model_dump_json()))
+                    saved += 1
+                    if saved % 500_000 == 0:
+                        logger.info("PostgreSQL: передано %s/%s записей реестра", saved, expected_count)
+            if saved != expected_count:
+                raise ValueError(f"Снимок неполный: ожидалось {expected_count}, прочитано {saved}")
+            logger.info("Заполняем справочник ОКВЭД")
+            cursor.execute("""
+                INSERT INTO company_okveds (inn, okved, is_main)
+                SELECT c.inn, code.okved, code.okved = COALESCE(c.payload->>'main_okved', '')
+                FROM companies c
+                CROSS JOIN LATERAL (
+                    SELECT c.payload->>'main_okved' AS okved
+                    UNION
+                    SELECT jsonb_array_elements_text(c.payload->'additional_okveds')
+                ) code
+                WHERE code.okved IS NOT NULL
+            """)
+            cursor.execute("ANALYZE companies")
+            cursor.execute("ANALYZE company_okveds")
+            cursor.execute("""
+                INSERT INTO company_registry_snapshot (singleton, report) VALUES (true, %s)
+                ON CONFLICT (singleton) DO UPDATE SET report = EXCLUDED.report
+            """, (Jsonb(report),))
+    return {**report, "status": "loaded"}
 
 
 def _search(**filters):

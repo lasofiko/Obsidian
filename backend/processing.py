@@ -1,7 +1,7 @@
 """Постоянная очередь worker и ручного запуска."""
 import logging
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
@@ -16,9 +16,14 @@ from shared.contracts import EventCandidate, RawRecord
 logger = logging.getLogger(__name__)
 
 
+class QueuedDocument(RawDocument):
+    metadata: dict[str, JsonValue]
+
+
 def legacy_document(record):
-    return RawDocument(document_id=record.source_record_id, text=record.text,
-                       source={"name": record.source, "url": record.source_url})
+    fields = dict(document_id=record.source_record_id, text=record.text,
+                  source={"name": record.source, "url": record.source_url})
+    return QueuedDocument(**fields, metadata=record.metadata) if record.metadata else RawDocument(**fields)
 
 
 def ingest(value):
