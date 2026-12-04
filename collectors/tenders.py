@@ -28,6 +28,13 @@ PROTOCOLS = TypeAdapter(list[ProtocolSource])
 
 def collect_documents() -> Iterator[RawDocument]:
     """Загрузить протоколы и сохранить их исходные ID и URL для worker."""
+    if os.environ.get("TENDER_SOURCE") == "gosplan":
+        from collectors.gosplan import collect_protocol_records
+
+        for record in collect_protocol_records():
+            yield record.raw_document
+        return
+
     configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     path = Path(configured_file) if configured_file else DEFAULT_PROTOCOLS_FILE
     protocols = PROTOCOLS.validate_json(path.read_bytes())
@@ -38,12 +45,18 @@ def collect_documents() -> Iterator[RawDocument]:
 
 
 def _download_text(url: str) -> str:
+    return _pdf_text(download(url), url)
+
+
+def download(url: str) -> bytes:
     try:
         with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-            pdf_data = response.read()
+            return response.read()
     except (OSError, HTTPException) as exc:
-        raise OSError(f"Не удалось загрузить протокол {url}") from exc
+        raise OSError(f"Не удалось загрузить {url}: {exc}") from exc
 
+
+def _pdf_text(pdf_data: bytes, url: str) -> str:
     try:
         reader = PdfReader(BytesIO(pdf_data))
         pages = [page.extract_text().strip() for page in reader.pages]
