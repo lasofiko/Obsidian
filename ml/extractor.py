@@ -1,4 +1,4 @@
-"""Получение решения по первому сценарию Obsidian из одного протокола."""
+"""Получение решения по первому сценарию FactScope из одного протокола."""
 
 from collections.abc import Callable, Iterable
 

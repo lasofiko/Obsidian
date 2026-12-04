@@ -4,10 +4,11 @@ set -eu
 doc=${1:?Укажите путь к protocol.json}
 companies=${2:?Укажите путь к companies.jsonl}
 test -s "$doc" && test -s "$companies" || { echo "Проверьте входные файлы" >&2; exit 1; }
-export OBSIDIAN_API_PORT=${OBSIDIAN_API_PORT:-18000}
-export OBSIDIAN_UI_PORT=${OBSIDIAN_UI_PORT:-18501}
-dc() { docker compose -p obsidian-live-document "$@"; }
-api="http://127.0.0.1:$OBSIDIAN_API_PORT"
+export FACTSCOPE_API_PORT=${FACTSCOPE_API_PORT:-${OBSIDIAN_API_PORT:-18000}}
+export FACTSCOPE_UI_PORT=${FACTSCOPE_UI_PORT:-${OBSIDIAN_UI_PORT:-18501}}
+export FACTSCOPE_FRONTEND_MODE=api
+dc() { docker compose -p factscope-live-document "$@"; }
+api="http://127.0.0.1:$FACTSCOPE_API_PORT"
 dc build api worker frontend migrate
 dc up -d api frontend
 dc run --rm --no-deps -T worker python -c 'from ml.llm_adapter import model_from_environment; model_from_environment()'
@@ -56,5 +57,5 @@ PYTHON
 retry=$(dc run --rm --no-deps -T worker python -m backend.process_document < "$doc")
 printf '%s' "$retry" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["processed"] == r["published"] == 0, r'
 curl -fsS "$api/notifications?after=$cursor" | python3 -c 'import json,sys; assert json.load(sys.stdin) == [], "Повтор создал уведомление"'
-curl -fsS --retry 10 --retry-connrefused "http://127.0.0.1:$OBSIDIAN_UI_PORT/_stcore/health"
-echo "  Streamlit: http://127.0.0.1:$OBSIDIAN_UI_PORT"
+curl -fsS --retry 10 --retry-connrefused "http://127.0.0.1:$FACTSCOPE_UI_PORT/_stcore/health"
+echo "  Streamlit: http://127.0.0.1:$FACTSCOPE_UI_PORT"

@@ -1,162 +1,98 @@
-# Obsidian
+# FactScope
 
-[Архитектура, схема данных и границы модулей](docs/architecture.md)
+Инструмент для поиска и анализа значимых событий компаний МСП. Проект команды **Obsidian** для хакатона МАИ и ПСБ.
 
-## Проверка backend на тестовом протоколе
+FactScope собирает сведения из открытых источников, определяет компанию по ИНН, проверяет событие и формирует банковский сигнал. Например, победа в строительном тендере может стать поводом предложить кредит на исполнение контракта. В карточке сохраняются причина рекомендации и ссылка на первоисточник.
 
-Команды рассчитаны на Docker Compose. Отдельное имя проекта создаёт отдельный том
-для демонстрационной базы. Первый прогон на пустой базе публикует одно событие.
+## Что есть сейчас
 
-```sh
-docker compose -p obsidian-demo up -d --build api
-docker compose -p obsidian-demo run --rm worker python -m backend.demo verified
-curl -s http://localhost:8000/events
-docker compose -p obsidian-demo run --rm worker python -m backend.demo verified
-docker compose -p obsidian-demo run --rm worker python -m backend.demo unverified
-curl -s http://localhost:8000/candidates
-docker compose -p obsidian-demo run --rm worker python -m backend.demo unavailable
-docker compose -p obsidian-demo run --rm worker python -m backend.demo cancelled
-docker compose -p obsidian-demo run --rm worker python -m backend.demo verified
-curl -s http://localhost:8000/events
-curl -s http://localhost:8000/notifications
-docker compose -p obsidian-demo down
+- Реестр компаний, очередь документов и хранение событий в PostgreSQL.
+- ML-модуль для извлечения и проверки итогов строительных закупок.
+- Правила формирования сигналов, обработка повторов и отмен.
+- FastAPI, периодический worker и уведомления.
+- Конструктор целевой выборки в Streamlit: фильтры, статистика и CSV-выгрузки.
+
+Конструктор пока работает на демонстрационных данных. Отдельный режим `api` показывает подтверждённые события из backend. Автоматический сбор источников и дополнительные типы сигналов находятся в разработке.
+
+## Запуск
+
+Понадобятся Docker и Docker Compose. Все команды выполняются из корня проекта.
+
+```bash
+cp -n .env.example .env
+docker compose -p factscope up -d --build api frontend
 ```
 
-Ожидание для ключа `demo:42:1` — одна публикация с правилом
-`tender_winner_credit`, затем одна отмена. После отмены повтор первой ревизии
-оставляет ленту пустой. Том сохраняет ревизии между запусками.
+- Интерфейс: http://localhost:8501
+- API и Swagger: http://localhost:8000/docs
+- Проверка БД: http://localhost:8000/health
 
-## Подключение модулей
+Миграции Alembic применяются автоматически перед запуском API.
 
-- Юля предоставляет `collectors.tenders.collect_documents()`. Функция возвращает
-  итерируемую последовательность документов с полями `document_id`, `source`
-  (название `name` и ссылка `url`) и `text`. Временная ошибка источника — `OSError`.
-- Максим предоставляет `ml.extractor.extract_candidate(document)`. На входе
-  объект `RawDocument`. На выходе кандидат со статусом и причиной. Для подтверждения
-  нужны устойчивый ключ события, ревизия, ИНН проверенной компании, название,
-  тип события, описание и точная цитата. Отмена использует тот же ключ и следующую
-  ревизию. Содержимое одной ревизии должно быть неизменным.
-- Правила Анджеллы хранятся в `configs/triggers.yaml`. Streamlit получает
-  подтверждённые события со списком сработавших правил через `GET /events`.
-- Обычный запуск API и периодического сборщика — `docker compose up -d --build api worker`.
-  Compose применяет миграции Alembic перед запуском API и worker.
+Если порты заняты, можно передать `FACTSCOPE_API_PORT=18000` и `FACTSCOPE_UI_PORT=18501` перед командой запуска. Чтобы открыть ленту реальных событий, задайте `FACTSCOPE_FRONTEND_MODE=api` и перезапустите сервис frontend:
 
-### Реестр, входная очередь и API
-
-Миграции 0002–0003 расширяют существующую схему. Настройки подключения
-берутся из PGHOST, PGDATABASE, PGUSER и PGPASSWORD. Python контейнера — 3.12.
-
-Юля передаёт записи через `backend.repositories.registry.import_companies(iterable)`.
-Модель `shared.contracts.Company` требует ИНН, имя и дату актуальности.
-ОКВЭД передаются строками. Обновление одной компании заменяет её набор кодов.
-Загрузчик принимает поток, фиксирует пакеты и пропускает более старые записи.
-Удаление компаний, выбывших из полного реестра, пока требует отдельной процедуры.
-
-Максиму доступны `get_company_by_inn(inn)` (Company или None),
-`find_companies_by_name(name, region=None)`, `find_companies_by_okved(okved)`
-и `get_company_candidates(name, region=None, okved=None)` (списки Company).
-Название сравнивается после нормализации Unicode, регистра и пробелов, ОКВЭД — точно.
-`backend.repositories.documents.pending_records(limit=100)` возвращает пары ID и RawRecord.
-Для интеграции нового обработчика используйте `process_queue(collect=..., extract=...)`
-из backend.processing. Collector возвращает RawRecord или прежний RawDocument.
-Обработчик принимает (id, RawRecord) и возвращает EventCandidate. По умолчанию вызывается
-согласованный extract_candidate(RawDocument). Пример обоих направлений — backend/registry_demo.py.
-Состояния ambiguous, sector и conflicting сохраняются без продуктового сигнала.
-Семантическое решение и выбор ИНН остаются в ML.
-
-Анджелле доступны GET /api/events (список прежних Event, фильтры inn и event_type),
-/api/events/{event_id} (включая дополнительные источники), /api/triggers
-(список shared.contracts.Trigger, фильтр inn). Оба списка поддерживают limit
-1–200 и offset от 0. /api/companies/{inn} возвращает Company или 404.
-GET /api/stats возвращает companies, events, triggers и pending.
-GET /api/pipeline/status возвращает последнюю запись запуска или null.
-POST /api/pipeline/run выполняет один проход синхронно. При занятом worker
-возвращает state=busy. GET /health проверяет подключение к БД.
-Примеры ответов и типы доступны в /docs. Для уведомлений используется прежний
-GET /notifications?after=0. В составе Event тип продукта по-прежнему product,
-в отдельном списке сигналов — sale.
-
-Проверка с **тестовым адаптером** на историческом фрагменте DEV-01 и записи
-ФНС из контрольной выборки. Для демонстрации используйте отдельный том и свободные порты:
-
-```sh
-docker compose -p obsidian-registry-demo up -d --build api frontend
-docker compose -p obsidian-registry-demo run --rm migrate alembic current
-docker compose -p obsidian-registry-demo run --rm worker python -m backend.registry_demo
-docker compose -p obsidian-registry-demo run --rm worker python -m backend.registry_demo
-curl -fsS http://localhost:8000/api/companies/6163219921
-curl -fsS http://localhost:8000/events
-curl -fsS http://localhost:8000/api/triggers
-curl -fsS 'http://localhost:8000/notifications?after=0'
-docker compose -p obsidian-registry-demo run --rm -e OBSIDIAN_TEST_DB=1 worker python -m pytest -q
+```bash
+FACTSCOPE_FRONTEND_MODE=api docker compose -p factscope up -d frontend
 ```
 
-На пустой базе ожидается одна публикация, затем ноль обработанных записей.
-Интерфейс доступен на localhost:8501. Интеграционный тест создаёт отдельную
-схему PostgreSQL. Контрольный адаптер использует разметку DEV-01 и предназначен
-для изолированной проверки хранения, правила и API.
+## Проверка MVP
 
-### Проверка на живых данных
+Контрольный адаптер использует размеченный фрагмент протокола DEV-01 и запись реестра. Ключ LLM для него не требуется.
 
-Используйте отдельный проект Compose. Если контрольный стенд запущен,
-освободите порты командой `docker compose -p obsidian-registry-demo down`.
-Для живого запуска нужны протокол, актуальная выгрузка Юли и настройки
-модели в локальном `.env`: DEEPSEEK_API_KEY либо LLM_BASE_URL, LLM_MODEL и
-LLM_API_KEY для совместимого шлюза. Модели передаётся текст протокола. В примере `companies.jsonl` содержит по одной
-записи модели `shared.contracts.Company` на строку.
-
-```sh
-docker compose -p obsidian-live up -d --build api frontend
-docker compose -p obsidian-live run --rm migrate alembic current
-docker compose -p obsidian-live run --rm -T worker python -c 'import sys,json; from backend.repositories.registry import import_companies; import_companies(json.loads(line) for line in sys.stdin if line.strip())' < companies.jsonl
-curl -fsS http://localhost:8000/health
-curl -fsS -X POST http://localhost:8000/api/pipeline/run
-curl -fsS http://localhost:8000/candidates
+```bash
+docker compose -p factscope run --rm worker python -m backend.registry_demo
+docker compose -p factscope run --rm worker python -m backend.registry_demo
+curl -fsS http://localhost:8000/api/stats
 curl -fsS http://localhost:8000/events
 curl -fsS http://localhost:8000/api/triggers
 curl -fsS 'http://localhost:8000/notifications?after=0'
 ```
 
-Проверьте ревизию Alembic (для этой версии — `0004 (head)`) и поле
-`state` ручного запуска. Для приёмки откройте первичный протокол по ссылке
-из события, сверьте цитату и ИНН победителя с записью
-`GET /api/companies/{inn}`. Откройте http://localhost:8501 и нажмите
-«Обновить ленту». Карточка должна содержать того же победителя и ссылку.
-Сохраните последний ID уведомления. Повторите ручной проход на тех же
-документах и запросите `/notifications?after=<последний ID>`: ожидается
-пустой список, если новых документов и ревизий не поступало.
+На пустой базе первый проход создаёт одно событие, один триггер и одно уведомление. Повтор не создаёт дублей. Это проверка backend с контрольным адаптером; штатная обработка через LLM проверяется отдельно.
 
-```sh
-docker compose -p obsidian-live up -d worker
-docker compose -p obsidian-live logs --tail=30 worker
-curl -fsS http://localhost:8000/api/pipeline/status
+Тесты (включая PostgreSQL):
+
+```bash
+docker compose -p factscope run --rm -e FACTSCOPE_TEST_DB=1 worker python -m pytest -q tests ml frontend
 ```
 
-Повторите последний запрос после интервала расписания (по умолчанию 60 с).
-Новый ID прохода, заполненное `finished_at` и пустое `error` подтверждают
-завершение следующего запуска. При ошибке проверьте поле `error` и журнал
-worker. Для остановки выполните `docker compose -p obsidian-live down`.
+Для ручной проверки отмены и повторной обработки также доступен `backend.demo` со сценариями `verified`, `unverified`, `unavailable` и `cancelled`. Запускайте их на отдельном стенде.
 
-Если автоматический сбор ещё не подключён, после загрузки реестра можно
-обработать протокол вручную. Подайте JSON модели RawRecord (source,
-source_url, source_record_id, text) с полным текстом оригинала. Программа
-добавит документ в очередь и запустит проход по ожидающим документам через
-ML Максима с поиском в PostgreSQL. Пустой ответ /events проверьте по
-/candidates и /api/pipeline/status. В DEV-01 из development.json сохранён
-лишь фрагмент текста; для живого прогона нужен исходный протокол с предметом,
-номером закупки, обозначением лота и решением комиссии.
+## Обработка реального протокола
 
-```sh
-docker compose -p obsidian-live run --rm -T worker python -m backend.process_document < protocol.json
-curl -fsS http://localhost:8000/events
-curl -fsS http://localhost:8000/candidates
-```
+В `.env` необходимо задать `DEEPSEEK_API_KEY` либо параметры совместимого шлюза `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`. Ключи не добавляем в Git.
 
-Проверка одного уже полученного протокола через штатный классификатор, PostgreSQL
-и HTTP API из корня проекта:
-```sh
+Для проверки нужны полный текст протокола в JSON модели `RawRecord` и записи реестра МСП в JSONL модели `Company`. Форматы описаны в [shared/contracts.py](shared/contracts.py).
+
+```bash
 ./scripts/check-live-document.sh protocol.json companies.jsonl
 ```
-Сценарий использует отдельный том проекта `obsidian-live-document`, API на 18000
-и Streamlit на 18501. При `unverified` выводит причину и завершает проверку;
-при `verified` сверяет ИНН, источник и правило опубликованной карточки.
+
+Скрипт запускает отдельный стенд на портах 18000 и 18501, загружает реестр, обрабатывает документ через ML и сверяет публикацию и повтор. При подключённом сборщике периодическую обработку можно запустить командой `docker compose -p factscope up -d worker`.
+
+Остановка основного стенда: `docker compose -p factscope down`. Данные в томе сохраняются.
+
+> После переименования новые стенды запускаются с префиксом `factscope`. Уже созданные проекты Compose можно обслуживать по их прежним именам. Имена существующей БД, пользователя и технический канал уведомлений сохранены для совместимости.
+
+## Структура
+
+| Каталог | Назначение |
+| --- | --- |
+| `collectors/` | Получение документов и данных реестра |
+| `ml/` | Классификация, идентификация и проверка |
+| `backend/` | Очередь, правила, хранение, API и worker |
+| `shared/`, `migrations/` | Контракты и миграции базы |
+| `configs/` | Правила банковских сигналов |
+| `frontend/` | Streamlit и конструктор выборки |
+| `data/evaluation/`, `tests/` | Контрольные примеры и тесты |
+
+Стек: Python 3.12, FastAPI, PostgreSQL, SQLAlchemy, Alembic, APScheduler, Streamlit, Plotly, pytest и Docker Compose.
+
+## Команда
+
+- Софья — тимлид, backend и интеграция.
+- Максим — ML и проверка событий.
+- Юля — источники данных и реестр МСП.
+- Анджелла — бизнес-правила, QA и интерфейс.
+
+[Архитектура](docs/architecture.md) · [Контрольные данные](data/evaluation/README.md) · [Ручная приёмка](docs/psb-manual-qa.md) · [Правила работы](AGENTS.md)

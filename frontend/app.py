@@ -16,7 +16,7 @@ from frontend.filters import display_rows, select_data
 
 def api_feed():
     """Существующая лента для проверки интеграции с backend."""
-    st.title("События компаний МСП")
+    st.title("FactScope · События компаний МСП")
     st.button("Обновить ленту")
     try:
         response = requests.get(os.getenv("API_URL", "http://localhost:8000") + "/events", timeout=8)
@@ -132,7 +132,7 @@ def constructor():
 st.set_page_config(page_title="FactScope · События МСП", layout="wide")
 st.markdown(f"<style>{Path(__file__).with_name('style.css').read_text(encoding='utf-8')}</style>",
             unsafe_allow_html=True)
-if os.getenv("OBSIDIAN_FRONTEND_MODE") == "api":
+if os.getenv("FACTSCOPE_FRONTEND_MODE", os.getenv("OBSIDIAN_FRONTEND_MODE", "demo")) == "api":
     api_feed()
 else:
     constructor()

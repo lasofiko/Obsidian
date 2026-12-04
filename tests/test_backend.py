@@ -31,8 +31,8 @@ def test_sale_and_risk_rules():
 
 @pytest.fixture
 def isolated_db(monkeypatch, request):
-    if os.getenv("OBSIDIAN_TEST_DB") != "1":
-        pytest.skip("Для интеграционного теста укажите OBSIDIAN_TEST_DB=1 в тестовой БД")
+    if os.getenv("FACTSCOPE_TEST_DB", os.getenv("OBSIDIAN_TEST_DB")) != "1":
+        pytest.skip("Для интеграционного теста укажите FACTSCOPE_TEST_DB=1 в тестовой БД")
     schema = "test_" + uuid4().hex
     admin = create_engine("postgresql+psycopg://")
     with admin.begin() as conn:
@@ -215,6 +215,7 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     assert run_demo()["published"] == 1
     client = TestClient(app)
     monkeypatch.setenv("API_URL", "http://testserver")
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
 
     def get(url, *, timeout):
         assert url == "http://testserver/events"

@@ -37,7 +37,7 @@ def test_unique_ids():
 
 
 def test_constructor_and_exports(monkeypatch):
-    monkeypatch.setenv("OBSIDIAN_FRONTEND_MODE", "demo")
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "demo")
     outputs = {}
 
     def capture(label, data, *, file_name, **kwargs):
