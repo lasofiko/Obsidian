@@ -54,7 +54,7 @@ def download(label, rows, columns, filename):
 
 def constructor():
     st.markdown(
-        '<p style="font-size:.78rem;letter-spacing:.17em;color:#d4a6ba;font-weight:650;margin:0">OBSIDIAN</p>',
+        '<p style="font-size:1.05rem;letter-spacing:.02em;color:#d4a6ba;font-weight:700;margin:0">FactScope</p>',
         unsafe_allow_html=True,
     )
     st.title("Конструктор целевой выборки")
@@ -129,7 +129,7 @@ def constructor():
             download("Риск-сигналы", result["risks"], SIGNAL_COLUMNS, "risks.csv")
 
 
-st.set_page_config(page_title="Obsidian · События МСП", layout="wide")
+st.set_page_config(page_title="FactScope · События МСП", layout="wide")
 st.markdown(f"<style>{Path(__file__).with_name('style.css').read_text(encoding='utf-8')}</style>",
             unsafe_allow_html=True)
 if os.getenv("OBSIDIAN_FRONTEND_MODE") == "api":
