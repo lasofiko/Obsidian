@@ -1,5 +1,9 @@
 """Постоянная очередь worker и ручного запуска."""
+import logging
+
+from pydantic import ValidationError
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from backend.database.events import save_result
 from backend.models.contracts import Candidate, RawDocument
@@ -8,6 +12,8 @@ from backend.repositories.documents import pending_records, save_raw_record
 from backend.repositories.registry import engine, get_company_by_inn
 from backend.rules import load_rules
 from shared.contracts import EventCandidate, RawRecord
+
+logger = logging.getLogger(__name__)
 
 
 def legacy_document(record):
@@ -59,13 +65,10 @@ def _pending():
 
 def process_queue(collect=None, extract=None):
     """extract(id, RawRecord) для нового контракта; текущий ML принимает RawDocument."""
-    with engine.connect() as lock:
-        if not lock.scalar(text("SELECT pg_try_advisory_lock(6247981)")):
+    with engine.begin() as lock:
+        if not lock.scalar(text("SELECT pg_try_advisory_xact_lock(6247981)")):
             return {"state": "busy"}
-        try:
-            return _run(collect, extract)
-        finally:
-            lock.execute(text("SELECT pg_advisory_unlock(6247981)"))
+        return _run(collect, extract)
 
 
 def _run(collect, extract):
@@ -78,31 +81,43 @@ def _run(collect, extract):
             if collect is None:
                 from collectors.tenders import collect_documents as collect
             for value in collect():
-                ingest(value)
+                try:
+                    ingest(value)
+                except ValidationError as exc:
+                    errors.append(f"Некорректный исходный документ: {exc.error_count()} ошибок валидации")
         except (ImportError, OSError) as exc:
             errors.append(str(exc))
         rules = load_rules()
         for key, record in _pending():
             try:
                 if extract is None:
-                    from ml.extractor import extract_candidate
-                    result = extract_candidate(legacy_document(record))
+                    from backend.ml_integration import extract_registered
+                    result = extract_registered(legacy_document(record))
                 else:
                     result = extract(key, record)
                 published += store_candidate(key, record, result, rules)
                 processed += 1
+            except OperationalError:
+                raise
             except ImportError as exc:
                 errors.append(str(exc))
                 break
             except Exception as exc:
                 errors.append(f"raw_record {key}: {exc}")
+    except OperationalError:
+        errors.append("База данных недоступна")
+        raise
     except Exception as exc:
         errors.append(str(exc))
     finally:
-        with engine.begin() as conn:
-            conn.execute(text("UPDATE pipeline_runs SET finished_at=now(),processed=:processed,"
-                              "published=:published,error=:error WHERE id=:id"),
-                         dict(id=run_id, processed=processed, published=published,
-                              error="\n".join(errors) or None))
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE pipeline_runs SET finished_at=now(),processed=:processed,"
+                                  "published=:published,error=:error WHERE id=:id"),
+                             dict(id=run_id, processed=processed, published=published,
+                                  error="\n".join(errors) or None))
+        except OperationalError:
+            logger.exception("Не удалось сохранить итог прохода %s", run_id)
+            raise
     return dict(id=run_id, state="error" if errors else "finished", processed=processed,
                 published=published, errors=errors)

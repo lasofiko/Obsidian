@@ -1,5 +1,6 @@
-from backend.repositories.registry import engine
 from psycopg.types.json import Jsonb
+
+from backend.repositories.registry import engine
 
 
 def list_events():
@@ -42,16 +43,16 @@ def apply_revision(conn, candidate, event):
     previous = conn.exec_driver_sql("SELECT payload FROM events WHERE event_id=%s", (event_id,)).fetchone()
     if event:
         payload = event.model_dump(mode="json")
+        conn.exec_driver_sql("DELETE FROM event_sources WHERE event_id=%s", (event_id,))
+        if previous and previous[0] == payload:
+            return "unchanged"
         conn.exec_driver_sql("INSERT INTO events (event_id,payload) VALUES (%s,%s) "
                      "ON CONFLICT (event_id) DO UPDATE SET payload=EXCLUDED.payload",
                      (event_id, Jsonb(payload)))
         conn.exec_driver_sql("DELETE FROM triggers WHERE event_id=%s", (event_id,))
         conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s)",
                              [(event_id, t["rule_id"], Jsonb(t)) for t in payload["triggers"]])
-        conn.exec_driver_sql("DELETE FROM event_sources WHERE event_id=%s", (event_id,))
         kind = "updated" if previous else "published"
-        if previous and previous[0] == payload:
-            return "unchanged"
     else:
         conn.exec_driver_sql("DELETE FROM events WHERE event_id=%s", (event_id,))
         kind = "cancelled" if candidate.status == "cancelled" else "no_matching_rule"

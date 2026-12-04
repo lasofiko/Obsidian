@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -6,13 +8,16 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 
+from backend.api import mvp
 from backend.main import app
 from backend.models.contracts import Candidate
-from backend.registry_demo import run_demo
+from backend.processing import process_queue
+from backend.registry_demo import CASES, run_demo
 from backend.repositories import registry
 from backend.rules import Rule, triggers_for
-from shared.contracts import Company
+from shared.contracts import Company, EventCandidate, Evidence, RawRecord
 
 
 def test_sale_and_risk_rules():
@@ -50,6 +55,9 @@ def test_registry_pipeline_api(isolated_db):
     assert run_demo()["processed"] == 0
     company = client.get("/api/companies/6163219921").json()
     assert company["ogrn"] == "1206100019366"
+    assert registry.get_company_by_inn(company["inn"]).ogrn == company["ogrn"]
+    assert registry.get_company_by_inn("0000000000") is None
+    assert client.get("/api/companies/0000000000").status_code == 404
     registry.import_companies([Company(inn="0800002254", name=company["name"], as_of=company["as_of"])])
     assert len(registry.find_companies_by_name(company["name"])) == 2
     event, = client.get("/api/events").json()
@@ -61,17 +69,11 @@ def test_registry_pipeline_api(isolated_db):
 
 
 def test_multiple_sources_ambiguous_and_retry(isolated_db):
-    from backend.processing import process_queue
-    from shared.contracts import EventCandidate, Evidence, RawRecord
-
     assert run_demo()["published"] == 1
     client = TestClient(app)
     published = client.get("/api/events").json()[0]
     document = RawRecord(source="Тестовый источник", source_record_id="test-2",
                          source_url="https://example.org/test-2", text="Тестовая цитата")
-    from backend.registry_demo import CASES
-    import json
-
     event_key = json.loads(CASES.read_text())[0]["procurement_number"]
 
     def extract(key, record):
@@ -98,3 +100,156 @@ def test_multiple_sources_ambiguous_and_retry(isolated_db):
 
     assert process_queue(unavailable, extract)["state"] == "error"
     assert "контрольная ошибка" in client.get("/api/pipeline/status").json()["error"]
+
+
+def test_revision_keeps_trigger_date_and_cancellation_blocks_replay(isolated_db):
+    assert run_demo()["published"] == 1
+    client = TestClient(app)
+    original_trigger, = client.get("/api/triggers").json()
+    original_notice, = client.get("/notifications").json()
+    case = json.loads(CASES.read_text())[0]
+    document = case["raw_document"]
+
+    def updated(_, record):
+        return Candidate(status="verified", reason="Контрольный повтор", revision=2,
+                         event_key=case["procurement_number"], event_type="construction_tender_won",
+                         company_name=case["expected"]["company_name"], inn=case["registry"]["query"],
+                         description=document["text"], evidence=record.text)
+
+    assert process_queue(lambda: [{**document, "document_id": "revision-2"}], updated)["processed"] == 1
+    assert client.get("/api/triggers").json() == [original_trigger]
+    assert client.get("/notifications").json() == [original_notice]
+
+    def cancel(_, record):
+        return Candidate(status="cancelled", reason="Контрольная отмена", revision=3,
+                         event_key=case["procurement_number"], evidence=record.text)
+
+    cancellation = {**document, "document_id": "cancelled", "text": "Решение отменено."}
+    assert process_queue(lambda: [cancellation], cancel)["processed"] == 1
+    assert process_queue(lambda: [cancellation], cancel)["processed"] == 0
+    assert process_queue(lambda: [{**document, "document_id": "replay"}], updated)["processed"] == 1
+    assert client.get("/events").json() == []
+    assert client.get("/api/triggers").json() == []
+    notices = client.get("/notifications", params={"after": original_notice["id"]}).json()
+    assert [notice["kind"] for notice in notices] == ["cancelled"]
+
+
+def test_invalid_document_and_ml_error_do_not_block_queue(isolated_db):
+    record = RawRecord(source="Тест", source_record_id="retry", source_url="https://example.org/retry",
+                       text="Документ для проверки повтора")
+    next_record = record.model_copy(update={"source_record_id": "next"})
+
+    def extract(_, raw):
+        if raw.source_record_id == "retry":
+            raise RuntimeError("Временная ошибка ML")
+        return Candidate(status="unverified", reason="Контрольный документ")
+
+    result = process_queue(lambda: [{}, record, next_record], extract)
+    assert result["state"] == "error"
+    assert result["processed"] == 1
+    assert any("Некорректный исходный документ" in error for error in result["errors"])
+    assert any("Временная ошибка ML" in error for error in result["errors"])
+    assert TestClient(app).get("/api/stats").json()["pending"] == 1
+
+    def unavailable():
+        raise OSError("Источник недоступен")
+
+    retry = process_queue(unavailable, lambda *_: Candidate(status="unverified", reason="Повтор"))
+    assert retry["processed"] == 1
+    assert TestClient(app).get("/api/stats").json()["pending"] == 0
+
+
+def test_database_unavailable_returns_503(monkeypatch):
+    def unavailable():
+        raise OperationalError(None, None, RuntimeError("Контрольный сбой БД"))
+
+    monkeypatch.setattr(mvp.engine, "connect", unavailable)
+    client = TestClient(app)
+    assert client.get("/health").status_code == 503
+    assert client.get("/api/events").status_code == 503
+    assert client.post("/api/pipeline/run").status_code == 503
+
+
+def test_manual_pipeline_reports_busy_while_lock_is_held(isolated_db):
+    with registry.engine.begin() as lock:
+        lock.execute(text("SELECT pg_advisory_xact_lock(6247981)"))
+        assert TestClient(app).post("/api/pipeline/run").json() == {"state": "busy"}
+
+
+def test_streamlit_renders_published_event(isolated_db, monkeypatch):
+    import requests
+    from streamlit.testing.v1 import AppTest
+
+    assert run_demo()["published"] == 1
+    client = TestClient(app)
+    monkeypatch.setenv("API_URL", "http://testserver")
+
+    def get(url, *, timeout):
+        assert url == "http://testserver/events"
+        return client.get(url)
+
+    monkeypatch.setattr(requests, "get", get)
+    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")).run()
+    assert not page.exception
+    assert any("6163219921" in entry.value for entry in page.caption)
+    assert any("Победа в строительном тендере" in entry.value for entry in page.markdown)
+
+
+def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monkeypatch):
+    from backend import ml_integration
+    from backend.repositories.ml_registry import PostgresRegistry
+    from ml.classifier import ClassificationError
+    from ml.test_extractor import COMPANY, INN, document, facts
+
+    registry.import_companies([Company(inn=INN, name=COMPANY, region="Москва",
+                                       as_of="2026-12-04", main_okved="41.20")])
+    matched, = PostgresRegistry().by_name("ооо тестмонтаж")
+    assert (matched.inn, matched.region, matched.okved) == (INN, "Москва", ("41.20",))
+    raw = document().model_dump()
+
+    def offline(_):
+        raise ClassificationError("Тест: шлюз временно недоступен")
+
+    monkeypatch.setattr(ml_integration, "classify_protocol", offline)
+    assert process_queue(collect=lambda: [raw])["state"] == "error"
+    client = TestClient(app)
+    assert client.get("/api/stats").json()["pending"] == 1
+    monkeypatch.setattr(ml_integration, "classify_protocol", lambda _: facts())
+    assert process_queue(collect=lambda: [])["published"] == 1
+    event, = client.get("/events").json()
+    assert (event["inn"], event["triggers"][0]["rule_id"]) == (INN, "tender_winner_credit")
+    assert process_queue(collect=lambda: [raw])["processed"] == 0
+    assert len(client.get("/notifications").json()) == 1
+
+
+def test_scheduler_runs_twice_in_separate_process(isolated_db):
+    import subprocess
+    import sys
+    import time
+
+    # Изолированная очередь и пустой источник позволяют проверить именно расписание.
+    program = ("from functools import partial\n"
+               "from backend import worker\n"
+               "worker.process_queue = partial(worker.process_queue, collect=tuple)\n"
+               "worker.main()")
+    env = dict(os.environ, POLL_INTERVAL_SECONDS="1")
+    process = subprocess.Popen([sys.executable, "-c", program], env=env)
+    try:
+        deadline = time.monotonic() + 20
+        client = TestClient(app)
+        while time.monotonic() < deadline:
+            assert process.poll() is None
+            run = client.get("/api/pipeline/status").json()
+            if run and run["id"] >= 2 and run["finished_at"]:
+                assert run["error"] is None
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("Worker не завершил два прохода за 20 секунд")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()

@@ -81,9 +81,13 @@ GET /notifications?after=0. В составе Event тип продукта по
 
 ```sh
 docker compose -p obsidian-registry-demo up -d --build api frontend
+docker compose -p obsidian-registry-demo run --rm migrate alembic current
 docker compose -p obsidian-registry-demo run --rm worker python -m backend.registry_demo
 docker compose -p obsidian-registry-demo run --rm worker python -m backend.registry_demo
-curl -s http://localhost:8000/api/triggers
+curl -fsS http://localhost:8000/api/companies/6163219921
+curl -fsS http://localhost:8000/events
+curl -fsS http://localhost:8000/api/triggers
+curl -fsS 'http://localhost:8000/notifications?after=0'
 docker compose -p obsidian-registry-demo run --rm -e OBSIDIAN_TEST_DB=1 worker python -m pytest -q
 ```
 
@@ -91,3 +95,68 @@ docker compose -p obsidian-registry-demo run --rm -e OBSIDIAN_TEST_DB=1 worker p
 Интерфейс доступен на localhost:8501. Интеграционный тест создаёт отдельную
 схему PostgreSQL. Контрольный адаптер использует разметку DEV-01 и предназначен
 для изолированной проверки хранения, правила и API.
+
+### Проверка на живых данных
+
+Используйте отдельный проект Compose. Если контрольный стенд запущен,
+освободите порты командой `docker compose -p obsidian-registry-demo down`.
+Для живого запуска нужны протокол, актуальная выгрузка Юли и настройки
+модели в локальном `.env`: DEEPSEEK_API_KEY либо LLM_BASE_URL, LLM_MODEL и
+LLM_API_KEY для совместимого шлюза. Модели передаётся текст протокола. В примере `companies.jsonl` содержит по одной
+записи модели `shared.contracts.Company` на строку.
+
+```sh
+docker compose -p obsidian-live up -d --build api frontend
+docker compose -p obsidian-live run --rm migrate alembic current
+docker compose -p obsidian-live run --rm -T worker python -c 'import sys,json; from backend.repositories.registry import import_companies; import_companies(json.loads(line) for line in sys.stdin if line.strip())' < companies.jsonl
+curl -fsS http://localhost:8000/health
+curl -fsS -X POST http://localhost:8000/api/pipeline/run
+curl -fsS http://localhost:8000/candidates
+curl -fsS http://localhost:8000/events
+curl -fsS http://localhost:8000/api/triggers
+curl -fsS 'http://localhost:8000/notifications?after=0'
+```
+
+Проверьте ревизию Alembic (для этой версии — `0004 (head)`) и поле
+`state` ручного запуска. Для приёмки откройте первичный протокол по ссылке
+из события, сверьте цитату и ИНН победителя с записью
+`GET /api/companies/{inn}`. Откройте http://localhost:8501 и нажмите
+«Обновить ленту». Карточка должна содержать того же победителя и ссылку.
+Сохраните последний ID уведомления. Повторите ручной проход на тех же
+документах и запросите `/notifications?after=<последний ID>`: ожидается
+пустой список, если новых документов и ревизий не поступало.
+
+```sh
+docker compose -p obsidian-live up -d worker
+docker compose -p obsidian-live logs --tail=30 worker
+curl -fsS http://localhost:8000/api/pipeline/status
+```
+
+Повторите последний запрос после интервала расписания (по умолчанию 60 с).
+Новый ID прохода, заполненное `finished_at` и пустое `error` подтверждают
+завершение следующего запуска. При ошибке проверьте поле `error` и журнал
+worker. Для остановки выполните `docker compose -p obsidian-live down`.
+
+Если автоматический сбор ещё не подключён, после загрузки реестра можно
+обработать протокол вручную. Подайте JSON модели RawRecord (source,
+source_url, source_record_id, text) с полным текстом оригинала. Программа
+добавит документ в очередь и запустит проход по ожидающим документам через
+ML Максима с поиском в PostgreSQL. Пустой ответ /events проверьте по
+/candidates и /api/pipeline/status. В DEV-01 из development.json сохранён
+лишь фрагмент текста; для живого прогона нужен исходный протокол с предметом,
+номером закупки, обозначением лота и решением комиссии.
+
+```sh
+docker compose -p obsidian-live run --rm -T worker python -m backend.process_document < protocol.json
+curl -fsS http://localhost:8000/events
+curl -fsS http://localhost:8000/candidates
+```
+
+Проверка одного уже полученного протокола через штатный классификатор, PostgreSQL
+и HTTP API из корня проекта:
+```sh
+./scripts/check-live-document.sh protocol.json companies.jsonl
+```
+Сценарий использует отдельный том проекта `obsidian-live-document`, API на 18000
+и Streamlit на 18501. При `unverified` выводит причину и завершает проверку;
+при `verified` сверяет ИНН, источник и правило опубликованной карточки.
