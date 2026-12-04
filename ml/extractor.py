@@ -1,1 +1,68 @@
-"""Извлечение сведений о событии из документа."""
+"""Получение решения по первому сценарию Obsidian из одного протокола."""
+
+from collections.abc import Callable, Iterable
+
+from backend.models.contracts import Candidate, RawDocument
+from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
+from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
+from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
+from ml.validator import validate_protocol
+
+
+def extract_candidate(
+    document: RawDocument,
+    *,
+    lookup_company: CompanyLookup | None = None,
+    registry: CompanyRegistry | None = None,
+    known_events: Iterable[KnownEvent] = (),
+    classify: Callable[[str], TenderFacts] | None = None,
+) -> Candidate:
+    """Принимает локальный реестр и ранее подтверждённые события от вызывающего кода."""
+    try:
+        facts = (classify or classify_protocol)(document.text)
+    except ClassificationError as exc:
+        return Candidate(status="unverified", reason=str(exc))
+
+    if facts.outcome == "irrelevant":
+        return Candidate(status="unverified", reason="Документ вне сценария строительной закупки")
+    if facts.outcome == "uncertain":
+        return Candidate(status="unverified", reason="Результат закупки нельзя определить однозначно")
+
+    revision, error = validate_protocol(document.text, facts)
+    if error:
+        return Candidate(status="unverified", reason=error)
+
+    key = tender_event_key(facts.purchase_number, facts.lot)
+    if facts.outcome == "cancelled":
+        return Candidate(
+            status="cancelled", reason="В документе подтверждена отмена итогов",
+            event_key=key, revision=revision, evidence=facts.evidence,
+        )
+
+    company, reason = resolve_company(
+        CompanyQuery(facts.company_name, facts.inn, facts.company_region, facts.company_okved),
+        registry=registry, lookup=lookup_company,
+    )
+    if not company:
+        return Candidate(
+            status="unverified", reason=reason, event_key=key, revision=revision,
+            event_type=EVENT_TYPE, inn=facts.inn, company_name=facts.company_name,
+            evidence=facts.evidence,
+        )
+    identity = EventIdentity(
+        company.inn, EVENT_TYPE, facts.event_date,
+        {"purchase_number": facts.purchase_number, "lot": normalize_lot(facts.lot)},
+    )
+    if find_duplicate_keys(identity, known_events) - {key}:
+        return Candidate(
+            status="unverified", reason="Событие совпадает с ранее подтверждённым по другому ключу",
+            event_key=key, revision=revision, event_type=EVENT_TYPE, inn=company.inn,
+            company_name=company.name, evidence=facts.evidence,
+        )
+    return Candidate(
+        status="verified", reason="Победитель подтверждён протоколом, ИНН найден в локальном реестре МСП",
+        event_key=key, revision=revision, event_type=EVENT_TYPE,
+        inn=company.inn, company_name=company.name,
+        description=f"Победитель строительной закупки № {facts.purchase_number}, лот {facts.lot} — {company.name}.",
+        evidence=facts.evidence,
+    )
