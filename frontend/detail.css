@@ -60,6 +60,27 @@
 }
 .st-key-studio_card_actions { margin-top: 4px; }
 .st-key-studio_card_actions :is(button, a) p { white-space: normal; overflow-wrap: anywhere; }
+.st-key-studio_card_actions [data-testid="stPopoverButton"] {
+    min-height: 40px;
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+}
+.st-key-studio_card_actions [data-testid="stPopoverButton"]:is(:hover, [aria-expanded="true"]) {
+    background: var(--blue-soft);
+    color: var(--ink);
+    border-color: var(--muted);
+}
+.st-key-studio_card_actions [data-testid="stPopoverButton"]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}
+html:has(.studio-page-feed, .studio-page-selection) [data-testid="stPopoverBody"] {
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+}
 .event-company-facts { margin: 0; font-size: 14px; line-height: 1.45; }
 .event-company-facts > div {
     display: grid; grid-template-columns: minmax(6em, .85fr) minmax(0, 1.5fr);

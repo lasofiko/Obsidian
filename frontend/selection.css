@@ -1,3 +1,32 @@
+.st-key-studio_selection_mode button[role="radio"],
+.st-key-studio_status button[role="radio"] {
+    min-height: 36px;
+    background: var(--paper);
+    border-color: var(--line);
+    color: var(--muted);
+}
+:is(.st-key-studio_selection_mode, .st-key-studio_status) button[role="radio"] p {
+    color: inherit;
+}
+:is(.st-key-studio_selection_mode, .st-key-studio_status) button[aria-checked="false"]:hover {
+    background: var(--blue-pale) !important;
+    color: var(--ink) !important;
+}
+:is(.st-key-studio_selection_mode, .st-key-studio_status) button[aria-checked="true"] {
+    background: var(--blue-soft) !important;
+    color: var(--ink) !important;
+    border-color: var(--muted) !important;
+    font-weight: 600;
+}
+:is(.st-key-studio_selection_mode, .st-key-studio_status) button[role="radio"]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    z-index: 1;
+}
+.st-key-studio_status [role="radiogroup"] {
+    gap: 6px;
+}
+
 .st-key-studio_result_toolbar {
     justify-content: space-between;
     gap: 12px 20px;
