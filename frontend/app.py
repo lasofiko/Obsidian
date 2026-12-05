@@ -8,9 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options, load_demo_observations
 from frontend.filters import select_clients
-from frontend.config import INDUSTRIES
+from frontend.config import EVIDENCE_LABELS, INDUSTRIES
 
 EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере",
+                "court_enforcement": "Судебное взыскание",
                 "funding_received": "Получение финансирования",
                 "production_launch": "Запуск производства",
                 "vacancy_published": "Публикация вакансии"}
@@ -72,8 +73,8 @@ def company_card(company, demo):
                     for source in event["sources"]:
                         st.link_button(source["name"], source["url"])
                     for evidence in event.get("evidence", []):
-                        st.write("**Подтверждающая цитата:**", evidence["quote"])
-                        st.link_button("Документ с цитатой", evidence["source_url"])
+                        st.markdown("**" + EVIDENCE_LABELS.get(evidence.get("kind"), "Подтверждающая цитата") + "**")
+                        st.text(evidence["quote"])
 
 
 def registry_search():

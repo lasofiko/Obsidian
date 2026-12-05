@@ -118,7 +118,7 @@ def test_api_success(monkeypatch):
             if url.endswith("/api/pipeline/status"):
                 result.json.return_value = None
                 return result
-            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith("/candidates") else [sample_event()]
+            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith(("/candidates", "/notifications")) else [sample_event()]
             return result
         get.side_effect = response
         page = AppTest.from_file("app.py")
@@ -203,7 +203,7 @@ def test_company_registry():
 
 
 def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
-    from frontend import studio
+    from frontend import notifications, studio
 
     current = [sample_event()]
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
@@ -211,6 +211,7 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     monkeypatch.setattr(studio, "load_candidates", lambda: [])
     monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
+    monkeypatch.setattr(notifications, "load_notifications", lambda _after: [])
     page = AppTest.from_file("app.py")
     page.query_params["page"] = "feed"
     page.run()

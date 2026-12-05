@@ -674,5 +674,74 @@ class StructuredProtocolTest(unittest.TestCase):
         classify.assert_not_called()
 
 
+class WinnerBindingTest(unittest.TestCase):
+    def test_company_mentioned_in_notification_is_not_the_winner(self):
+        for evidence in (
+            f"Комиссия решила признать победителем участника №43, уведомить {COMPANY}.",
+            f"Комиссия решила признать победителем ГК Строй, уведомить {COMPANY}.",
+            f"Комиссия решила признать победителем по лоту №4. {COMPANY} уведомили о решении.",
+        ):
+            with self.subTest(evidence=evidence):
+                lookup = Mock(return_value=COMPANY)
+                result = extract_candidate(document(TEXT.replace(WINNER, evidence)),
+                                           classify=lambda _: facts(evidence=evidence), lookup_company=lookup)
+                self.assertEqual(result.status, "unverified")
+                lookup.assert_not_called()
+
+    def test_company_can_be_resolved_through_its_winning_bid(self):
+        evidence = "Комиссия решила признать победителем участника №42."
+        lookup = Mock(return_value=COMPANY)
+        result = extract_candidate(document(TEXT.replace(WINNER, evidence)),
+                                   classify=lambda _: facts(evidence=evidence), lookup_company=lookup)
+        self.assertEqual((result.status, result.inn, result.evidence), ("verified", INN, evidence))
+        lookup.assert_called_once_with(INN)
+
+    def test_duplicate_bid_number_or_other_lot_cannot_establish_the_winner(self):
+        evidence = "Комиссия решила признать победителем участника №42."
+        duplicate = OTHER.replace("Заявка 43", "Заявка 42")
+        for text in (
+            TEXT.replace(OTHER, duplicate),
+            f"{SCOPE}\nЛот №5.\n{IDENTITY}\nЛот №4.\n{WINNER}",
+        ):
+            with self.subTest(text=text):
+                lookup = Mock(return_value=COMPANY)
+                result = extract_candidate(document(text.replace(WINNER, evidence)),
+                                           classify=lambda _: facts(evidence=evidence), lookup_company=lookup)
+                self.assertEqual(result.status, "unverified")
+                lookup.assert_not_called()
+
+    def test_customer_inn_next_to_winner_name_is_not_winner_inn(self):
+        for separator in (". ", "\n", ", "):
+            identity = f"Участник {COMPANY}{separator}Заказчик: ИНН {INN}."
+            with self.subTest(separator=separator):
+                lookup = Mock(return_value=COMPANY)
+                result = extract_candidate(document(TEXT.replace(IDENTITY, identity)),
+                                           classify=lambda _: facts(identity_evidence=identity),
+                                           lookup_company=lookup)
+                self.assertEqual(result.status, "unverified")
+                lookup.assert_not_called()
+
+    def test_inn_cannot_be_quoted_without_its_final_digits(self):
+        identity = f"{COMPANY}, ИНН {INN}"
+        lookup = Mock(return_value=COMPANY)
+        result = extract_candidate(document(TEXT.replace(IDENTITY, f"{identity}12.")),
+                                   classify=lambda _: facts(identity_evidence=identity), lookup_company=lookup)
+        self.assertEqual(result.status, "unverified")
+        lookup.assert_not_called()
+
+    def test_registry_attributes_belong_to_same_company_record(self):
+        registry = RegistryIndex([RegistryCompany(INN, COMPANY, region="г. Москва", okved=("41.20",))])
+        for separator, status in ((" | ", "verified"), (". Заказчик: ", "unverified")):
+            identity = f"{COMPANY}{separator}регион регистрации: г. Москва, ОКВЭД 41.20."
+            with self.subTest(separator=separator):
+                result = extract_candidate(
+                    document(TEXT.replace(IDENTITY, identity)),
+                    classify=lambda _: facts(inn=None, company_region="г. Москва", company_okved="41.20",
+                                             identity_evidence=identity),
+                    registry=registry,
+                )
+                self.assertEqual(result.status, status)
+
+
 if __name__ == "__main__":
     unittest.main()

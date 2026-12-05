@@ -1,13 +1,17 @@
 """Единая точка получения трёх связанных наборов для конструктора."""
 
 from copy import deepcopy
+from datetime import date, datetime
 import os
+from typing import Literal
+from urllib.parse import quote
+
 import requests
-from pydantic import BaseModel, TypeAdapter
-from datetime import datetime
+from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAdapter
+
 from backend.models.contracts import Candidate
 from backend.models.event import Event, Source, SelectionEvent
-from shared.contracts import Company
+from shared.contracts import Company, Inn, Text
 
 from frontend.mock_data import COMPANIES, EVENTS, TRIGGERS
 
@@ -34,6 +38,84 @@ class Diagnostic(BaseModel):
     source: Source
     candidate: Candidate
     outcome: str
+
+
+class ProgramEvidence(BaseModel):
+    kind: str | None = None
+    quote: Text
+    source_url: HttpUrl
+
+
+class SectorAmendment(BaseModel):
+    source_url: HttpUrl
+    title: Text
+    status: Literal["no_change", "requires_review"]
+    reason: Text
+
+
+class SectorProgram(BaseModel):
+    program_id: Text
+    title: Text
+    source_url: HttpUrl
+    source_name: Text
+    opens_at: AwareDatetime
+    closes_at: AwareDatetime
+    stage: Literal["scheduled", "open", "closed"]
+    evidence: list[ProgramEvidence]
+    matched_count: int = Field(ge=0)
+    reason: str | None = None
+    product: str | None = None
+    amendments: list[SectorAmendment] = Field(default_factory=list)
+
+
+class SectorCompany(BaseModel):
+    inn: Inn
+    company_name: Text
+    main_okved: Text
+    region: Text
+    registry_as_of: date
+    reason: Text
+    checks: list[str]
+
+
+class Notification(BaseModel):
+    id: int = Field(gt=0)
+    event_id: Text
+    kind: Text
+    payload: dict[str, JsonValue]
+
+
+SECTOR_PROGRAMS = TypeAdapter(list[SectorProgram])
+SECTOR_COMPANIES = TypeAdapter(list[SectorCompany])
+NOTIFICATIONS = TypeAdapter(list[Notification])
+
+
+def _load_collection(path, adapter, error, *, params=None, timeout=8):
+    url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+    try:
+        response = requests.get(url + path, params=params, timeout=timeout)
+        response.raise_for_status()
+        return adapter.validate_python(response.json())
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable(error) from exc
+
+
+def load_sector_programs():
+    return _load_collection("/api/sector-programs", SECTOR_PROGRAMS,
+                            "Не удалось получить программы отраслевого радара. Повторите запрос.")
+
+
+def load_sector_companies(program_id, *, limit=50, offset=0, inn=None):
+    params = {"inn": inn} if inn else {"limit": limit, "offset": offset}
+    return _load_collection(f"/api/sector-programs/{quote(program_id, safe='')}/companies", SECTOR_COMPANIES,
+                            "Не удалось получить компании по этой программе. Повторите запрос.",
+                            params=params)
+
+
+def load_notifications(after):
+    return _load_collection("/notifications", NOTIFICATIONS,
+                            "Автообновление недоступно. Записи можно обновить вручную.",
+                            params={"after": after}, timeout=4)
 
 
 def load_pipeline_status():

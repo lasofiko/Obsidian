@@ -2,14 +2,17 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from email.utils import format_datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from backend.models.contracts import RawDocument
 from collectors.news_storage import RawNews
-from ml.llm_adapter import ClassificationError
+from ml.llm_adapter import ChatCompletionsAdapter, ClassificationError, GatewayError, GatewayUnavailable
 from ml.news_filter import export_selection
-from ml.news_parser import NewsResult, main, parse_news, process_available
+from ml.news_parser import ARTICLE_RETRY_SECONDS, BatchReport, NewsResult, main, parse_news, process_available, run_news_batch
 
 PLANNED = "Компания «Механика» планирует открыть новый цех в Перми."
 FUNDED = "Компания «Механика» получила заём на закупку оборудования."
@@ -41,9 +44,11 @@ class NewsParserTest(unittest.TestCase):
             json.dumps({"events": [planned()]}, ensure_ascii=False),
         ]
         args = ["--input", str(source), "--output", str(output)]
-        with patch("ml.news_parser.model_from_environment", return_value=model):
+        with patch("ml.news_parser.model_from_environment", return_value=model), patch("ml.news_parser.time.time") as clock:
+            clock.return_value = 1000
             self.assertEqual(main(args), 1)
             self.assertEqual([json.loads(line)["status"] for line in source.read_text().splitlines()], ["new", "parsed"])
+            clock.return_value += ARTICLE_RETRY_SECONDS
             self.assertEqual(main(args), 0)
             self.assertEqual(main(args), 0)
         rows = [json.loads(line) for line in source.read_text().splitlines()]
@@ -69,6 +74,116 @@ class NewsParserTest(unittest.TestCase):
             self.assertEqual(main(["--input", str(source), "--output", str(root / "another.jsonl")]), 0)
         self.assertEqual(model.complete_json.call_count, 1)
         self.assertEqual(len(output.read_text().splitlines()), 1)
+
+    def test_new_articles_drain_before_failed_retries_and_failures_are_bounded_by_digest(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        ids = ["bad-one", "bad-two", "good-one", "good-two", "good-three"]
+        articles = [DOCUMENT.model_copy(update={"document_id": name, "text": DOCUMENT.text + f"\n{name}"}) for name in ids]
+        source.write_text("".join(article.model_dump_json() + "\n" for article in articles), encoding="utf-8")
+        model = Mock()
+        model.complete_json.side_effect = lambda _prompt, article: json.dumps({"events": [
+            planned(evidence="Не было в статье") if "bad-" in article and "исправлено" not in article else planned(),
+        ]})
+        def run():
+            return run_news_batch(source, output, limit=3, min_score=None)
+
+        with patch("ml.news_parser.model_from_environment", return_value=model), patch("ml.news_parser.time.time") as clock:
+            clock.return_value = 1000
+            self.assertEqual(run(), BatchReport(errors=2, has_ready=True, retry_at=1000 + ARTICLE_RETRY_SECONDS))
+            self.assertEqual(run(), BatchReport(retry_at=1000 + ARTICLE_RETRY_SECONDS))
+            self.assertEqual(model.complete_json.call_count, 5)
+            clock.return_value += ARTICLE_RETRY_SECONDS
+            self.assertEqual(run(), BatchReport(errors=2))
+            self.assertEqual(run(), BatchReport())
+            self.assertEqual(model.complete_json.call_count, 7)
+            queue = [RawNews.model_validate_json(line) for line in source.read_text().splitlines()]
+            queue[0] = queue[0].model_copy(update={"text": queue[0].text + " исправлено"})
+            source.write_text("".join(article.model_dump_json() + "\n" for article in queue), encoding="utf-8")
+            self.assertEqual(run(), BatchReport())
+            with patch("ml.news_parser.PARSER_VERSION", "next"):
+                model.complete_json.side_effect = None
+                model.complete_json.return_value = '{"events":[]}'
+                self.assertEqual(run(), BatchReport())
+        saved = [NewsResult.model_validate_json(line) for line in output.read_text().splitlines()]
+        self.assertEqual([result.document_id for result in saved], ["good-one", "good-two", "good-three", "bad-one", "bad-two"])
+        self.assertEqual(model.complete_json.call_count, 9)
+
+    def test_gateway_cooldown_survives_restart_and_preserves_completed_rows(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        articles = [DOCUMENT.model_copy(update={"document_id": str(i)}) for i in range(3)]
+        source.write_text("".join(article.model_dump_json() + "\n" for article in articles), encoding="utf-8")
+        model = Mock()
+        model.complete_json.side_effect = ['{"events":[]}', GatewayError(429, "ограничение", retry_after=120),
+                                           '{"events":[]}', '{"events":[]}']
+        with patch("ml.news_parser.model_from_environment", return_value=model), patch("ml.news_parser.time.time") as clock:
+            clock.return_value = 1000
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport(errors=1, retry_at=1120))
+            self.assertEqual(len(output.read_text().splitlines()), 1)
+            self.assertEqual([RawNews.model_validate_json(line).status for line in source.read_text().splitlines()],
+                             ["parsed", "new", "new"])
+            clock.return_value = 1119
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport(retry_at=1120))
+            self.assertEqual(model.complete_json.call_count, 2)
+            clock.return_value = 1120
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport())
+        self.assertEqual(model.complete_json.call_count, 4)
+        results = [NewsResult.model_validate_json(line) for line in output.read_text().splitlines()]
+        self.assertEqual([result.document_id for result in results], ["0", "1", "2"])
+        self.assertEqual(json.loads(output.with_name(output.name + ".retry.json").read_text())["articles"], {})
+
+    def test_gateway_transport_failures_back_off_without_charging_articles(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        articles = [DOCUMENT.model_copy(update={"document_id": str(i)}) for i in range(2)]
+        source.write_text("".join(article.model_dump_json() + "\n" for article in articles), encoding="utf-8")
+        model = Mock()
+        model.complete_json.side_effect = [GatewayUnavailable("сбой транспорта"), GatewayError(503, "недоступно"),
+                                           '{"events":[]}', '{"events":[]}']
+        with patch("ml.news_parser.model_from_environment", return_value=model), patch("ml.news_parser.time.time") as clock:
+            clock.return_value = 1000
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport(errors=1, retry_at=1005))
+            clock.return_value = 1005
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport(errors=1, retry_at=1015))
+            self.assertEqual(json.loads(output.with_name(output.name + ".retry.json").read_text())["articles"], {})
+            self.assertEqual(output.read_text(), "")
+            clock.return_value = 1015
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport())
+        self.assertEqual(model.complete_json.call_count, 4)
+        self.assertEqual(len(output.read_text().splitlines()), 2)
+
+    def test_auth_failure_does_not_schedule_a_busy_loop(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        source.write_text(DOCUMENT.model_dump_json() + "\n", encoding="utf-8")
+        model = Mock()
+        model.complete_json.side_effect = GatewayError(401, "нет доступа")
+        with patch("ml.news_parser.model_from_environment", return_value=model):
+            self.assertEqual(run_news_batch(source, output, limit=3), BatchReport(errors=1))
+        self.assertEqual(model.complete_json.call_count, 1)
+        self.assertEqual(output.read_text(), "")
+        self.assertFalse(output.with_name(output.name + ".retry.json").exists())
+
+    def test_standalone_drains_ready_batches_and_sleeps_until_gateway_retry(self):
+        reports = [BatchReport(has_ready=True), BatchReport(retry_at=1012), KeyboardInterrupt]
+        with (patch("ml.news_parser.run_news_batch", side_effect=reports) as batch,
+              patch("ml.news_parser.time.time", return_value=1000), patch("ml.news_parser.time.sleep") as sleep):
+            self.assertEqual(main(["--interval", "300", "--limit", "3"]), 0)
+        self.assertEqual(batch.call_count, 3)
+        sleep.assert_called_once_with(12)
+
+    def test_gateway_parses_retry_after_seconds_and_http_dates(self):
+        adapter = ChatCompletionsAdapter("https://example.test/v1", "test-key", "test-model")
+        now = datetime.fromtimestamp(1000, tz=timezone.utc)
+        header_date = format_datetime(datetime.fromtimestamp(1042, tz=timezone.utc), usegmt=True)
+        for value, seconds in [("120", 120), (header_date, 42), ("negative", None)]:
+            error = HTTPError("https://example.test/v1", 429, "slow", {"retry-after": value}, io.BytesIO())
+            with (self.subTest(value=value), patch("ml.llm_adapter.urlopen", side_effect=error),
+                  patch("ml.llm_adapter.datetime") as clock, self.assertRaises(GatewayError) as raised):
+                clock.now.return_value = now
+                adapter.complete_json("Инструкции", "Текст")
+            self.assertEqual(raised.exception.retry_after, seconds)
 
     def test_gateway_check_uses_a_short_prompt_without_opening_article_files(self):
         model = Mock(model="test-model")

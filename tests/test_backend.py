@@ -442,7 +442,8 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
 
     def get(url, *, timeout, params=None):
         assert url.startswith("http://testserver/api/selection") or url in (
-            "http://testserver/candidates", "http://testserver/api/pipeline/status")
+            "http://testserver/candidates", "http://testserver/api/pipeline/status",
+            "http://testserver/notifications")
         return client.get(url, params=params)
 
     monkeypatch.setattr(requests, "get", get)

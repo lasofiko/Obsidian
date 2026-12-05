@@ -1,6 +1,13 @@
+import re
+
 from psycopg.types.json import Jsonb
 
 from backend.repositories.registry import engine
+
+_COURT_KEY = re.compile(
+    r"court:(А[0-9]{1,3}-[0-9]+)/((?:20)?[0-9]{2})(?:-[0-9]+){0,4}:"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}):([0-9]{10}|[0-9]{12})"
+)
 
 
 def list_events():
@@ -68,7 +75,10 @@ def active_cancellation_target(purchase_number, published_at):
 def _current_publication_proof(conn, event_id, source):
     return conn.exec_driver_sql(
         """SELECT
-            (SELECT s.evidence FROM event_sources s
+            (SELECT CASE WHEN jsonb_array_length(ce.candidate->'evidence_items') > 0
+                         THEN ce.candidate->'evidence_items'
+                         ELSE jsonb_build_array(jsonb_build_object('source_url', %s::text, 'quote', s.evidence))
+                    END FROM event_sources s
                 JOIN raw_records r ON r.id=s.raw_record_id
                 JOIN company_events ce USING(raw_record_id)
                 WHERE s.event_id=%s AND r.source=%s AND r.payload->>'source_url'=%s
@@ -77,7 +87,7 @@ def _current_publication_proof(conn, event_id, source):
                 JOIN company_events ce USING(raw_record_id)
                 WHERE s.event_id=%s AND ce.candidate->>'event_date' IS NOT NULL
                 ORDER BY ce.revision DESC, ce.id LIMIT 1)""",
-        (event_id, source["name"], source["url"], event_id),
+        (source["url"], event_id, source["name"], source["url"], event_id),
     ).one()
 
 
@@ -115,12 +125,13 @@ def apply_revision(conn, candidate, event, raw_record_id=None):
         payload = event.model_dump(mode="json")
         notice_date = candidate.event_date.isoformat() if candidate.event_date else None
         source = payload["sources"][0]
+        evidence = candidate.publication_evidence(source["url"])
         if previous and previous[0] == payload:
             if raw_record_id is None:
                 return "unchanged"
-            previous_quote, previous_date = _current_publication_proof(conn, event_id, source)
+            previous_evidence, previous_date = _current_publication_proof(conn, event_id, source)
             notice_date = notice_date or previous_date
-            if previous_quote == candidate.evidence and previous_date == notice_date:
+            if previous_evidence == evidence and previous_date == notice_date:
                 return "unchanged"
         else:
             conn.exec_driver_sql("DELETE FROM event_sources WHERE event_id=%s", (event_id,))
@@ -131,7 +142,7 @@ def apply_revision(conn, candidate, event, raw_record_id=None):
             conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s)",
                                  [(event_id, t["rule_id"], Jsonb(t)) for t in payload["triggers"]])
         kind = "updated" if previous else "published"
-        payload.update(event_date=notice_date, evidence=[{"source_url": source["url"], "quote": candidate.evidence}])
+        payload.update(event_date=notice_date, evidence=evidence)
     else:
         conn.exec_driver_sql("DELETE FROM events WHERE event_id=%s", (event_id,))
         kind = "cancelled" if candidate.status == "cancelled" else "no_matching_rule"
@@ -155,34 +166,118 @@ def notify(conn, event_id, revision, kind, payload):
 
 def save_result(document, candidate, event, raw_record_id=None, detail=None):
     with engine.begin() as conn:
-        if raw_record_id is not None:
-            processed, = conn.exec_driver_sql(
-                "SELECT processed_at FROM raw_records WHERE id=%s FOR UPDATE", (raw_record_id,)
-            ).one()
-            if processed:
-                return 0
-        outcome = "unverified"
-        if candidate.status != "unverified":
-            outcome = apply_revision(conn, candidate, event, raw_record_id)
+        if raw_record_id is not None and _processed_at(conn, raw_record_id):
+            return 0
+        return _save_locked_result(conn, document, candidate, event, raw_record_id, detail)
+
+
+def save_queue_result(document, candidate, event, raw_record_id, detail, cancellations):
+    with engine.begin() as conn:
+        if _processed_at(conn, raw_record_id):
+            return 0, 0
+        processed = 1
+        if cancellations:
+            processed += _save_prior_cancellations(conn, candidate, cancellations)
+        return _save_locked_result(conn, document, candidate, event, raw_record_id, detail), processed
+
+
+def _processed_at(conn, raw_record_id):
+    return conn.exec_driver_sql(
+        "SELECT processed_at FROM raw_records WHERE id=%s FOR UPDATE", (raw_record_id,)
+    ).scalar_one()
+
+
+def _save_prior_cancellations(conn, final, cancellations):
+    from backend.pipeline import event_id_for
+
+    event_id = event_id_for(final.event_key)
+    conn.exec_driver_sql("INSERT INTO event_state (event_id) VALUES (%s) ON CONFLICT DO NOTHING", (event_id,))
+    revision = conn.exec_driver_sql(
+        "SELECT revision FROM event_state WHERE event_id=%s FOR UPDATE", (event_id,)
+    ).scalar_one()
+    if final.revision <= revision:
+        return 0
+
+    processed = 0
+    for raw_id, document, cancellation in cancellations:
+        was_processed = _processed_at(conn, raw_id) is not None
+        if was_processed and conn.exec_driver_sql(
+            "SELECT status FROM company_events WHERE raw_record_id=%s", (raw_id,)
+        ).scalar_one_or_none() != "unverified":
+            continue
+        # Record the higher revision before the final can create a card or notification.
+        _save_locked_result(conn, document, cancellation, None, raw_id, None)
+        processed += not was_processed
+    return processed
+
+
+def _stored_court_key(conn, event_key):
+    match = _COURT_KEY.fullmatch(event_key)
+    if not match:
+        return event_key
+    case_number, year, decision_date, inn = match.groups()
+    year = year[-2:]
+    canonical = f"court:{case_number}/20{year}:{decision_date}:{inn}"
+    equivalent = rf"^court:{case_number}/(20)?{year}(-[0-9]+){{0,4}}:{decision_date}:{inn}$"
+    # Serialize the first write across aliases, including the legacy worker entry point.
+    conn.exec_driver_sql("SELECT pg_advisory_xact_lock(863210, hashtext(%s))", (canonical,))
+    existing = conn.exec_driver_sql(
+        """WITH aliases(event_key) AS (
+               SELECT %s::text
+               UNION
+               SELECT event_key FROM company_events WHERE event_key ~ %s
+               UNION
+               SELECT candidate->>'event_key' FROM candidate_results WHERE candidate->>'event_key' ~ %s
+           )
+           SELECT a.event_key FROM aliases a
+           JOIN event_state s ON s.event_id=encode(sha256(convert_to(a.event_key, 'UTF8')), 'hex')
+           LEFT JOIN events e ON e.event_id=s.event_id
+           LEFT JOIN LATERAL (
+               SELECT id FROM notifications WHERE event_id=s.event_id ORDER BY id LIMIT 1
+           ) first_notice ON TRUE
+           ORDER BY first_notice.id NULLS LAST, e.event_id IS NULL, a.event_key<>%s, a.event_key
+           LIMIT 1""",
+        (canonical, equivalent, equivalent, canonical),
+    ).scalar_one_or_none()
+    return existing or canonical
+
+
+def _save_locked_result(conn, document, candidate, event, raw_record_id, detail):
+    outcome = "unverified"
+    if candidate.status != "unverified":
+        if candidate.event_type == "court_enforcement":
+            event_key = _stored_court_key(conn, candidate.event_key)
+            if event_key != candidate.event_key:
+                from backend.pipeline import event_id_for
+
+                candidate = candidate.model_copy(update={"event_key": event_key})
+                if detail is not None:
+                    detail = {**detail, "event_key": event_key}
+                if event is not None:
+                    event = event.model_copy(update={"event_id": event_id_for(event_key)})
+        outcome = apply_revision(conn, candidate, event, raw_record_id)
+    conn.exec_driver_sql(
+        """INSERT INTO candidate_results(source_name,document_id,document,candidate,outcome,document_digest)
+           SELECT %s, %s, doc, %s, %s, sha256(convert_to(doc::text, 'UTF8'))
+           FROM (VALUES (%s::jsonb)) AS input(doc)
+           ON CONFLICT (source_name,document_id,document_digest) DO UPDATE
+           SET candidate=EXCLUDED.candidate, outcome=EXCLUDED.outcome, processed_at=now()""",
+        (document.source.name, document.document_id, Jsonb(candidate.model_dump(mode="json")),
+         outcome, Jsonb(document.model_dump(mode="json")))
+    )
+    if raw_record_id is not None:
         conn.exec_driver_sql(
-            """INSERT INTO candidate_results(source_name,document_id,document,candidate,outcome,document_digest)
-               SELECT %s, %s, doc, %s, %s, sha256(convert_to(doc::text, 'UTF8'))
-               FROM (VALUES (%s::jsonb)) AS input(doc)
-               ON CONFLICT (source_name,document_id,document_digest) DO UPDATE
-               SET candidate=EXCLUDED.candidate, outcome=EXCLUDED.outcome, processed_at=now()""",
-            (document.source.name, document.document_id, Jsonb(candidate.model_dump(mode="json")),
-             outcome, Jsonb(document.model_dump(mode="json")))
-        )
-        if raw_record_id is not None:
+            """INSERT INTO company_events(raw_record_id,event_key,revision,status,candidate,outcome)
+               VALUES (%s,%s,%s,%s,%s,%s)
+               ON CONFLICT(raw_record_id) DO UPDATE SET event_key=EXCLUDED.event_key,
+                   revision=EXCLUDED.revision, status=EXCLUDED.status,
+                   candidate=EXCLUDED.candidate, outcome=EXCLUDED.outcome""",
+            (raw_record_id, candidate.event_key, candidate.revision, candidate.status,
+             Jsonb(detail or candidate.model_dump(mode="json")), outcome))
+        if event and outcome in {"published", "updated", "unchanged", "already_processed"}:
             conn.exec_driver_sql(
-                "INSERT INTO company_events(raw_record_id,event_key,revision,status,candidate,outcome) "
-                "VALUES (%s,%s,%s,%s,%s,%s)",
-                (raw_record_id, candidate.event_key, candidate.revision, candidate.status,
-                 Jsonb(detail or candidate.model_dump(mode="json")), outcome))
-            if event and outcome in {"published", "updated", "unchanged", "already_processed"}:
-                conn.exec_driver_sql(
-                    "INSERT INTO event_sources SELECT event_id,%s,%s FROM events WHERE event_id=%s "
-                    "AND payload->>'inn'=%s AND payload->>'event_type'=%s ON CONFLICT DO NOTHING",
-                    (raw_record_id, candidate.evidence, event.event_id, event.inn, event.event_type))
-            conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_record_id,))
+                "INSERT INTO event_sources SELECT event_id,%s,%s FROM events WHERE event_id=%s "
+                "AND payload->>'inn'=%s AND payload->>'event_type'=%s ON CONFLICT DO NOTHING",
+                (raw_record_id, candidate.evidence, event.event_id, event.inn, event.event_type))
+        conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_record_id,))
     return int(outcome == "published")

@@ -21,13 +21,16 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
         FROM events e
         LEFT JOIN companies c ON c.inn=e.payload->>'inn'
         LEFT JOIN LATERAL (
-            SELECT jsonb_agg(jsonb_build_object('quote', latest.evidence,
-                'source_url', latest.url) ORDER BY latest.raw_record_id) AS evidence,
+            SELECT jsonb_agg(CASE WHEN jsonb_array_length(latest.evidence_items) > 0
+                    THEN latest.evidence_items
+                    ELSE jsonb_build_array(jsonb_build_object('quote', latest.evidence, 'source_url', latest.url))
+                END ORDER BY latest.raw_record_id) AS evidence,
                 jsonb_agg(jsonb_build_object('name', latest.source,
                 'url', latest.url) ORDER BY latest.raw_record_id) AS sources
             FROM (
                 SELECT DISTINCT ON (r.source, r.payload->>'source_url')
-                    r.source, r.payload->>'source_url' AS url, s.evidence, s.raw_record_id
+                    r.source, r.payload->>'source_url' AS url, s.evidence, s.raw_record_id,
+                    ce.candidate->'evidence_items' AS evidence_items
                 FROM event_sources s
                 JOIN raw_records r ON r.id=s.raw_record_id
                 LEFT JOIN company_events ce USING(raw_record_id)
@@ -64,9 +67,10 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
                 sources.append(source)
         triggers = [t for t in event['triggers']
                     if (not rule_id or t['rule_id'] == rule_id) and (not product or t.get('product') == product)]
+        evidence = [item for source_evidence in row['evidence'] for item in source_evidence]
         selection.append({**event, 'sources': sources, 'triggers': triggers, 'region': row['company'].get('region'),
                           'category': row['company'].get('category'), 'okved': row['company'].get('main_okved'),
-                          'event_date': row['event_date'], 'evidence': row['evidence']})
+                          'event_date': row['event_date'], 'evidence': evidence})
     return selection
 
 

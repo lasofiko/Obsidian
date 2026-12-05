@@ -2,27 +2,35 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
 import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
+from itertools import chain
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from backend.models.contracts import Inn, RawDocument, Text
 from backend.models.event import Source
 from collectors.news_storage import RawNews, news_lock, update_news_statuses
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_text
-from ml.llm_adapter import ClassificationError, GatewayError, JsonModel, model_from_environment
+from ml.llm_adapter import ClassificationError, DocumentTooLong, GatewayError, GatewayUnavailable, JsonModel, model_from_environment
 from ml.news_filter import score_news
 from ml.validator import INN, date_is_named
 
 logger = logging.getLogger(__name__)
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+PARSER_VERSION = "1"
+MAX_ARTICLE_ATTEMPTS = 2
+ARTICLE_RETRY_SECONDS = 30
 
 EventType = Literal[
     "business_opening", "production_launch", "production_expansion", "new_sales_channel",
@@ -66,6 +74,25 @@ class NewsResult(BaseModel):
     status: Literal["extracted", "partial", "no_events", "filtered_out"]
     events: list[NewsEvent]
     diagnostics: list[str]
+
+
+@dataclass(frozen=True)
+class BatchReport:
+    errors: int = 0
+    has_ready: bool = False
+    retry_at: float | None = None
+
+
+class ArticleRetry(BaseModel):
+    attempts: int
+    retry_at: float | None
+    reason: str
+
+
+class NewsRetryState(BaseModel):
+    articles: dict[str, ArticleRetry] = Field(default_factory=dict)
+    gateway_retry_at: float | None = None
+    gateway_failures: int = 0
 
 
 NEWS_PROMPT = """
@@ -191,43 +218,160 @@ def process_available(
     source, output, seen: set[str], model: JsonModel, limit: int | None = None,
     *, min_score: int | None = 2,
 ) -> int:
-    failures = attempted = events = filtered = 0
+    """Process streams without persistent retry state for in-memory callers."""
+    return _process_batch(source, output, seen, model, limit, min_score, NewsRetryState(), lambda: None).errors
+
+
+def _write_result(output, seen, result):
+    output.write(result.model_dump_json() + "\n")
+    output.flush()
+    os.fsync(output.fileno())
+    seen.add(result.document_id)
+
+
+def _save_retry_state(path: Path, state: NewsRetryState) -> None:
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(state.model_dump_json() + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _defer_gateway(state: NewsRetryState, error: ClassificationError) -> float:
+    state.gateway_failures += 1
+    fallback = min(300, 5 * 2 ** min(state.gateway_failures - 1, 6))
+    delay = error.retry_after if isinstance(error, GatewayError) else None
+    state.gateway_retry_at = time.time() + (fallback if delay is None else max(1.0, delay))
+    return state.gateway_retry_at
+
+
+def _process_batch(source, output, seen: set[str], model: JsonModel | None, limit: int | None, min_score: int | None,
+                   state: NewsRetryState, checkpoint: Callable[[], None]) -> BatchReport:
+    failures = attempted = events = filtered = quarantined = ready_count = 0
+    untried = []
+    retries = []
+    delayed = []
+    pending_ids = set()
+    now = time.time()
+    version = hashlib.sha256(f"{PARSER_VERSION}\0{NEWS_PROMPT}".encode()).hexdigest()
     for line in source:
         # Сборщик может параллельно дописывать последнюю строку.
         if not line.endswith("\n"):
             break
         document = RawNews.model_validate_json(line)
-        if document.status == "parsed" or document.document_id in seen:
+        if document.status == "parsed" or document.document_id in seen or document.document_id in pending_ids:
             continue
-        if limit is not None and attempted >= limit:
-            break
         title, _, body = document.text.partition("\n\n")
         relevance = score_news(title, body, threshold=min_score) if min_score is not None else None
         if relevance is not None and not relevance["send_to_llm"]:
-            result = NewsResult(
+            _write_result(output, seen, NewsResult(
                 document_id=document.document_id, source=document.source, status="filtered_out", events=[],
                 diagnostics=[relevance["reason"]],
-            )
+            ))
             filtered += 1
+            continue
+        pending_ids.add(document.document_id)
+        digest = hashlib.sha256(document.text.encode()).hexdigest()
+        key = f"{document.document_id}:{version}:{digest}"
+        retry = state.articles.get(key)
+        if retry and retry.retry_at is None:
+            quarantined += 1
+        elif retry and retry.retry_at > now:
+            delayed.append(retry.retry_at)
         else:
+            ready_count += 1
+            window = retries if retry else untried
+            if limit is None or len(window) < limit:
+                window.append((document, key, retry))
+
+    gateway_retry_at = state.gateway_retry_at if state.gateway_retry_at and state.gateway_retry_at > time.time() else None
+    gateway_blocked = False
+    if not gateway_retry_at:
+        # Preserve arrival order within each group and drain untried articles first.
+        for document, key, retry in chain(untried, retries):
+            if limit is not None and attempted >= limit:
+                break
+            if model is None:
+                model = model_from_environment(env_file=ENV_FILE)
             attempted += 1
             try:
                 result = parse_news(document, adapter=model)
             except ClassificationError as exc:
-                logger.error("%s: %s", document.document_id, exc)
                 failures += 1
-                if isinstance(exc, GatewayError) and exc.status in {401, 402, 403, 404, 429}:
+                if isinstance(exc, GatewayError) and exc.status in {401, 402, 403, 404}:
+                    logger.error("%s: %s", document.document_id, exc)
+                    gateway_blocked = True
                     break
+                if (isinstance(exc, GatewayUnavailable)
+                        or isinstance(exc, GatewayError) and (exc.status in {408, 429} or 500 <= exc.status < 600)):
+                    gateway_retry_at = _defer_gateway(state, exc)
+                    checkpoint()
+                    logger.warning("%s: %s. Повтор шлюза через %.1f с", document.document_id, exc,
+                                   gateway_retry_at - time.time())
+                    break
+                attempts = (retry.attempts if retry else 0) + 1
+                retry_at = time.time() + ARTICLE_RETRY_SECONDS
+                if attempts >= MAX_ARTICLE_ATTEMPTS or isinstance(exc, DocumentTooLong):
+                    retry_at = None
+                    quarantined += 1
+                else:
+                    delayed.append(retry_at)
+                state.articles[key] = ArticleRetry(attempts=attempts, retry_at=retry_at, reason=str(exc))
+                state.gateway_retry_at = None
+                state.gateway_failures = 0
+                checkpoint()
+                logger.warning("%s: %s (%s/%s%s)", document.document_id, exc, attempts, MAX_ARTICLE_ATTEMPTS,
+                               ", требуется проверка" if retry_at is None else "")
                 continue
-        output.write(result.model_dump_json() + "\n")
-        output.flush()
-        os.fsync(output.fileno())
-        seen.add(document.document_id)
-        events += len(result.events)
-        if result.status == "partial":
-            logger.warning("%s: %s", document.document_id, "; ".join(result.diagnostics))
-    logger.info("Статей отправлено: %s, отсеяно: %s, событий: %s, ошибок: %s", attempted, filtered, events, failures)
-    return failures
+            _write_result(output, seen, result)
+            if retry or state.gateway_retry_at is not None:
+                state.articles.pop(key, None)
+                state.gateway_retry_at = None
+                state.gateway_failures = 0
+                checkpoint()
+            events += len(result.events)
+            if result.status == "partial":
+                logger.warning("%s: %s", document.document_id, "; ".join(result.diagnostics))
+
+    logger.info("Статей для модели: %s, отсеяно: %s, событий: %s, ошибок: %s, на проверке: %s",
+                attempted, filtered, events, failures, quarantined)
+    if gateway_blocked or gateway_retry_at is not None:
+        return BatchReport(errors=failures, retry_at=gateway_retry_at)
+    now = time.time()
+    return BatchReport(errors=failures, has_ready=attempted < ready_count or any(t <= now for t in delayed),
+                       retry_at=min((t for t in delayed if t > now), default=None))
+
+
+def run_news_batch(input_path: Path, output_path: Path, *, limit: int | None, min_score: int | None = 2) -> BatchReport:
+    """Process a bounded work batch without sleeping. Deadlines are Unix timestamps."""
+    input_path = input_path.resolve()
+    output_path = output_path.resolve()
+    if input_path == output_path or limit is not None and limit < 1:
+        raise ValueError("Файлы входа и выхода должны различаться, limit >= 1")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    input_path.parent.mkdir(parents=True, exist_ok=True)
+    processing_lock = input_path.with_name(input_path.name + ".processing.lock")
+    retry_path = output_path.with_name(output_path.name + ".retry.json")
+    if input_path == retry_path:
+        raise ValueError("Файл статей совпадает с файлом состояния повторов")
+    with news_lock(processing_lock), input_path.open(encoding="utf-8") as source, output_path.open("a+", encoding="utf-8") as output:
+        fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            state = NewsRetryState.model_validate_json(retry_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            state = NewsRetryState()
+        output.seek(0)
+        seen = {NewsResult.model_validate_json(line).document_id for line in output}
+        report = _process_batch(source, output, seen, None, limit, min_score, state,
+                                lambda: _save_retry_state(retry_path, state))
+        update_news_statuses(input_path, seen)
+        return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -246,8 +390,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        model = model_from_environment(env_file=ENV_FILE)
         if args.check_gateway:
+            model = model_from_environment(env_file=ENV_FILE)
             logger.info("Проверяю модель %s коротким запросом", model.model)
             content = model.complete_json("Ответь только JSON-объектом.", 'Верни {"ok": true}.')
             try:
@@ -258,31 +402,23 @@ def main(argv: list[str] | None = None) -> int:
                 raise ClassificationError("Шлюз ответил, но модель вернула неожиданный контрольный результат")
             logger.info("Шлюз ответил, JSON получен")
             return 0
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        input_path = args.input.resolve()
-        processing_lock = input_path.with_name(input_path.name + ".processing.lock")
-        input_path.parent.mkdir(parents=True, exist_ok=True)
-        with news_lock(processing_lock), args.output.open("a+", encoding="utf-8") as output:
-            fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            output.seek(0)
-            seen = {NewsResult.model_validate_json(line).document_id for line in output}
-            while True:
-                try:
-                    with input_path.open(encoding="utf-8") as source:
-                        failures = process_available(
-                            source, output, seen, model, args.limit,
-                            min_score=None if args.no_filter else args.min_score,
-                        )
-                except FileNotFoundError:
-                    if not args.interval:
-                        raise
-                    logger.info("Ожидаю файл со статьями: %s", args.input)
-                    failures = 0
-                else:
-                    update_news_statuses(input_path, seen)
-                if not args.interval:
-                    return int(bool(failures))
-                time.sleep(args.interval)
+        while True:
+            try:
+                result = run_news_batch(args.input, args.output, limit=args.limit,
+                                        min_score=None if args.no_filter else args.min_score)
+            except FileNotFoundError:
+                if not args.interval or args.input.is_file():
+                    raise
+                logger.info("Ожидаю файл со статьями: %s", args.input)
+                result = BatchReport()
+            if not args.interval:
+                return int(bool(result.errors))
+            if result.has_ready:
+                continue
+            delay = args.interval
+            if result.retry_at is not None:
+                delay = min(delay, max(0.0, result.retry_at - time.time()))
+            time.sleep(delay)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, ClassificationError) as exc:
