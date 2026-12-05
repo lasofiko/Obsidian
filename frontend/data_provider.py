@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAd
 
 from backend.models.contracts import Candidate
 from backend.models.event import Event, Source, SelectionEvent
+from ml.news_parser import NewsResult
 from shared.contracts import Company, Inn, Text
 
 from frontend.mock_data import COMPANIES, EVENTS, TRIGGERS
@@ -166,6 +167,34 @@ def load_demo_observations(filters=None, *, options=False):
         return payload
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить сведения из источников.") from exc
+
+
+def load_news_observations():
+    url = os.getenv("FACTSCOPE_NEWS_EVENTS_URL")
+    if not url:
+        return []
+    try:
+        response = requests.get(url, timeout=8)
+        response.raise_for_status()
+        # A concurrent append can leave the final JSONL record incomplete.
+        lines = response.content.rpartition(b"\n")[0].splitlines()
+        observations = {}
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            result = NewsResult.model_validate_json(line)
+            source = result.source.model_dump(mode="json")
+            for index, event in enumerate(result.events):
+                row_id = f"{result.document_id}:{index}"
+                observations.setdefault(row_id, {
+                    **event.model_dump(mode="json"),
+                    "id": row_id,
+                    "kind": "live_news",
+                    "source": source,
+                })
+        return list(observations.values())
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось загрузить обработанные новости.") from exc
 
 
 def load_company(inn):

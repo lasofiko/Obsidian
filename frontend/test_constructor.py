@@ -87,6 +87,10 @@ def test_default_landing_opens_without_api(monkeypatch, theme, other_theme, imag
         markup = BeautifulSoup("".join(element.value for element in page.html), "html.parser")
         assert markup.h1.get_text(" ", strip=True) == "Анализ бизнеса"
         assert markup.select_one(".studio-jump")["href"] == f"?page=feed&theme={theme}"
+        first_link = markup.select_one(".landing-nav nav a")
+        assert first_link.text == "Лента событий"
+        assert first_link["href"] == f"?page=feed&theme={theme}"
+        assert markup.select_one(".landing-actions a[href='#case']").text == "О проекте"
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
         assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
             f"business-district-mobile{image_suffix}.webp")

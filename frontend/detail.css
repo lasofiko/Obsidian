@@ -28,7 +28,7 @@
     background: var(--positive);
 }
 .event-status.review::before { background: var(--psb-orange); }
-.event-status.archive::before, .event-status.scenario::before { background: var(--muted); }
+.event-status.archive::before, .event-status.scenario::before, .event-status.news::before { background: var(--muted); }
 .st-key-studio_card [data-testid="stCaptionContainer"] {
     font-variant-numeric: tabular-nums;
 }

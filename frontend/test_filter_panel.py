@@ -8,10 +8,10 @@ def filter_app():
 import streamlit as st
 from frontend.studio import filter_panel
 
-page = st.radio('Раздел', ['selection', 'feed', 'analytics'], key='view')
+page = st.radio('Раздел', ['feed', 'analytics'], key='view')
 if page != 'analytics':
     filter_panel({'regions': st.session_state.get('regions', ['Москва']), 'event_types': ['production_launch'],
-                  'event_dates': ['2026-03-04']}, page)
+                  'event_dates': ['2026-03-04']})
 """).run()
 
 
