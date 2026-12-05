@@ -4,6 +4,9 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+
+import pytest
 
 from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records
 from collectors.tenders import collect_documents
@@ -64,6 +67,53 @@ class GosplanTest(unittest.TestCase):
         self.assertNotEqual(result.raw_document.document_id, cancellation.raw_document.document_id)
         self.assertEqual([(p.role, p.inn) for p in cancellation.participants], [("customer", "5260200603")])
 
+    def test_refreshes_corrected_content_with_same_document_id(self):
+        original_purchase = purchase(document())
+        corrected = {**original_purchase, "updated_at": "2026-05-06T09:00:00",
+                     "object_info": "Реконструкция тепловой сети"}
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            cache = Path(workdir)
+            with patch("collectors.gosplan._get_json", side_effect=[
+                [index_item(original_purchase)], original_purchase, [index_item(corrected)], corrected,
+            ]):
+                first, = collect_protocol_records(since=SINCE, cache_dir=cache)
+                updated, = collect_protocol_records(since=SINCE, cache_dir=cache)
+            self.assertEqual(first.raw_document.document_id, updated.raw_document.document_id)
+            self.assertIn("Реконструкция тепловой сети", updated.raw_document.text)
+            self.assertNotEqual(first.raw_document.text, updated.raw_document.text)
+
+    def test_attachment_error_does_not_skip_other_purchases(self):
+        notice = document(kind="purchaseNotice", urlVSRZ="https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=demo")
+        final = document(attachments={"document": {"fileName": "итоги.docx", "url": "https://zakupki.gov.ru/example"}})
+        first = purchase(notice, final)
+        second = {**purchase(document(guid="second")), "purchase_number": "32615933894"}
+        links = '<a value="итоги.docx" href="/etp/downloadppf?uuid=file">Итоги</a>'.encode()
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(first), index_item(second)], first, second]):
+                with patch("collectors.gosplan.download", side_effect=[links, b"broken DOCX"]):
+                    records = collect_protocol_records(since=SINCE, cache_dir=Path(workdir))
+                    self.assertEqual(next(records).purchase_number, second["purchase_number"])
+                    with self.assertRaisesRegex(OSError, f"{NUMBER}: .*DOCX"):
+                        next(records)
+
+    def test_rate_limit_stops_new_details_but_keeps_cached_purchases(self):
+        first = purchase(document())
+        uncached = {**purchase(document(guid="uncached")), "purchase_number": "32615933894"}
+        cached = {**purchase(document(guid="cached")), "purchase_number": "32615933895"}
+        error = OSError("Ошибка загрузки документа (HTTP 429)")
+        error.__cause__ = HTTPError(f"{API}/{NUMBER}", 429, "Too Many Requests", {}, None)
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            cache = Path(workdir)
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(cached)], cached]):
+                original, = collect_protocol_records(since=SINCE, cache_dir=cache)
+            items = [index_item(state) for state in (first, uncached, cached)]
+            with patch("collectors.gosplan._get_json", side_effect=[items, error]) as get:
+                records = collect_protocol_records(since=SINCE, cache_dir=cache)
+                self.assertEqual(next(records), original)
+                with self.assertRaisesRegex(OSError, "HTTP 429"):
+                    next(records)
+                self.assertEqual(get.call_count, 2)
+
     def test_rad_document_yields_winner_only_from_decision(self):
         notice = document(kind="purchaseNotice", urlVSRZ="https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=demo")
         final = document(
@@ -103,7 +153,6 @@ class GosplanTest(unittest.TestCase):
 def test_manifest_delivers_remaining_protocols_after_one_failure(tmp_path, monkeypatch):
     from collectors import tenders
     from unittest.mock import Mock
-    import pytest
 
     def entry(key):
         return {"document_id": key, "source": {"name": "ETP", "url": f"https://example.test/{key}"}}

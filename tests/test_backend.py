@@ -127,6 +127,22 @@ def test_selection_filters_and_evidence(isolated_db):
     assert client.get("/api/companies", params={"search": "6163219921"}).json() == [company]
 
 
+def test_published_event_stays_visible_when_company_leaves_registry(isolated_db):
+    assert run_demo()["published"] == 1
+    client = TestClient(app)
+    original, = client.get("/api/selection").json()
+    snapshot = {"version": "2026-12-04", "saved": 1, "sha256": "new-snapshot"}
+    registry.import_companies([Company(inn="0800002254", name="Другая компания", as_of="2026-12-04")],
+                              snapshot=snapshot)
+    current, = client.get("/api/selection").json()
+    assert current["event_id"] == original["event_id"] == client.get("/events").json()[0]["event_id"]
+    assert current["region"] is current["category"] is current["okved"] is None
+    for query in (current["inn"], current["company_name"]):
+        assert client.get("/api/selection", params={"search": query}).json() == [current]
+    assert client.get("/api/selection", params={"region": original["region"]}).json() == []
+    assert client.get("/api/selection/filters").json()["rule_ids"] == ["tender_winner_credit"]
+
+
 @pytest.mark.parametrize("isolated_db", ["0005"], indirect=True)
 def test_upgrade_reconciles_previous_winner_decisions(isolated_db):
     from backend.pipeline import build_event
@@ -212,14 +228,21 @@ def test_multiple_sources_ambiguous_and_retry(isolated_db):
     result = process_queue(lambda: [document], extract)
     assert result["state"] == "finished"
     assert result["published"] == 0
-    assert len(client.get("/api/events/" + published["event_id"]).json()["sources"]) == 2
+    sources = client.get("/api/events/" + published["event_id"]).json()["sources"]
+    assert len(sources) == 2
+    assert client.get("/api/selection").json()[0]["sources"] == sources
     assert len(client.get("/notifications").json()) == 1
 
     # Более новая ревизия с исходной карточкой сохраняет второе подтверждение.
-    original = json.loads(CASES.read_text())[0]["raw_document"]
+    case = json.loads(CASES.read_text())[0]
+    original = case["raw_document"]
     updated = dict(original, document_id="unchanged-revision-2")
-    assert process_queue(lambda: [updated], lambda k, r: extract(k, r).model_copy(
-        update={"revision": 2}))["processed"] == 1
+    def replay(key, record):
+        return extract(key, record).model_copy(update={
+            "revision": 2, "evidence": [Evidence(source_url=record.source_url, quote=case["expected"]["evidence"])]
+        })
+
+    assert process_queue(lambda: [updated], replay)["processed"] == 1
     assert len(client.get("/api/events/" + published["event_id"]).json()["sources"]) == 2
     assert len(client.get("/notifications").json()) == 1
 
@@ -249,7 +272,7 @@ def test_revision_keeps_trigger_date_and_cancellation_blocks_replay(isolated_db)
         return Candidate(status="verified", reason="Контрольный повтор", revision=2,
                          event_key=case["procurement_number"], event_type="construction_tender_won",
                          company_name=case["expected"]["company_name"], inn=case["registry"]["query"],
-                         description=document["text"], evidence=record.text)
+                         description=document["text"], evidence=case["expected"]["evidence"])
 
     assert process_queue(lambda: [{**document, "document_id": "revision-2"}], updated)["processed"] == 1
     assert client.get("/api/triggers").json() == [original_trigger]
@@ -267,6 +290,75 @@ def test_revision_keeps_trigger_date_and_cancellation_blocks_replay(isolated_db)
     assert client.get("/api/triggers").json() == []
     notices = client.get("/notifications", params={"after": original_notice["id"]}).json()
     assert [notice["kind"] for notice in notices] == ["cancelled"]
+
+
+@pytest.mark.parametrize("date_correction", [True, False], ids=["date", "quote"])
+def test_material_revision_updates_notice_without_resetting_rule(isolated_db, date_correction):
+    assert run_demo()["published"] == 1
+    client = TestClient(app)
+    original, = client.get("/api/selection").json()
+    original_trigger, = client.get("/api/triggers").json()
+    original_notice, = client.get("/notifications").json()
+    case = json.loads(CASES.read_text())[0]
+    document = case["raw_document"]
+    quote = case["expected"]["evidence"] if date_correction else "Уточняющее свидетельство."
+    corrected = {**document, "document_id": "correction-2", "text": document["text"] + "\n" + quote}
+
+    def extract(_, record):
+        return Candidate(status="verified", reason="Подтверждённое уточнение", revision=2,
+                         event_key=case["procurement_number"], event_type=original["event_type"],
+                         company_name=original["company_name"], inn=original["inn"],
+                         description=original["description"], event_date="2026-12-03" if date_correction else None,
+                         evidence=quote)
+
+    assert process_queue(lambda: [corrected], extract)["processed"] == 1
+    assert process_queue(lambda: [corrected], extract)["processed"] == 0
+    current, = client.get("/api/selection").json()
+    notice, = client.get("/notifications", params={"after": original_notice["id"]}).json()
+    assert notice["kind"] == "updated" and notice["revision"] == 2
+    assert current["event_date"] == ("2026-12-03" if date_correction else original["event_date"])
+    assert notice["payload"]["event_date"] == current["event_date"]
+    assert notice["payload"]["evidence"] == current["evidence"] == [{"source_url": document["source"]["url"], "quote": quote}]
+    assert client.get("/api/selection/filters").json()["event_dates"] == [current["event_date"]]
+    assert client.get("/api/triggers").json() == [original_trigger]
+
+
+@pytest.mark.parametrize(
+    ("published_at", "lot", "cancelled"),
+    [("2026-12-04T09:00:00+03:00", "1", True), ("2026-12-02T09:00:00+03:00", "1", False),
+     ("2026-12-04T09:00:00+03:00", "2", False)],
+    ids=["later-matching-document", "older-document", "wrong-lot"],
+)
+def test_worker_binds_separate_cancellation_to_publication(isolated_db, published_at, lot, cancelled):
+    registry.import_companies([Company(inn="6163219921", name="Компания А", as_of="2026-12-04")],
+                              control_dataset=True)
+    purchase_number = "32400000001"
+    protocol = dict(purchase_number=purchase_number, protocol_number="TEST-01", kind="final",
+                    representation="pdf", revision="1")
+    final = RawRecord(source="РАД", source_url="https://tender.lot-online.ru/example/final",
+                      source_record_id="winner", text="Комиссия признала победителя.",
+                      published_at="2026-12-03T09:00:00+03:00", metadata={"protocol": protocol})
+    winner = Candidate(status="verified", reason="Подтверждено", event_key=f"eis:{purchase_number}:1",
+                       event_type="construction_tender_won", inn="6163219921", company_name="Компания А",
+                       description=final.text, evidence=final.text)
+    assert process_queue(lambda: [final], lambda *_: winner)["published"] == 1
+    cancellation = RawRecord(
+        source="РАД", source_url="https://tender.lot-online.ru/example/cancellation", source_record_id="cancellation",
+        text=f"Комиссия решила отменить итоговый протокол № TEST-01 закупки № {purchase_number} по лоту №{lot}.",
+        published_at=published_at, metadata={"protocol": {**protocol, "kind": "cancellation", "protocol_number": "TEST-02"}},
+    )
+    assert process_queue(lambda: [cancellation])["processed"] == 1
+    client = TestClient(app)
+    verdicts = {row["document_id"]: row["candidate"] for row in client.get("/candidates").json()}
+    assert verdicts["cancellation"]["status"] == ("cancelled" if cancelled else "unverified")
+    assert bool(client.get("/events").json()) is not cancelled
+    notices = client.get("/notifications").json()
+    assert [notice["kind"] for notice in notices] == (["published", "cancelled"] if cancelled else ["published"])
+    if cancelled:
+        assert notices[-1]["revision"] == 2
+        replay = final.model_copy(update={"source_record_id": "replay"})
+        assert process_queue(lambda: [replay], lambda *_: winner)["published"] == 0
+        assert client.get("/events").json() == []
 
 
 def test_invalid_document_and_ml_error_do_not_block_queue(isolated_db):
@@ -390,19 +482,27 @@ def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monk
     assert len(client.get("/notifications").json()) == 1
 
 
-def test_worker_stops_after_gateway_rate_limit(isolated_db, monkeypatch):
+def test_worker_continues_local_extraction_after_gateway_rate_limit(isolated_db, monkeypatch):
     from unittest.mock import Mock
     from backend import ml_integration
     from ml.llm_adapter import GatewayError
-    from ml.test_extractor import COMPANY, INN, document
+    from ml.test_extractor import COMPANY, INN, RAD_TEXT, document, facts
     registry.import_companies([Company(inn=INN, name=COMPANY, as_of="2026-12-04")], control_dataset=True)
     raw = document().model_dump()
     classify = Mock(side_effect=GatewayError(429, "parallel requests"))
     monkeypatch.setattr(ml_integration, "classify_protocol", classify)
-    result = process_queue(collect=lambda: [raw, {**raw, "document_id": "second"}])
-    assert result["state"] == "error" and result["processed"] == 0
+    local = {"document_id": "local-rad", "source": {"name": "РАД", "url": "https://tender.lot-online.ru/example"},
+             "text": RAD_TEXT}
+    result = process_queue(collect=lambda: [raw, {**raw, "document_id": "second"}, local])
+    assert result["state"] == "error" and result["processed"] == result["published"] == 1
     assert classify.call_count == 1
-    assert TestClient(app).get("/api/stats").json()["pending"] == 2
+    assert len(result["errors"]) == 1
+    client = TestClient(app)
+    assert client.get("/api/stats").json()["pending"] == 2
+    assert client.get("/api/selection").json()[0]["sources"] == [local["source"]]
+    monkeypatch.setattr(ml_integration, "classify_protocol", lambda _: facts(outcome="irrelevant"))
+    assert process_queue(collect=tuple)["processed"] == 2
+    assert client.get("/api/stats").json()["pending"] == 0
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["A-then-B", "B-then-A"])

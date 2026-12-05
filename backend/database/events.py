@@ -39,7 +39,49 @@ def list_notifications(after):
     return [dict(id=i, event_id=e, revision=r, kind=k, payload=p) for i, e, r, k, p in rows]
 
 
-def apply_revision(conn, candidate, event):
+def active_cancellation_target(purchase_number, published_at):
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql(
+            """SELECT DISTINCT ce.event_key, r.payload#>>'{metadata,protocol,protocol_number}', es.revision
+               FROM events e
+               JOIN event_state es USING(event_id)
+               JOIN event_sources s USING(event_id)
+               JOIN raw_records r ON r.id=s.raw_record_id
+               JOIN company_events ce ON ce.raw_record_id=r.id AND ce.revision=es.revision
+               WHERE starts_with(ce.event_key, %s)
+                 AND e.payload->>'event_type' = 'construction_tender_won'
+                 AND ce.status = 'verified' AND NOT es.winner_conflict
+                 AND r.payload#>>'{metadata,protocol,purchase_number}'=%s
+                 AND r.payload#>>'{metadata,protocol,kind}'='final'
+                 AND r.payload#>>'{metadata,protocol,representation}' IN ('pdf', 'docx')
+                 AND NULLIF(r.payload#>>'{metadata,protocol,protocol_number}', '') IS NOT NULL
+                 AND (r.payload->>'published_at')::timestamptz < %s
+               LIMIT 2""",
+            (f"eis:{purchase_number}:", purchase_number, published_at),
+        ).fetchall()
+    if len(rows) == 1:
+        event_key, protocol_number, revision = rows[0]
+        return event_key.split(":", 2)[2], protocol_number, revision
+    return None
+
+
+def _current_publication_proof(conn, event_id, source):
+    return conn.exec_driver_sql(
+        """SELECT
+            (SELECT s.evidence FROM event_sources s
+                JOIN raw_records r ON r.id=s.raw_record_id
+                JOIN company_events ce USING(raw_record_id)
+                WHERE s.event_id=%s AND r.source=%s AND r.payload->>'source_url'=%s
+                ORDER BY ce.revision DESC, ce.id LIMIT 1),
+            (SELECT ce.candidate->>'event_date' FROM event_sources s
+                JOIN company_events ce USING(raw_record_id)
+                WHERE s.event_id=%s AND ce.candidate->>'event_date' IS NOT NULL
+                ORDER BY ce.revision DESC, ce.id LIMIT 1)""",
+        (event_id, source["name"], source["url"], event_id),
+    ).one()
+
+
+def apply_revision(conn, candidate, event, raw_record_id=None):
     from backend.pipeline import event_id_for
 
     event_id = event_id_for(candidate.event_key)
@@ -71,16 +113,25 @@ def apply_revision(conn, candidate, event):
     previous = conn.exec_driver_sql("SELECT payload FROM events WHERE event_id=%s", (event_id,)).fetchone()
     if event:
         payload = event.model_dump(mode="json")
+        notice_date = candidate.event_date.isoformat() if candidate.event_date else None
+        source = payload["sources"][0]
         if previous and previous[0] == payload:
-            return "unchanged"
-        conn.exec_driver_sql("DELETE FROM event_sources WHERE event_id=%s", (event_id,))
-        conn.exec_driver_sql("INSERT INTO events (event_id,payload) VALUES (%s,%s) "
-                     "ON CONFLICT (event_id) DO UPDATE SET payload=EXCLUDED.payload",
-                     (event_id, Jsonb(payload)))
-        conn.exec_driver_sql("DELETE FROM triggers WHERE event_id=%s", (event_id,))
-        conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s)",
-                             [(event_id, t["rule_id"], Jsonb(t)) for t in payload["triggers"]])
+            if raw_record_id is None:
+                return "unchanged"
+            previous_quote, previous_date = _current_publication_proof(conn, event_id, source)
+            notice_date = notice_date or previous_date
+            if previous_quote == candidate.evidence and previous_date == notice_date:
+                return "unchanged"
+        else:
+            conn.exec_driver_sql("DELETE FROM event_sources WHERE event_id=%s", (event_id,))
+            conn.exec_driver_sql("INSERT INTO events (event_id,payload) VALUES (%s,%s) "
+                         "ON CONFLICT (event_id) DO UPDATE SET payload=EXCLUDED.payload",
+                         (event_id, Jsonb(payload)))
+            conn.exec_driver_sql("DELETE FROM triggers WHERE event_id=%s", (event_id,))
+            conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s)",
+                                 [(event_id, t["rule_id"], Jsonb(t)) for t in payload["triggers"]])
         kind = "updated" if previous else "published"
+        payload.update(event_date=notice_date, evidence=[{"source_url": source["url"], "quote": candidate.evidence}])
     else:
         conn.exec_driver_sql("DELETE FROM events WHERE event_id=%s", (event_id,))
         kind = "cancelled" if candidate.status == "cancelled" else "no_matching_rule"
@@ -112,7 +163,7 @@ def save_result(document, candidate, event, raw_record_id=None, detail=None):
                 return 0
         outcome = "unverified"
         if candidate.status != "unverified":
-            outcome = apply_revision(conn, candidate, event)
+            outcome = apply_revision(conn, candidate, event, raw_record_id)
         conn.exec_driver_sql(
             """INSERT INTO candidate_results(source_name,document_id,document,candidate,outcome,document_digest)
                SELECT %s, %s, doc, %s, %s, sha256(convert_to(doc::text, 'UTF8'))
