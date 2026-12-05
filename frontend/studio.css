@@ -673,8 +673,18 @@ html:has(.studio-theme-dark) {
     & :is([data-testid="stDialog"], [data-testid="stExpander"]) :is(summary, button) {
         color: var(--ink);
     }
-    & [data-testid="stExpander"] summary:is(:hover, :focus-visible) {
-        background: var(--blue-soft);
+    & [data-testid="stExpander"] details > summary {
+        background-color: var(--paper);
+    }
+    & [data-testid="stExpander"] details[open] > summary {
+        background-color: var(--blue-pale);
+    }
+    & [data-testid="stExpander"] details > summary:is(:hover, :focus-visible) {
+        background-color: var(--blue-soft);
+    }
+    & [data-testid="stExpander"] details > summary:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: -2px;
     }
     & :is([data-testid="stNumberInputContainer"], [data-testid="stDateInputField"],
           [data-testid="stSelectbox"] div:has(> input[role="combobox"]),
