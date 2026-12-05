@@ -149,7 +149,13 @@ def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[s
     cancellation = None
     cancellation_revisions: set[int] = set()
     saw_cancellation = False
+    allow_revision_footer = False
     for fragment in DECISION_BREAK.split(tail):
+        if not fragment.strip():
+            continue
+        if allow_revision_footer and (footer := REVISION.fullmatch(fragment.strip())):
+            cancellation_revisions.add(int(footer[1]))
+        allow_revision_footer = False
         decision = normalize_lot(fragment)
         purchase_refs = set(PURCHASE_REFERENCE.findall(decision))
         lot_refs = _lot_references(decision)
@@ -176,7 +182,8 @@ def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[s
             purchases == {purchase} and lots == {lot}
             and purchase_is_unambiguous and lot_is_unambiguous and not OTHER_LOTS.search(decision)
         ):
-            cancellation_revisions = revisions
+            cancellation_revisions = revisions.copy()
+            allow_revision_footer = True
         else:
             cancellation_revisions = set()
     return cancellation, cancellation_revisions, saw_cancellation
@@ -202,7 +209,8 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
     decision_purchases = set(PURCHASE_REFERENCE.findall(decision))
     if decision_purchases and decision_purchases != {facts.purchase_number}:
         return ProtocolValidation(error="Цитата итогового решения ссылается на другую закупку")
-    if LOT_MENTION.search(decision) and not lot_pattern.search(decision):
+    decision_lots = _lot_references(decision)
+    if (decision_lots and decision_lots != {lot}) or (LOT_MENTION.search(decision) and not lot_pattern.search(decision)):
         return ProtocolValidation(error="Цитата итогового решения ссылается на другой лот")
 
     if facts.event_date:
@@ -211,6 +219,13 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
             return ProtocolValidation(error="Цитата не подтверждает дату результата закупки")
 
     if facts.outcome == "cancelled":
+        # An unqualified quotation in a multi-lot or multi-purchase protocol cannot
+        # identify the event to retract simply by borrowing scope from another section.
+        context = normalize_lot(text)
+        if not decision_lots and _lot_references(context) - {lot}:
+            return ProtocolValidation(error="Цитата об отмене не определяет лот однозначно")
+        if not decision_purchases and set(PURCHASE_REFERENCE.findall(context)) - {facts.purchase_number}:
+            return ProtocolValidation(error="Цитата об отмене не определяет закупку однозначно")
         versions = _revisions(text)
         revision = next(iter(versions), 1)
         if len(versions) != 1 or revision == 1 or facts.revision not in (None, revision) or not _is_cancellation(decision):

@@ -6,8 +6,6 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from bs4 import BeautifulSoup, NavigableString, Tag
-
 SOURCES = {
     "frp": ("ФРП", "https://frprf.ru/", r"/press-tsentr/novosti/[^/]+/?$"),
     "msp": (
@@ -88,6 +86,8 @@ def article_url(url):
     return bool(pattern and re.fullmatch(pattern, urlsplit(url).path))
 
 def html_links(html, base, pattern):
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(html, "html.parser")
     urls = []
     for link in soup.select("a[href]"):
@@ -135,6 +135,8 @@ def json_objects(value):
             yield from json_objects(v)
 
 def parse_article(html, source=None):
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(html, "html.parser")
     # Не сохраняем заглушки доступа, даже если сервер вернул HTTP 200.
     page_title = (
@@ -246,6 +248,8 @@ def parse_article(html, source=None):
     )
 
 def msp_body(h1):
+    from bs4 import NavigableString, Tag
+
     parts, current = [], []
     blocks = {
         "div",

@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,7 @@ from pypdf.errors import PyPdfError
 
 from backend.models.contracts import RawDocument, Text
 from backend.models.event import Source
+from shared.contracts import RawRecord
 
 DEFAULT_PROTOCOLS_FILE = Path(__file__).with_name("tender_protocols.json")
 DOWNLOAD_TIMEOUT_SECONDS = 20
@@ -26,14 +28,24 @@ class ProtocolSource(BaseModel):
 PROTOCOLS = TypeAdapter(list[ProtocolSource])
 
 
-def collect_documents() -> Iterator[RawDocument]:
+def collect_documents() -> Iterator[RawDocument | RawRecord]:
     """Загрузить протоколы и сохранить их исходные ID и URL для worker."""
-    if os.environ.get("TENDER_SOURCE") == "gosplan":
+    mode = os.environ.get("TENDER_SOURCE", "manifest")
+    if mode == "gosplan":
         from collectors.gosplan import collect_protocol_records
 
-        for record in collect_protocol_records():
-            yield record.raw_document
+        lookback = int(os.environ.get("GOSPLAN_LOOKBACK_DAYS", "7"))
+        if lookback < 1:
+            raise ValueError("GOSPLAN_LOOKBACK_DAYS должен быть положительным")
+        since = datetime.now(timezone.utc) - timedelta(days=lookback)
+        for record in collect_protocol_records(
+            since=since, limit=int(os.environ.get("GOSPLAN_LIMIT", "50")),
+            detail_budget=int(os.environ.get("GOSPLAN_DETAIL_BUDGET", "5")),
+        ):
+            yield record.as_queue_record()
         return
+    if mode != "manifest":
+        raise ValueError("TENDER_SOURCE должен быть manifest или gosplan")
 
     configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     path = Path(configured_file) if configured_file else DEFAULT_PROTOCOLS_FILE

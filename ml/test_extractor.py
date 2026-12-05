@@ -191,6 +191,22 @@ class ExtractorTest(unittest.TestCase):
         self.assertIn("отсутствует", unknown.reason)
         self.assertIn("недоступен", disconnected.reason)
 
+    def test_unrelated_version_after_cancellation_does_not_upgrade_it(self):
+        ending = "\nИтоги закупки отменены.\nРедакция №3\nСправочная информация."
+        result = extract_candidate(document(TEXT + ending), classify=lambda _: facts(), lookup_company=self.lookup)
+        self.assertEqual(result.status, "unverified")
+        self.lookup.assert_not_called()
+
+    def test_cancelled_quote_in_different_lot_does_not_retract_winner(self):
+        for section, quote in (
+            ("В лоте №5 итоги закупки отменены.", "В лоте №5 итоги закупки отменены."),
+            ("Лот №5. Итоги закупки отменены.", "Итоги закупки отменены."),
+        ):
+            with self.subTest(quote=quote):
+                result = extract_candidate(document(f"{TEXT}\nРедакция №2\n{section}"),
+                                           classify=lambda _: facts(outcome="cancelled", evidence=quote, revision=2))
+                self.assertEqual(result.status, "unverified")
+
     def test_cancellation_requires_evidence_and_a_higher_revision(self):
         quote = "Решение о победителе закупки по лоту №4 отменено."
         parsed = facts(outcome="cancelled", evidence=quote, revision=2)
@@ -281,6 +297,20 @@ class ExtractorTest(unittest.TestCase):
 
 
 class RadProtocolTest(unittest.TestCase):
+    @patch("backend.ml_integration.classify_protocol", side_effect=AssertionError("Unexpected LLM call"))
+    def test_worker_recognizes_rad_with_short_or_full_postgres_name(self, classify):
+        from backend.ml_integration import extract_registered
+        from backend.repositories.ml_registry import PostgresRegistry
+
+        for name in ('ООО «ТМ»', COMPANY):
+            with self.subTest(name=name), patch.object(
+                PostgresRegistry, "by_inn", return_value=RegistryCompany(INN, name)
+            ) as by_inn:
+                candidate = extract_registered(self.rad_document())
+                self.assertEqual((candidate.status, candidate.inn, candidate.company_name), ("verified", INN, name))
+                by_inn.assert_called_once_with(INN)
+        classify.assert_not_called()
+
     def rad_document(self, text=RAD_TEXT):
         return RawDocument(
             document_id="rad-protocol",

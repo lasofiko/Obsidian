@@ -109,6 +109,20 @@ class NewsParserTest(unittest.TestCase):
         with self.assertRaisesRegex(ClassificationError, "массивом events"):
             self.parse({"events": {}, "comment": "x"})
 
+    def test_inn_belongs_to_the_company_not_its_contractor(self):
+        for owner, valid in (("Механика", True), ("Подрядчик", False)):
+            quote = (f"ООО «{owner}» (ИНН 7800000002) финансирует проект. "
+                     "ООО «Механика» планирует открыть новый цех.")
+            doc = DOCUMENT.model_copy(update={"text": TITLE + "\n\n" + quote})
+            model = Mock()
+            model.complete_json.return_value = json.dumps({"events": [planned(evidence=quote, inn="7800000002")]})
+            with self.subTest(owner=owner):
+                if valid:
+                    self.assertEqual(parse_news(doc, adapter=model).events[0].inn, "7800000002")
+                else:
+                    with self.assertRaisesRegex(ClassificationError, "не связывает ИНН"):
+                        parse_news(doc, adapter=model)
+
     def test_completed_launch_cannot_be_proven_only_by_a_plan(self):
         with self.assertRaisesRegex(ClassificationError, "будущий запуск"):
             self.parse({"events": [planned(stage="completed")]})

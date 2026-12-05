@@ -1,4 +1,4 @@
-"""Получение решения по первому сценарию Obsidian из одного протокола."""
+"""Получение решения по первому сценарию FactScope из одного протокола."""
 
 from collections.abc import Callable, Iterable
 
@@ -22,7 +22,7 @@ def extract_candidate(
     """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
     try:
         facts = None
-        if classify is None and document.source.url.host == "tender.lot-online.ru":
+        if document.source.url.host == "tender.lot-online.ru":
             facts = extract_rad_protocol(document.text)
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
@@ -49,7 +49,8 @@ def extract_candidate(
     if registry is None and lookup_company is None:
         registry = FnsRegistry()
     company, reason = resolve_company(
-        CompanyQuery(winner_registry_name(facts), facts.inn, facts.company_region, facts.company_okved),
+        CompanyQuery(facts.company_name, facts.inn, facts.company_region, facts.company_okved,
+                     registered_name=winner_registry_name(facts)),
         registry=registry, lookup=lookup_company,
     )
     if not company:

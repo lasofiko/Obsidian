@@ -1,0 +1,115 @@
+from datetime import date
+from unittest.mock import patch
+import requests
+
+from streamlit.testing.v1 import AppTest
+
+from frontend.data_provider import DataUnavailable, load_company, load_data, load_events
+import pytest
+from frontend.filters import select_data, select_clients
+
+
+def test_selection():
+    companies, events, triggers = load_data()
+    result = select_data(companies, events, triggers, {})
+    assert [len(result[k]) for k in ("segment", "companies", "sales", "risks")] == [18, 11, 10, 3]
+    result = select_data(companies, events, triggers, {
+        "region": ["Москва", "Московская область"],
+        "signal_type": ["Риски"], "min_sources": 2,
+        "start": date(2026, 11, 1), "end": date(2026, 11, 30),
+    })
+    assert result["segment"]
+    assert result["signals"]
+    assert all(row["region"] in ["Москва", "Московская область"]
+               and row["source_count"] >= 2 and row["signal_type"] == "Риски"
+               for row in result["signals"])
+    assert not select_data(companies, events, triggers, {"search": "не существует"})["segment"]
+    assert len(select_data(companies, events, triggers, {"search": companies[-1]["inn"]})["segment"]) == 1
+    assert not select_data(companies, events, triggers, {"search": companies[-1]["inn"]})["signals"]
+
+
+def test_unique_ids():
+    companies, events, triggers = load_data()
+    events[0]["sources"].append({"source_id": events[0]["sources"][0]["source_id"],
+                                 "url": "https://example.test/repeated"})
+    result = select_data(companies + companies[:1], events, triggers + triggers[:1], {})
+    assert len(result["segment"]) == 18
+    assert len(result["signals"]) == 13
+    assert result["signals"][0]["source_count"] == 2
+
+
+def test_constructor(monkeypatch):
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "demo")
+    page = AppTest.from_file("app.py").run()
+    assert not page.exception and not page.expander
+    page.button[0].click().run()
+    assert not page.exception
+    assert len(page.expander) == 2
+    assert not page.metric and not page.tabs
+    page.text_input(key="search").set_value("не существует").run()
+    page.button[0].click().run()
+    assert not page.expander
+    assert any("Подходящих компаний" in x.value for x in page.info)
+    page.button[1].click().run()
+    assert page.text_input(key="search").value == ""
+
+
+def sample_event():
+    return {"event_id": "e1", "inn": "9900000001", "company_name": "Учебная компания",
+            "event_type": "construction_tender_won", "description": "Учебный протокол",
+            "verification_status": "verified", "sources": [{"name": "Тест", "url": "https://example.test/"}],
+            "triggers": [{"type": "product", "product": "Кредит", "reason": "Победа", "rule_id": "r1"}]}
+
+
+def test_grouping():
+    event = sample_event()
+    risk = {**event, "event_id": "risk", "triggers": [{"type": "risk", "reason": "Риск"}]}
+    result = select_clients([event, {**event, "event_id": "e2"}, risk, event])
+    assert len(result) == 1 and len(result[0]["events"]) == 2
+    assert not select_clients([event], "unknown")
+    assert not select_clients([event], event_type="other")
+
+
+def test_api_error(monkeypatch):
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
+    with patch("frontend.data_provider.requests.get", side_effect=requests.ConnectionError):
+        page = AppTest.from_file("app.py").run()
+        page.button[0].click().run()
+        assert not page.exception and not page.expander
+        assert page.error
+
+
+def test_api_success(monkeypatch):
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
+    with patch("frontend.data_provider.requests.get") as get:
+        get.return_value.json.return_value = [sample_event()]
+        page = AppTest.from_file("app.py").run()
+        page.button[0].click().run()
+        assert not page.exception and len(page.expander) == 1
+        assert get.call_args.args[0].endswith("/events")
+        assert not page.warning
+
+
+def test_demo_isolated():
+    with patch("frontend.data_provider.requests.get") as get:
+        events = load_events("demo")
+        assert len(events) == 2
+        assert all(not event["sources"] for event in events)
+        get.assert_not_called()
+
+
+def test_invalid_api_response():
+    with patch("frontend.data_provider.requests.get") as get:
+        get.return_value.json.return_value = {"invalid": True}
+        with pytest.raises(DataUnavailable):
+            load_events("api")
+
+
+def test_company_registry():
+    with patch("frontend.data_provider.requests.get") as get:
+        response = get.return_value
+        response.status_code = 200
+        response.json.return_value = {"inn": "9900000001", "name": "Учебная компания", "region": "Москва", "as_of": "2026-11-01"}
+        assert load_company("9900000001")["region"] == "Москва"
+        response.status_code = 404
+        assert load_company("9900000001") is None

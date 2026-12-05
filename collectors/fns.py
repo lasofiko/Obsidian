@@ -368,6 +368,32 @@ def import_snapshot(
     return {**report, "status": "loaded"}
 
 
+def import_companies(database: str | Path | None = None) -> dict:
+    """Передать проверенный SQLite-снимок в существующий репозиторий PostgreSQL."""
+    from backend.repositories.registry import import_companies as store_companies
+    from shared.contracts import Company as RegistryCompany
+
+    with _read_database(_database_path(database)) as connection:
+        row = connection.execute("SELECT report FROM snapshot").fetchone()
+        if row is None:
+            raise ValueError("В SQLite отсутствует отчёт о полном импорте реестра")
+        report = json.loads(row[0])
+        as_of = date.fromisoformat(report["version"])
+
+        def records():
+            for entry in connection.execute("SELECT * FROM companies ORDER BY inn"):
+                company = _company_from_row(entry)
+                organization = company.kind == "organization"
+                yield RegistryCompany(
+                    inn=company.inn, name=company.short_name or company.name,
+                    ogrn=company.ogrn if organization else None, ogrnip=None if organization else company.ogrn,
+                    region=company.region_name or company.region_code, main_okved=company.primary_okved,
+                    additional_okveds=list(company.additional_okved), category=company.category_code, as_of=as_of,
+                )
+
+        return store_companies(records(), snapshot=report)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, help="Путь к локальному SQLite-снимку")
@@ -376,6 +402,7 @@ def main() -> None:
     load.add_argument("archive", type=Path)
     load.add_argument("--version", type=date.fromisoformat, help="Дата снимка в формате ГГГГ-ММ-ДД")
     load.add_argument("--sha256", help="Опубликованная контрольная сумма архива")
+    commands.add_parser("import-companies", help="Загрузить SQLite-снимок в PostgreSQL")
     lookup = commands.add_parser("lookup", help="Найти запись по ИНН")
     lookup.add_argument("inn")
     commands.add_parser("index-search", help="Добавить поисковые индексы к существующему снимку")
@@ -391,6 +418,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.command == "import":
         output = import_snapshot(args.archive, database=args.db, version=args.version, expected_sha256=args.sha256)
+    elif args.command == "import-companies":
+        output = import_companies(args.db)
     elif args.command == "lookup":
         company = lookup_company(args.inn, database=args.db)
         output = asdict(company) if company is not None else None

@@ -1,0 +1,24 @@
+name: Compose
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+permissions:
+  contents: read
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify committed dependency lock
+        run: git ls-files --error-unmatch uv.lock
+      - name: Validate Compose
+        run: POSTGRES_PASSWORD=ci-config docker compose --env-file .env.example --profile tools config --quiet
+      - name: Build and test the stack
+        run: make test

@@ -31,8 +31,8 @@ def run_once(*, collect=None, extract=None, save=None, rules=None):
         from collectors.tenders import collect_documents
         collect = collect_documents
     if extract is None:
-        from ml.extractor import extract_candidate
-        extract = extract_candidate
+        from backend.ml_integration import extract_registered
+        extract = extract_registered
     if save is None:
         from backend.database.events import save_result
         save = save_result

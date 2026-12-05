@@ -1,0 +1,78 @@
+/* Графитовая палитра и спокойный розовый акцент. */
+:root {
+    color-scheme: dark;
+}
+[data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+    background: #39373d;
+    color: #f4f0f3;
+}
+[data-testid="stMainBlockContainer"] {
+    max-width: 1400px;
+    padding: 2.5rem 3rem 3rem;
+}
+[data-testid="stAppViewContainer"] h1,
+[data-testid="stAppViewContainer"] h2,
+[data-testid="stAppViewContainer"] h3,
+[data-testid="stWidgetLabel"] p {
+    color: #f4f0f3;
+}
+[data-testid="stAppViewContainer"] h1 {
+    font-weight: 550;
+    font-size: 2rem;
+    letter-spacing: -.035em;
+    padding-bottom: .3rem;
+}
+[data-testid="stAppViewContainer"] h2,
+[data-testid="stAppViewContainer"] h3 {
+    font-weight: 550;
+    font-size: 1.05rem;
+    letter-spacing: -.01em;
+}
+[data-testid="stCaptionContainer"] {
+    color: #bdb5bf;
+}
+.st-key-company_panel,
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #17151b;
+    border-color: #4b434e !important;
+    border-radius: 16px;
+}
+[data-testid="stAlertContainer"] {
+    background: #2b252e !important;
+    color: #e4c4d2 !important;
+    border-radius: 10px;
+}
+[data-baseweb="select"] > div,
+[data-baseweb="input"] > div {
+    background: #211e25;
+    border-color: #504750;
+    color: #f4f0f3;
+    border-radius: 10px;
+}
+[data-baseweb="select"] input,
+[data-baseweb="input"] input {
+    color: #f4f0f3;
+}
+[data-testid="stBaseButton-primary"] {
+    background: #d4a6ba;
+    color: #241820;
+    border: 1px solid #d4a6ba;
+    border-radius: 999px;
+    font-weight: 650;
+}
+[data-testid="stBaseButton-primary"]:hover {
+    background: #e3bfd0;
+    color: #241820;
+    border-color: #e3bfd0;
+}
+[data-testid="stBaseButton-secondary"] {
+    background: #211e25;
+    color: #f4f0f3;
+    border: 1px solid #62525f;
+    border-radius: 999px;
+}
+@media (max-width: 768px) {
+    [data-testid="stMainBlockContainer"] {
+        padding: 1.5rem 1rem 2rem;
+    }
+}

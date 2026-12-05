@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from backend.models.contracts import RawDocument
 from backend.models.event import Source
 from collectors.tenders import _pdf_text, download
+from shared.contracts import RawRecord
 
 API = "https://v2test.gosplan.info/fz223/purchases"
 RAD = "https://tender.lot-online.ru"
@@ -63,6 +64,16 @@ class ProtocolRecord(BaseModel):
     participants: list[Participant]
     attachment_urls: list[str]
     representation: Literal["pdf", "docx", "structured"]
+
+    def as_queue_record(self) -> RawRecord:
+        document = self.raw_document
+        metadata = self.model_dump(mode="json", exclude={"raw_document", "received_at"})
+        winners = {p.inn for p in self.participants if p.role == "winner" and p.inn}
+        return RawRecord(
+            source=document.source.name, source_url=document.source.url, source_record_id=document.document_id,
+            text=document.text, published_at=self.published_at, collected_at=self.received_at,
+            inn=next(iter(winners)) if len(winners) == 1 else None, metadata={"protocol": metadata},
+        )
 
 
 class _AttachmentLinks(HTMLParser):

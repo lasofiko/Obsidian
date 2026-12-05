@@ -125,6 +125,8 @@ def _read_gateway_file(path: Path) -> dict[str, str]:
             tokens = shlex.split(value, comments=True)
         except ValueError:
             raise ClassificationError(f"Некорректное значение {name} в локальном .env") from None
+        if not tokens:
+            continue
         if len(tokens) != 1:
             raise ClassificationError(f"Некорректное значение {name} в локальном .env")
         settings[name] = tokens[0]
@@ -133,7 +135,7 @@ def _read_gateway_file(path: Path) -> dict[str, str]:
 
 def model_from_environment(*, env_file: Path | None = None) -> ChatCompletionsAdapter:
     settings = os.environ
-    if env_file is not None and not settings.get("LLM_BASE_URL"):
+    if env_file is not None and not (settings.get("LLM_BASE_URL") or settings.get("DEEPSEEK_API_KEY")):
         local = _read_gateway_file(env_file)
         if local.get("LLM_BASE_URL"):
             settings = local

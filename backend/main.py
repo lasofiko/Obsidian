@@ -1,6 +1,15 @@
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
+from backend.api.mvp import router as mvp_router
 from backend.api.routes import router
 
-app = FastAPI(title="Obsidian — движок событий ПСБ")
+app = FastAPI(title="FactScope — движок событий ПСБ")
 app.include_router(router)
+app.include_router(mvp_router)
+
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "База данных недоступна"})

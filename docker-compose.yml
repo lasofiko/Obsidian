@@ -1,13 +1,50 @@
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 x-app: &app
-  build: .
-  environment: &db-env
-    PGHOST: db
-    PGDATABASE: ${POSTGRES_DB:-obsidian}
-    PGUSER: ${POSTGRES_USER:-obsidian}
-    PGPASSWORD: ${POSTGRES_PASSWORD:-obsidian_local}
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
+  image: ${COMPOSE_PROJECT_NAME}-app
+  pull_policy: never
+  init: true
+  logging: *logging
+
+x-db-env: &db-env
+  PGHOST: db
+  PGDATABASE: ${POSTGRES_DB:-obsidian}
+  PGUSER: ${POSTGRES_USER:-obsidian}
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  PGCONNECT_TIMEOUT: ${PGCONNECT_TIMEOUT:-5}
+
+x-pipeline: &pipeline
+  <<: *app
+  environment:
+    <<: *db-env
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+    LLM_BASE_URL: ${LLM_BASE_URL:-}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
+    TENDER_SOURCE: ${TENDER_SOURCE:-manifest}
+    TENDER_PROTOCOLS_FILE: ${TENDER_PROTOCOLS_FILE:-}
+    GOSPLAN_CUSTOMER: ${GOSPLAN_CUSTOMER:-5260200603}
+    GOSPLAN_CACHE_DIR: ${GOSPLAN_CACHE_DIR:-/app/tender-cache}
+    GOSPLAN_LOOKBACK_DAYS: ${GOSPLAN_LOOKBACK_DAYS:-7}
+    GOSPLAN_LIMIT: ${GOSPLAN_LIMIT:-50}
+    GOSPLAN_DETAIL_BUDGET: ${GOSPLAN_DETAIL_BUDGET:-5}
+  volumes:
+    - tender-cache:${GOSPLAN_CACHE_DIR:-/app/tender-cache}
+    - ${TENDER_INPUT_DIR:-./data/raw}:/app/tender-input:ro
+  depends_on: &after-migration
+    migrate: {condition: service_completed_successfully}
+  restart: unless-stopped
+
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 18
+  start_period: 10s
 
 services:
   db:
@@ -15,41 +52,64 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-obsidian}
       POSTGRES_USER: ${POSTGRES_USER:-obsidian}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-obsidian_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
+      <<: *health
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 1m
   migrate:
+    <<: *app
     build: .
     environment: *db-env
     depends_on:
-      db:
-        condition: service_healthy
-    command: alembic upgrade head
+      db: {condition: service_healthy}
+    command: ["sh", "-ec", "alembic upgrade head && exec alembic current"]
   api:
-    <<: *app
-    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    <<: *pipeline
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${FACTSCOPE_API_PORT:-${OBSIDIAN_API_PORT:-8000}}:8000"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
   worker:
+    <<: *pipeline
+    command: ["python", "-m", "backend.worker"]
+    stop_grace_period: 2m
+  prepare-registry:
     <<: *app
-    command: python -m backend.worker
-    environment:
-      <<: *db-env
-      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
+    profiles: [tools]
+    entrypoint: ["python", "-m", "collectors.fns", "--db", "/app/import/msp.sqlite3", "import"]
+    volumes:
+      - ${TENDER_INPUT_DIR:-./data/raw}:/app/input:ro
+      - ${MSP_DATA_DIR:-./data/processed}:/app/import
+  import-companies:
+    <<: *app
+    environment: *db-env
+    profiles: [tools]
+    depends_on: *after-migration
+    command: python -m collectors.fns --db /app/import/msp.sqlite3 import-companies
+    volumes:
+      - ${MSP_DATA_DIR:-./data/processed}:/app/import:ro
   frontend:
-    build: .
-    command: streamlit run frontend/app.py --server.address 0.0.0.0
+    <<: *app
+    command: streamlit run frontend/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true --browser.gatherUsageStats false
     environment:
-      API_URL: http://api:8000
+      API_URL: ${API_URL:-http://api:8000}
+      FACTSCOPE_FRONTEND_MODE: ${FACTSCOPE_FRONTEND_MODE:-${OBSIDIAN_FRONTEND_MODE:-api}}
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${FACTSCOPE_UI_PORT:-${OBSIDIAN_UI_PORT:-8501}}:8501"
     depends_on:
-      - api
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
 
 volumes:
   pgdata:
+  tender-cache:

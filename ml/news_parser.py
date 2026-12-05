@@ -129,10 +129,16 @@ def _validate_evidence(document: RawDocument, event: NewsEvent) -> None:
     name = event.company_name or event.industry
     if not name or not _named(name, event.evidence):
         raise ValueError("цитата не называет компанию или отрасль")
-    if event.inn and (
-        not is_valid_inn(event.inn) or {value for value in INN.findall(event.evidence)} != {event.inn}
-    ):
-        raise ValueError("цитата не подтверждает корректный ИНН")
+    if event.inn:
+        if not is_valid_inn(event.inn) or set(INN.findall(event.evidence)) != {event.inn}:
+            raise ValueError("цитата не подтверждает корректный ИНН")
+        # A quote can name both the company and a contractor. Require the INN to
+        # appear as a labelled detail of the named company, even when it is the only INN.
+        name_pattern = re.escape(company_name_key(event.company_name))
+        labelled_inn = rf"инн(?:юл|фл)?\s*(?:no|:)?\s*{event.inn}(?!\d)"
+        if not re.search(rf"(?<!\w){name_pattern}\s*[,(:–—-]*\s*{labelled_inn}",
+                         company_name_key(event.evidence)):
+            raise ValueError("цитата не связывает ИНН с указанной компанией")
     if event.event_date and not date_is_named(event.event_date, event.evidence):
         raise ValueError("цитата не подтверждает дату события")
     if event.event_type in {"business_opening", "production_launch", "production_expansion"}:

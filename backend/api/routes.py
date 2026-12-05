@@ -1,4 +1,4 @@
-import psycopg
+from sqlalchemy.exc import OperationalError
 from fastapi import APIRouter, HTTPException, Query
 
 from backend.database.events import list_candidates, list_events, list_notifications
@@ -16,7 +16,7 @@ def status():
 def events():
     try:
         return list_events()
-    except psycopg.OperationalError as exc:
+    except OperationalError as exc:
         raise HTTPException(503, "База событий недоступна") from exc
 
 
@@ -24,7 +24,7 @@ def events():
 def candidates():
     try:
         return list_candidates()
-    except psycopg.OperationalError as exc:
+    except OperationalError as exc:
         raise HTTPException(503, "База событий недоступна") from exc
 
 
@@ -32,5 +32,5 @@ def candidates():
 def notifications(after: int = Query(0, ge=0)):
     try:
         return list_notifications(after)
-    except psycopg.OperationalError as exc:
+    except OperationalError as exc:
         raise HTTPException(503, "База событий недоступна") from exc

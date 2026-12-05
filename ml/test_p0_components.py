@@ -74,6 +74,16 @@ class DuplicateTest(unittest.TestCase):
 
 
 class AdapterTest(unittest.TestCase):
+    def test_optional_empty_gateway_values_and_explicit_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text("LLM_BASE_URL=\nLLM_API_KEY=\nLLM_MODEL=\n")
+            with patch.dict("os.environ", {}, clear=True), self.assertRaisesRegex(ClassificationError, "DEEPSEEK_API_KEY"):
+                model_from_environment(env_file=env_file)
+            env_file.write_text("LLM_BASE_URL=https://local.example/v1\nLLM_API_KEY=file\nLLM_MODEL=file\n")
+            with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "env"}, clear=True):
+                self.assertEqual(model_from_environment(env_file=env_file).api_key, "env")
+
     def test_reads_local_gateway_without_reusing_its_key_for_an_env_override(self):
         with tempfile.TemporaryDirectory() as directory:
             env_file = Path(directory) / ".env"
