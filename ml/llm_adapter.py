@@ -2,7 +2,9 @@
 
 import json
 import os
+import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -63,11 +65,39 @@ class ChatCompletionsAdapter:
         return content
 
 
-def model_from_environment() -> ChatCompletionsAdapter:
-    gateway = os.getenv("LLM_BASE_URL")
+def _read_gateway_file(path: Path) -> dict[str, str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError):
+        raise ClassificationError("Не удалось прочитать локальный .env") from None
+    settings = {}
+    for line in lines:
+        name, _, value = line.strip().removeprefix("export ").partition("=")
+        name = name.strip()
+        if name not in {"LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"}:
+            continue
+        try:
+            tokens = shlex.split(value, comments=True)
+        except ValueError:
+            raise ClassificationError(f"Некорректное значение {name} в локальном .env") from None
+        if len(tokens) != 1:
+            raise ClassificationError(f"Некорректное значение {name} в локальном .env")
+        settings[name] = tokens[0]
+    return settings
+
+
+def model_from_environment(*, env_file: Path | None = None) -> ChatCompletionsAdapter:
+    settings = os.environ
+    if env_file is not None and not settings.get("LLM_BASE_URL"):
+        local = _read_gateway_file(env_file)
+        if local.get("LLM_BASE_URL"):
+            settings = local
+    gateway = settings.get("LLM_BASE_URL")
     if gateway:
-        key = os.getenv("LLM_API_KEY")
-        model = os.getenv("LLM_MODEL")
+        key = settings.get("LLM_API_KEY")
+        model = settings.get("LLM_MODEL")
         if not key or not model:
             raise ClassificationError("Для шлюза нужны LLM_API_KEY и LLM_MODEL")
         return ChatCompletionsAdapter(gateway, key, model)

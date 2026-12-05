@@ -1,7 +1,9 @@
 import io
 import json
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, patch
 
@@ -72,6 +74,21 @@ class DuplicateTest(unittest.TestCase):
 
 
 class AdapterTest(unittest.TestCase):
+    def test_reads_local_gateway_without_reusing_its_key_for_an_env_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text(
+                'LLM_BASE_URL=https://local.example/v1\nLLM_MODEL="model id"\nLLM_API_KEY=local-test\n'
+            )
+            with patch.dict("os.environ", {}, clear=True):
+                adapter = model_from_environment(env_file=env_file)
+                self.assertEqual(adapter.base_url, "https://local.example/v1")
+                self.assertEqual(adapter.model, "model id")
+                self.assertEqual(adapter.api_key, "local-test")
+            with patch.dict("os.environ", {"LLM_BASE_URL": "https://other.example/v1"}, clear=True):
+                with self.assertRaisesRegex(ClassificationError, "LLM_API_KEY"):
+                    model_from_environment(env_file=env_file)
+
     def test_gateway_uses_its_own_key_endpoint_and_model(self):
         env = {
             "LLM_BASE_URL": "https://gateway.example/v1/",

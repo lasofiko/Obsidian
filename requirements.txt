@@ -9,3 +9,5 @@ Alembic>=1.13,<2
 SQLAlchemy>=2,<3
 APScheduler>=3.10,<4
 plotly>=5,<7
+beautifulsoup4>=4.12,<5
+pypdf>=6.21,<7
