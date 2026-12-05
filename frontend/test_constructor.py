@@ -82,11 +82,17 @@ def test_api_error(monkeypatch):
 def test_api_success(monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
     with patch("frontend.data_provider.requests.get") as get:
-        get.return_value.json.return_value = [sample_event()]
+        def response(url, **kwargs):
+            from unittest.mock import Mock
+            result = Mock()
+            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [sample_event()]
+            return result
+        get.side_effect = response
         page = AppTest.from_file("app.py").run()
         page.button[0].click().run()
         assert not page.exception and len(page.expander) == 1
-        assert get.call_args.args[0].endswith("/events")
+        assert get.call_args.args[0].endswith("/api/selection")
+        assert get.call_args.kwargs["params"] == {}
         assert not page.warning
 
 

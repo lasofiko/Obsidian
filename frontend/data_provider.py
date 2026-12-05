@@ -28,7 +28,32 @@ def load_company(inn):
         raise DataUnavailable("Не удалось загрузить сведения из реестра. Повторите запрос.") from exc
 
 
-def load_events(mode):
+def load_companies(search):
+    try:
+        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/companies",
+                                params={"search": search, "limit": 50}, timeout=8)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list):
+            raise ValueError("Expected list")
+        return [Company.model_validate(item).model_dump(mode="json") for item in payload]
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось выполнить поиск по реестру.") from exc
+
+
+def load_filter_options():
+    try:
+        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/selection/filters", timeout=8)
+        response.raise_for_status()
+        options = response.json()
+        if not isinstance(options, dict) or any(not isinstance(v, list) or any(not isinstance(x, str) for x in v) for v in options.values()):
+            raise ValueError("Invalid filters")
+        return options
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось загрузить параметры выборки.") from exc
+
+
+def load_events(mode, filters=None):
     if mode == "demo":
         companies, events, triggers = load_data()
         index = {c["company_id"]: c for c in companies}
@@ -44,11 +69,15 @@ def load_events(mode):
     if mode != "api":
         raise DataUnavailable("Неизвестный режим получения данных.")
     try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/events", timeout=8)
+        url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+        if filters is None:
+            response = requests.get(url + "/events", timeout=8)
+        else:
+            response = requests.get(url + "/api/selection", params={k: v for k, v in filters.items() if v}, timeout=8)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, list):
             raise ValueError("Expected list")
-        return [Event.model_validate(item).model_dump(mode="json") for item in payload]
+        return [{**item, **Event.model_validate(item).model_dump(mode="json")} for item in payload]
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить события. Проверьте доступность API и повторите поиск.") from exc

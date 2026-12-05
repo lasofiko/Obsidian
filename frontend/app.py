@@ -6,7 +6,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from frontend.data_provider import DataUnavailable, load_company, load_events
+from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options
 from frontend.filters import select_clients
 from frontend.config import INDUSTRIES
 
@@ -14,7 +14,7 @@ EVENT_LABELS = {"construction_tender_won": "Победа в строительн
 
 
 def reset_filters():
-    for key in ("search", "event_type", "selection", "selection_error", "company_details"):
+    for key in ("search", "event_type", "region", "category", "okved", "rule_id", "product", "date_from", "date_to", "selection", "selection_error", "company_details"):
         st.session_state.pop(key, None)
 
 
@@ -30,8 +30,9 @@ def company_card(company, demo):
         st.caption(f'Дата события: {events[0].get("event_date") or "не предоставлена"}')
         if len(events) > 1:
             st.caption(f"Событий в выборке: {len(events)}")
-        products = dict.fromkeys(t["product"] for event in events for t in event["triggers"])
-        st.write("**Потенциально подходящие продукты:** " + "; ".join(products))
+        products = dict.fromkeys(t["product"] for event in events for t in event["triggers"] if t.get("product") and t["type"] == "product")
+        if products:
+            st.write("**Потенциально подходящие продукты:** " + "; ".join(products))
         with st.expander("Подробнее о компании и событиях"):
             if not demo and inn not in details:
                 if st.button("Загрузить сведения из реестра", key=f"registry-{inn}"):
@@ -55,13 +56,46 @@ def company_card(company, demo):
                 st.write(event["description"])
                 for trigger in event["triggers"]:
                     st.write("**Причина попадания в выборку:** " + trigger["reason"])
-                    st.write("**Возможная потребность / продукт:** " + trigger["product"])
+                    if trigger.get("product") and trigger["type"] == "product":
+                        st.write("**Возможная потребность / продукт:** " + trigger["product"])
+                    elif trigger["type"] == "risk":
+                        st.caption("Риск-сигнал")
                 st.caption("Рекомендация — повод для проверки потребности, а не подтверждённое намерение клиента.")
                 if demo:
                     st.caption("Учебное событие: реального первоисточника нет.")
                 else:
                     for source in event["sources"]:
                         st.link_button(source["name"], source["url"])
+                    for evidence in event.get("evidence", []):
+                        st.write("**Подтверждающая цитата:**", evidence["quote"])
+                        st.link_button("Документ с цитатой", evidence["source_url"])
+
+
+def registry_search():
+    st.caption("Поиск по реестру МСП. Наличие компании в реестре не означает наличие банковской рекомендации.")
+    query = st.text_input("Название компании или ИНН", key="registry_search")
+    if st.button("Найти в реестре"):
+        st.session_state.pop("registry_results", None)
+        st.session_state.pop("registry_error", None)
+        if not query.strip():
+            st.session_state["registry_error"] = "Введите название или ИНН."
+        else:
+            try:
+                st.session_state["registry_results"] = load_companies(query.strip())
+            except DataUnavailable as exc:
+                st.session_state["registry_error"] = str(exc)
+    if error := st.session_state.get("registry_error"):
+        st.error(error)
+    if (results := st.session_state.get("registry_results")) is not None:
+        st.caption(f"Найдено: {len(results)} (не более 50 записей)")
+        if not results:
+            st.info("Ничего не найдено.")
+        for company in results:
+            with st.container(border=True):
+                st.subheader(company["name"])
+                st.caption(f'ИНН {company["inn"]} · Регион: {company.get("region") or "не указан"}')
+                st.write("Категория МСП: " + (company.get("category") or "не указана"))
+                st.write("ОКВЭД: " + (company.get("main_okved") or "не указан"))
 
 
 def constructor(mode):
@@ -73,14 +107,37 @@ def constructor(mode):
         st.warning("Демонстрационный режим: компании и события вымышлены.")
     else:
         st.caption("Режим API · опубликованные подтверждённые события")
+        if st.radio("Режим поиска", ["Бизнес-события", "Реестр МСП"], horizontal=True) == "Реестр МСП":
+            registry_search()
+            return
+    options = {}
+    if not demo:
+        try:
+            options = load_filter_options()
+        except DataUnavailable as exc:
+            st.warning(str(exc))
     with st.container(border=True, key="company_panel"):
         st.subheader("Параметры выборки")
         left, right = st.columns(2)
         with left:
             search = st.text_input("Название или ИНН", key="search", placeholder="Все компании")
         with right:
-            category = st.selectbox("Бизнес-событие", [None, *EVENT_LABELS], key="event_type",
-                                    format_func=lambda value: EVENT_LABELS.get(value, "Все события"))
+            category = st.selectbox("Бизнес-событие", [None, *(EVENT_LABELS if demo else options.get("event_types", []))], key="event_type",
+                                    format_func=lambda value: EVENT_LABELS.get(value, value or "Все события"))
+        filters = {"search": search, "event_type": category}
+        if not demo:
+            for label, key, values in (("Регион", "region", "regions"), ("Категория МСП", "category", "categories"),
+                                       ("ОКВЭД", "okved", "okveds"), ("Правило", "rule_id", "rule_ids"),
+                                       ("Банковский продукт", "product", "products")):
+                if options.get(values):
+                    filters[key] = st.selectbox(label, [None, *options[values]], key=key,
+                                                format_func=lambda value: value or "Все")
+            if options.get("event_dates"):
+                start, end = st.columns(2)
+                with start:
+                    filters["date_from"] = st.date_input("С даты события", value=None, key="date_from")
+                with end:
+                    filters["date_to"] = st.date_input("По дату события", value=None, key="date_to")
         left, right = st.columns(2)
         with left:
             submit = st.button("Сформировать выборку", type="primary", use_container_width=True)
@@ -92,7 +149,10 @@ def constructor(mode):
         st.session_state.pop("company_details", None)
         with st.spinner("Получаем события и формируем выборку…"):
             try:
-                st.session_state["selection"] = select_clients(load_events(mode), search, category)
+                if demo:
+                    st.session_state["selection"] = select_clients(load_events(mode), search, category)
+                else:
+                    st.session_state["selection"] = select_clients(load_events(mode, filters), include_risks=True)
             except DataUnavailable as exc:
                 st.session_state["selection_error"] = str(exc)
     if st.session_state.get("selection_error"):

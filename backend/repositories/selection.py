@@ -1,0 +1,65 @@
+"""Server-side selection over published events and the current SME registry."""
+from sqlalchemy import text
+
+from backend.repositories.registry import engine
+
+
+def select_events(search=None, event_type=None, region=None, category=None, okved=None,
+                  rule_id=None, product=None, date_from=None, date_to=None):
+    params = dict(search=search, event_type=event_type, region=region, category=category,
+                  okved=okved, rule_id=rule_id, product=product,
+                  date_from=date_from.isoformat() if date_from else None,
+                  date_to=date_to.isoformat() if date_to else None)
+    query = text("""
+        SELECT * FROM (SELECT e.payload, c.payload AS company, e.created_at, e.event_id,
+            COALESCE((SELECT jsonb_agg(jsonb_build_object('quote', s.evidence,
+                'source_url', r.payload->>'source_url') ORDER BY s.raw_record_id)
+                FROM event_sources s JOIN raw_records r ON r.id=s.raw_record_id
+                WHERE s.event_id=e.event_id), '[]'::jsonb) AS evidence,
+            (SELECT ce.candidate->>'event_date' FROM event_sources s
+                JOIN company_events ce USING(raw_record_id)
+                WHERE s.event_id=e.event_id AND ce.candidate->>'event_date' IS NOT NULL
+                ORDER BY ce.revision DESC, ce.id DESC LIMIT 1) AS event_date
+        FROM events e JOIN companies c ON c.inn=e.payload->>'inn'
+        WHERE (CAST(:search AS text) IS NULL OR strpos(lower(c.payload->>'name'), lower(:search)) > 0
+                               OR strpos(c.inn, :search) > 0)
+          AND (CAST(:event_type AS text) IS NULL OR e.payload->>'event_type'=:event_type)
+          AND (CAST(:region AS text) IS NULL OR c.region=:region)
+          AND (CAST(:category AS text) IS NULL OR c.payload->>'category'=:category)
+          AND (CAST(:okved AS text) IS NULL OR EXISTS (SELECT 1 FROM company_okveds o WHERE o.inn=c.inn AND o.okved=:okved))
+          AND EXISTS (SELECT 1 FROM triggers t WHERE t.event_id=e.event_id
+              AND (CAST(:rule_id AS text) IS NULL OR t.rule_id=:rule_id)
+              AND (CAST(:product AS text) IS NULL OR t.payload->>'product'=:product))
+        ) selected
+        WHERE (CAST(:date_from AS text) IS NULL OR event_date >= :date_from)
+          AND (CAST(:date_to AS text) IS NULL OR event_date <= :date_to)
+        ORDER BY created_at DESC,event_id
+    """)
+    # Explicit types are required by PostgreSQL for nullable bind parameters.
+    from sqlalchemy import String, bindparam
+    query = query.bindparams(*(bindparam(k, type_=String) for k in params))
+    with engine.connect() as conn:
+        rows = conn.execute(query, params).mappings().all()
+    return [{**row['payload'], 'triggers': [t for t in row['payload']['triggers']
+                 if (not rule_id or t['rule_id'] == rule_id) and (not product or t.get('product') == product)],
+             'region': row['company'].get('region'),
+             'category': row['company'].get('category'), 'okved': row['company'].get('main_okved'),
+             'event_date': row['event_date'], 'evidence': row['evidence']} for row in rows]
+
+
+def filter_options():
+    with engine.connect() as conn:
+        return dict(conn.execute(text("""
+            WITH matched AS (SELECT e.event_id,e.payload,c.inn,c.region,c.payload AS company
+                FROM events e JOIN companies c ON c.inn=e.payload->>'inn')
+            SELECT ARRAY(SELECT DISTINCT region FROM matched WHERE region IS NOT NULL ORDER BY region) AS regions,
+                ARRAY(SELECT DISTINCT company->>'category' FROM matched WHERE company->>'category' IS NOT NULL ORDER BY 1) AS categories,
+                ARRAY(SELECT DISTINCT o.okved FROM matched c JOIN company_okveds o USING(inn) ORDER BY 1) AS okveds,
+                ARRAY(SELECT DISTINCT payload->>'event_type' FROM matched ORDER BY 1) AS event_types,
+                ARRAY(SELECT DISTINCT t.rule_id FROM matched c JOIN triggers t USING(event_id) ORDER BY 1) AS rule_ids,
+                ARRAY(SELECT DISTINCT t.payload->>'product' FROM matched c JOIN triggers t USING(event_id)
+                      WHERE t.payload->>'product' IS NOT NULL ORDER BY 1) AS products,
+                ARRAY(SELECT DISTINCT ce.candidate->>'event_date' FROM matched m
+                      JOIN event_sources s USING(event_id) JOIN company_events ce USING(raw_record_id)
+                      WHERE ce.candidate->>'event_date' IS NOT NULL ORDER BY 1) AS event_dates
+        """)).mappings().one())

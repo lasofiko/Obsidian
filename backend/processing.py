@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from backend.database.events import save_result
+from backend.ml_integration import ModelRateLimited
 from backend.models.contracts import Candidate, RawDocument
 from backend.pipeline import build_event
 from backend.repositories.documents import pending_records, save_raw_record
@@ -30,8 +31,9 @@ def ingest(value):
     if isinstance(value, RawRecord) or isinstance(value, dict) and "source_record_id" in value:
         return save_raw_record(RawRecord.model_validate(value))
     doc = RawDocument.model_validate(value)
+    metadata = value.get("metadata", {}) if isinstance(value, dict) else getattr(value, "metadata", {})
     return save_raw_record(RawRecord(source=doc.source.name, source_url=doc.source.url,
-                                     source_record_id=doc.document_id, text=doc.text))
+                                     source_record_id=doc.document_id, text=doc.text, metadata=metadata))
 
 
 def store_candidate(key, record, result, rules):
@@ -51,7 +53,8 @@ def store_candidate(key, record, result, rules):
             status, reason = "unverified", "Нет цитаты из исходного документа"
         result = dict(status=status, reason=reason, event_key=result.event_key,
                       revision=result.revision, inn=result.inn, event_type=result.event_type,
-                      company_name=result.company_name, description=result.description, evidence=quote)
+                      company_name=result.company_name, description=result.description, evidence=quote,
+                      event_date=result.event_date)
     candidate = Candidate.model_validate(result)
     if candidate.evidence and candidate.evidence not in record.text:
         candidate = Candidate(status="unverified", reason="Цитата отсутствует в документе")
@@ -107,6 +110,9 @@ def _run(collect, extract):
                 processed += 1
             except OperationalError:
                 raise
+            except ModelRateLimited as exc:
+                errors.append(str(exc))
+                break
             except ImportError as exc:
                 errors.append(str(exc))
                 break

@@ -74,5 +74,6 @@ def extract_candidate(
         event_key=key, revision=revision, event_type=EVENT_TYPE,
         inn=company.inn, company_name=company.name,
         description=f"Победитель строительной закупки № {facts.purchase_number}, лот {facts.lot} — {company.name}.",
+        event_date=facts.event_date,
         evidence=facts.evidence,
     )

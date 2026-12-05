@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
@@ -23,6 +24,7 @@ class Candidate(BaseModel):
     inn: Inn | None = None
     company_name: Text | None = None
     description: Text | None = None
+    event_date: date | None = None
     evidence: Text | None = None
 
     @model_validator(mode="after")

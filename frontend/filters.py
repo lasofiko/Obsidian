@@ -3,7 +3,7 @@
 from frontend.config import INDUSTRIES
 
 
-def select_clients(events, search="", event_type=None):
+def select_clients(events, search="", event_type=None, *, include_risks=False):
     """Group matching product events by company INN."""
     query = search.strip().casefold()
     companies = {}
@@ -12,7 +12,8 @@ def select_clients(events, search="", event_type=None):
             continue
         if query and query not in event["company_name"].casefold() and query not in event["inn"]:
             continue
-        products = [t for t in event["triggers"] if t["type"] == "product" and t.get("product")]
+        products = [t for t in event["triggers"] if (t["type"] == "product" and t.get("product"))
+                    or (include_risks and t["type"] == "risk")]
         if not products:
             continue
         company = companies.setdefault(event["inn"], {"name": event["company_name"], "inn": event["inn"], "events": {}, "region": event.get("region"), "okved": event.get("okved"), "category": event.get("category")})

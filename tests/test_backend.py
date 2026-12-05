@@ -108,6 +108,23 @@ def test_registry_pipeline_api(isolated_db):
     assert len(client.get("/notifications").json()) == 1
 
 
+def test_selection_filters_and_evidence(isolated_db):
+    client = TestClient(app)
+    assert run_demo()["published"] == 1
+    options = client.get("/api/selection/filters").json()
+    assert options["rule_ids"] == ["tender_winner_credit"]
+    company = client.get("/api/companies/6163219921").json()
+    filters = {"search": "6163219921", "event_type": "construction_tender_won",
+               "rule_id": "tender_winner_credit", "region": company["region"]}
+    response = client.get("/api/selection", params=filters)
+    assert response.status_code == 200
+    event, = response.json()
+    assert event["inn"] == "6163219921" and event["evidence"][0]["quote"]
+    assert event["event_date"] == json.loads(CASES.read_text())[0]["event_date"]
+    assert client.get("/api/selection", params={**filters, "region": "unknown"}).json() == []
+    assert client.get("/api/companies", params={"search": "6163219921"}).json() == [company]
+
+
 @pytest.mark.parametrize("isolated_db", ["0005"], indirect=True)
 def test_upgrade_reconciles_previous_winner_decisions(isolated_db):
     from backend.pipeline import build_event
@@ -329,9 +346,9 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setenv("API_URL", "http://testserver")
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
 
-    def get(url, *, timeout):
-        assert url == "http://testserver/events"
-        return client.get(url)
+    def get(url, *, timeout, params=None):
+        assert url.startswith("http://testserver/api/selection")
+        return client.get(url, params=params)
 
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")).run()
@@ -368,6 +385,21 @@ def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monk
     assert (event["inn"], event["triggers"][0]["rule_id"]) == (INN, "tender_winner_credit")
     assert process_queue(collect=lambda: [raw])["processed"] == 0
     assert len(client.get("/notifications").json()) == 1
+
+
+def test_worker_stops_after_gateway_rate_limit(isolated_db, monkeypatch):
+    from unittest.mock import Mock
+    from backend import ml_integration
+    from ml.llm_adapter import GatewayError
+    from ml.test_extractor import COMPANY, INN, document
+    registry.import_companies([Company(inn=INN, name=COMPANY, as_of="2026-12-04")], control_dataset=True)
+    raw = document().model_dump()
+    classify = Mock(side_effect=GatewayError(429, "parallel requests"))
+    monkeypatch.setattr(ml_integration, "classify_protocol", classify)
+    result = process_queue(collect=lambda: [raw, {**raw, "document_id": "second"}])
+    assert result["state"] == "error" and result["processed"] == 0
+    assert classify.call_count == 1
+    assert TestClient(app).get("/api/stats").json()["pending"] == 2
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["A-then-B", "B-then-A"])

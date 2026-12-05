@@ -4,9 +4,50 @@ from sqlalchemy import text
 from backend.models.event import Event
 from backend.processing import process_queue
 from backend.repositories.registry import engine, get_company_by_inn
-from shared.contracts import Company, Trigger
+from backend.repositories.selection import select_events, filter_options
+from shared.contracts import Company, Evidence, Trigger
+from datetime import date
+from pydantic import Field
+
+
+class SelectionEvent(Event):
+    region: str | None = None
+    category: str | None = None
+    okved: str | None = None
+    event_date: date | None = None
+    evidence: list[Evidence] = Field(default_factory=list)
 
 router = APIRouter()
+
+
+@router.get("/api/selection/filters")
+def selection_filters():
+    return filter_options()
+
+
+@router.get("/api/selection", response_model=list[SelectionEvent])
+def selection(search: str | None = Query(None, max_length=200), event_type: str | None = None,
+              region: str | None = None, category: str | None = None, okved: str | None = None,
+              rule_id: str | None = None, product: str | None = None,
+              date_from: date | None = None, date_to: date | None = None):
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "Начало периода позже окончания")
+    return select_events(search.strip() or None if search else None, event_type, region, category,
+                         okved, rule_id, product, date_from, date_to)
+
+
+@router.get("/api/companies", response_model=list[Company])
+def companies(search: str | None = Query(None, max_length=200), region: str | None = None,
+              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    with engine.connect() as conn:
+        return conn.execute(text("""
+            SELECT payload FROM companies
+            WHERE (CAST(:search AS text) IS NULL OR strpos(lower(payload->>'name'),lower(:search)) > 0
+                OR strpos(inn,:search) > 0)
+            AND (CAST(:region AS text) IS NULL OR region=:region)
+            ORDER BY inn LIMIT :limit OFFSET :offset
+        """), dict(search=search.strip() if search else None, region=region,
+                   limit=limit, offset=offset)).scalars().all()
 
 
 @router.get("/health")
