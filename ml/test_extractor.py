@@ -493,5 +493,37 @@ class RadProtocolTest(unittest.TestCase):
         classify.assert_not_called()
 
 
+class DecisionContextTest(unittest.TestCase):
+    def test_request_negation_and_another_lot_cannot_confirm_a_win(self):
+        quote = f"признать победителем {COMPANY}."
+        for prefix in ("Заявитель просит ", "Заявитель предлагает ", "Комиссия решила не ",
+                       "Лот №5. Комиссия решила "):
+            with self.subTest(prefix=prefix):
+                candidate = extract_candidate(document(TEXT.replace(WINNER, prefix + quote)),
+                                              classify=lambda _: facts(evidence=quote),
+                                              lookup_company=lambda _: COMPANY)
+                self.assertEqual(candidate.status, "unverified")
+
+    def test_subject_distinguishes_works_from_supplies_and_services_on_both_paths(self):
+        for subject, expected in (
+            ("поставка бетона для строительства школы", "unverified"),
+            ("разработка проектной документации для реконструкции школы", "unverified"),
+            ("строительный контроль при выполнении строительно-монтажных работ", "unverified"),
+            ("поставка материалов и выполнение строительных работ", "unverified"),
+            ("выполнение строительных работ по проектной документации", "verified"),
+            ("капитальный ремонт школы", "verified"),
+        ):
+            with self.subTest(subject=subject):
+                scope = SCOPE.replace("выполнение строительно-монтажных работ", subject)
+                parsed = extract_candidate(document(TEXT.replace(SCOPE, scope)),
+                                           classify=lambda _: facts(scope_evidence=scope),
+                                           lookup_company=lambda _: COMPANY)
+                rad = RawDocument(document_id="rad", source={"name": "РАД", "url": "https://tender.lot-online.ru/example"},
+                                  text=RAD_TEXT.replace("строительство ВЛ", subject))
+                local = extract_candidate(rad, classify=Mock(side_effect=AssertionError("Unexpected LLM call")),
+                                          lookup_company=lambda _: COMPANY)
+                self.assertEqual((parsed.status, local.status), (expected, expected))
+
+
 if __name__ == "__main__":
     unittest.main()

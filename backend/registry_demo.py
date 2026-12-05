@@ -1,15 +1,19 @@
 """Контрольный адаптер DEV-01. Запускать в отдельном демонстрационном проекте Compose."""
 import json
 from pathlib import Path
+from sqlalchemy import text
 
 from backend.processing import process_queue
-from backend.repositories.registry import import_companies
+from backend.repositories.registry import engine, import_companies
 from shared.contracts import Company, EventCandidate, Evidence
 
 CASES = Path(__file__).resolve().parents[1] / "data/evaluation/development.json"
 
 
 def run_demo():
+    with engine.connect() as conn:
+        if conn.scalar(text("SELECT current_database()")) not in {"factscope_test", "factscope_demo"}:
+            raise RuntimeError("Контрольный адаптер DEV-01 требует БД factscope_test или factscope_demo")
     case = json.loads(CASES.read_text())[0]
     registry = case["registry"]
     expected = case["expected"]

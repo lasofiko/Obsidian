@@ -98,3 +98,22 @@ class GosplanTest(unittest.TestCase):
         self.assertEqual(queued.collected_at, record.received_at)
         self.assertEqual(queued.metadata["protocol"]["revision"], "1")
         self.assertNotIn("received_at", queued.metadata["protocol"])
+
+
+def test_manifest_delivers_remaining_protocols_after_one_failure(tmp_path, monkeypatch):
+    from collectors import tenders
+    from unittest.mock import Mock
+    import pytest
+
+    def entry(key):
+        return {"document_id": key, "source": {"name": "ETP", "url": f"https://example.test/{key}"}}
+
+    manifest = tmp_path / "protocols.json"
+    manifest.write_text(json.dumps([entry("first"), entry("second")]))
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(tenders, "_download_text", Mock(side_effect=[OSError("timeout"), "Итоговый протокол"]))
+    documents = collect_documents()
+    assert next(documents).document_id == "second"
+    with pytest.raises(OSError, match="first"):
+        next(documents)

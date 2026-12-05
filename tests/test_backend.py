@@ -349,7 +349,8 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
 
     def get(url, *, timeout, params=None):
-        assert url.startswith("http://testserver/api/selection") or url == "http://testserver/candidates"
+        assert url.startswith("http://testserver/api/selection") or url in (
+            "http://testserver/candidates", "http://testserver/api/pipeline/status")
         return client.get(url, params=params)
 
     monkeypatch.setattr(requests, "get", get)
@@ -466,7 +467,9 @@ def test_registry_arrives_after_protocol(isolated_db, monkeypatch, mode, known):
     raw = document()
     other = Company(inn="0800002254", name="Другая компания", as_of="2026-11-10")
     assert not registry.registry_ready()
-    assert process_queue(lambda: [raw])["processed"] == 0
+    waiting = process_queue(lambda: [raw])
+    assert waiting["processed"] == 0 and waiting["state"] == "waiting_for_registry"
+    assert client.get("/api/pipeline/status").json()["waiting_for_registry"] is True
     registry.import_companies([other])  # An incremental row does not establish completeness.
     assert not registry.registry_ready()
     assert process_queue(collect=tuple)["processed"] == 0

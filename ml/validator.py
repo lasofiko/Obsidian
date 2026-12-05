@@ -71,7 +71,7 @@ LOT_REFERENCE = re.compile(
 DECISION_BREAK = re.compile(r"(?<=[.!?;])\s+|\n[ \t]*\n")
 CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предлага\w*|планиру\w*)\b")
 DECISION_REQUEST = re.compile(
-    r"\b(?:прос(?:ит\w*|ят|ил\w*|ьб\w*|им)|попрос\w*|ходатайств\w*|требовани\w*|требу\w*|рекоменд\w*)\b"
+    r"\b(?:прос(?:ит\w*|ят|ил\w*|ьб\w*|им)|прошу|попрос\w*|ходатайств\w*|требовани\w*|требу\w*|рекоменд\w*)\b"
 )
 CANCELLATION_CLAUSE_BREAK = re.compile(r"[,;](?!\s*(?:что|чтобы)\b)\s*")
 UNQUOTED_WINNER = re.compile(
@@ -330,6 +330,25 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
         return ProtocolValidation(error="Предмет закупки не подтверждён как строительные работы")
     if not WINNER.search(decision) or NEGATED.search(decision) or CANCELLATION.search(decision):
         return ProtocolValidation(error="Цитата не подтверждает решение о победителе")
+    context = _decision_context(text, evidence)
+    marker = WINNER.search(context)
+    if (not marker or NEGATED.search(context) or DECISION_REQUEST.search(context[:marker.start()])
+            or CONDITIONAL_CANCELLATION.search(context)):
+        return ProtocolValidation(error="В контексте цитаты победа не подтверждена решением комиссии")
+    # A model can quote the decision while omitting the preceding lot heading.
+    preceding = normalize_lot(text[:text.index(evidence)])
+    nearby_lots = _lot_references(context)
+    lot_refs = LOT_REFERENCE.findall(preceding)
+    if not nearby_lots and lot_refs:
+        marked, number = lot_refs[-1]
+        nearby_lots = {marked or number}
+    if nearby_lots and nearby_lots != {lot}:
+        return ProtocolValidation(error="Контекст решения указывает на другой лот")
+    nearby_purchases = set(PURCHASE_REFERENCE.findall(context))
+    if not nearby_purchases:
+        nearby_purchases = set(PURCHASE_REFERENCE.findall(preceding)[-1:])
+    if nearby_purchases and nearby_purchases != {facts.purchase_number}:
+        return ProtocolValidation(error="Контекст решения указывает на другую закупку")
     rad_identity = facts.identity_evidence and RAD_COMPANY_AND_INN.fullmatch(facts.identity_evidence)
     if rad_identity and evidence.endswith(facts.identity_evidence):
         prefix = evidence[:-len(facts.identity_evidence)]

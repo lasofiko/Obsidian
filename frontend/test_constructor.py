@@ -84,6 +84,9 @@ def test_api_success(monkeypatch):
         def response(url, **kwargs):
             from unittest.mock import Mock
             result = Mock()
+            if url.endswith("/api/pipeline/status"):
+                result.json.return_value = None
+                return result
             result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith("/candidates") else [sample_event()]
             return result
         get.side_effect = response
@@ -122,3 +125,22 @@ def test_company_registry():
         assert load_company("9900000001")["region"] == "Москва"
         response.status_code = 404
         assert load_company("9900000001") is None
+
+
+def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
+    from frontend import studio
+
+    current = [sample_event()]
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
+    monkeypatch.setattr(studio, "load_filter_options", lambda: {})
+    monkeypatch.setattr(studio, "load_candidates", lambda: [])
+    monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
+    monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
+    page = AppTest.from_file("app.py").run()
+    page.text_input(key="studio_filter_search").set_value("Учебная")
+    next(b for b in page.button if b.label == "Сформировать выборку").click().run()
+    assert any("9900000001" in c.value for c in page.caption)
+    current.clear()
+    page.run()
+    assert not page.exception
+    assert not any("9900000001" in c.value for c in page.caption)

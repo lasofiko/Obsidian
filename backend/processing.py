@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from backend.database.events import save_result
-from backend.ml_integration import ModelRateLimited
+from backend.ml_integration import ModelRateLimited, ModelUnavailable
 from backend.models.contracts import Candidate, RawDocument
 from backend.pipeline import build_event
 from backend.repositories.documents import pending_records, save_raw_record
@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 class QueuedDocument(RawDocument):
     metadata: dict[str, JsonValue]
+
+
+class WaitingForRegistry(Exception):
+    """The raw records are durable and can be checked after the first import."""
 
 
 def legacy_document(record):
@@ -68,8 +72,7 @@ def _pending():
     after = 0
     while batch := pending_records(after=after):
         if after == 0 and not registry_ready():
-            logger.info("Документы остаются в очереди до загрузки реестра МСП")
-            return
+            raise WaitingForRegistry
         yield from batch
         after = batch[-1][0]
 
@@ -84,8 +87,12 @@ def process_queue(collect=None, extract=None):
 
 def _run(collect, extract):
     with engine.begin() as conn:
+        # Holding the worker lock means an unfinished earlier run lost its process.
+        conn.execute(text("UPDATE pipeline_runs SET finished_at=now(),error=:error WHERE finished_at IS NULL"),
+                     {"error": "Проход прерван до записи итога. Очередь проверяется повторно."})
         run_id = conn.scalar(text("INSERT INTO pipeline_runs DEFAULT VALUES RETURNING id"))
     processed = published = 0
+    waiting = False
     errors = []
     try:
         try:
@@ -113,25 +120,30 @@ def _run(collect, extract):
             except ModelRateLimited as exc:
                 errors.append(str(exc))
                 break
+            except ModelUnavailable as exc:
+                errors.append(f"raw_record {key}: {exc}")
             except ImportError as exc:
                 errors.append(str(exc))
                 break
             except Exception as exc:
-                errors.append(f"raw_record {key}: {exc}")
+                errors.append(f"raw_record {key}: Временная ошибка ML или сохранения ({type(exc).__name__})")
+    except WaitingForRegistry:
+        waiting = True
     except OperationalError:
         errors.append("База данных недоступна")
         raise
     except Exception as exc:
-        errors.append(str(exc))
+        errors.append(f"Ошибка конфигурации или обработки ({type(exc).__name__})")
     finally:
         try:
             with engine.begin() as conn:
                 conn.execute(text("UPDATE pipeline_runs SET finished_at=now(),processed=:processed,"
-                                  "published=:published,error=:error WHERE id=:id"),
+                                  "published=:published,error=:error,waiting_for_registry=:waiting WHERE id=:id"),
                              dict(id=run_id, processed=processed, published=published,
-                                  error="\n".join(errors) or None))
+                                  waiting=waiting, error="\n".join(errors) or None))
         except OperationalError:
             logger.exception("Не удалось сохранить итог прохода %s", run_id)
             raise
-    return dict(id=run_id, state="error" if errors else "finished", processed=processed,
+    state = "error" if errors else "waiting_for_registry" if waiting else "finished"
+    return dict(id=run_id, state=state, processed=processed,
                 published=published, errors=errors)

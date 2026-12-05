@@ -118,7 +118,10 @@ def _rad_card(docs: list[dict]) -> str | None:
 def _docx_text(payload: bytes, url: str) -> str:
     try:
         with ZipFile(BytesIO(payload)) as archive:
-            root = ET.fromstring(archive.read("word/document.xml"))
+            item = archive.getinfo("word/document.xml")
+            if item.file_size > 16 * 1024 * 1024:
+                raise OSError("XML протокола DOCX превышает 16 МиБ")
+            root = ET.fromstring(archive.read(item))
     except (BadZipFile, ET.ParseError, KeyError) as exc:
         raise OSError(f"Не удалось прочитать DOCX-протокол {url}") from exc
     lines = ("".join(node.text or "" for node in p.iter(DOCX + "t")).strip() for p in root.iter(DOCX + "p"))

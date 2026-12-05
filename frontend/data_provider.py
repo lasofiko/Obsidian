@@ -3,7 +3,10 @@
 from copy import deepcopy
 import os
 import requests
-from backend.models.event import Event
+from pydantic import BaseModel, TypeAdapter
+from datetime import datetime
+from backend.models.contracts import Candidate
+from backend.models.event import Event, Source, SelectionEvent
 from shared.contracts import Company
 
 from frontend.mock_data import COMPANIES, EVENTS, TRIGGERS
@@ -17,14 +20,41 @@ class DataUnavailable(Exception):
     pass
 
 
+class PipelineStatus(BaseModel):
+    id: int
+    finished_at: datetime | None
+    processed: int
+    published: int
+    error: str | None
+    waiting_for_registry: bool = False
+
+
+class Diagnostic(BaseModel):
+    document_id: str
+    source: Source
+    candidate: Candidate
+    outcome: str
+
+
+def load_pipeline_status():
+    try:
+        url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+        response = requests.get(url + "/api/pipeline/status", timeout=8)
+        response.raise_for_status()
+        row = response.json()
+        return PipelineStatus.model_validate(row).model_dump() if row is not None else None
+    except requests.Timeout as exc:
+        raise DataUnavailable("Истекло время ожидания статуса обработки.") from exc
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось получить статус обработки.") from exc
+
+
 def load_candidates():
     try:
         response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/candidates", timeout=8)
         response.raise_for_status()
         rows = response.json()
-        if not isinstance(rows, list):
-            raise ValueError("Expected list")
-        return rows
+        return [row.model_dump(mode="json") for row in TypeAdapter(list[Diagnostic]).validate_python(rows)]
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить результаты проверки документов.") from exc
 
@@ -117,6 +147,9 @@ def load_events(mode, filters=None):
         payload = response.json()
         if not isinstance(payload, list):
             raise ValueError("Expected list")
-        return [{**item, **Event.model_validate(item).model_dump(mode="json")} for item in payload]
+        model = Event if filters is None else SelectionEvent
+        return [model.model_validate(item).model_dump(mode="json") for item in payload]
+    except requests.Timeout as exc:
+        raise DataUnavailable("Истекло время ожидания событий. Повторите запрос.") from exc
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить события. Проверьте доступность API и повторите поиск.") from exc

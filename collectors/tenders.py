@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.request import urlopen
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
@@ -18,6 +18,8 @@ from shared.contracts import RawRecord
 
 DEFAULT_PROTOCOLS_FILE = Path(__file__).with_name("tender_protocols.json")
 DOWNLOAD_TIMEOUT_SECONDS = 20
+MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
+MAX_PDF_PAGES = 500
 
 
 class ProtocolSource(BaseModel):
@@ -49,11 +51,21 @@ def collect_documents() -> Iterator[RawDocument | RawRecord]:
 
     configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     path = Path(configured_file) if configured_file else DEFAULT_PROTOCOLS_FILE
-    protocols = PROTOCOLS.validate_json(path.read_bytes())
+    try:
+        protocols = PROTOCOLS.validate_json(path.read_bytes())
+    except ValidationError:
+        raise OSError("Некорректный формат манифеста протоколов") from None
+    failures = []
     for protocol in protocols:
         url = str(protocol.source.url)
-        text = _download_text(url)
+        try:
+            text = _download_text(url)
+        except OSError as exc:
+            failures.append(f"{protocol.document_id}: {exc}")
+            continue
         yield RawDocument(document_id=protocol.document_id, source=protocol.source, text=text)
+    if failures:
+        raise OSError("Не получены протоколы: " + "; ".join(failures[:5]))
 
 
 def _download_text(url: str) -> str:
@@ -63,19 +75,24 @@ def _download_text(url: str) -> str:
 def download(url: str) -> bytes:
     try:
         with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-            return response.read()
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
     except (OSError, HTTPException) as exc:
-        raise OSError(f"Не удалось загрузить {url}: {exc}") from exc
+        raise OSError(f"Ошибка загрузки документа ({type(exc).__name__})") from exc
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise OSError("Размер документа превышает 32 МиБ")
+    return data
 
 
 def _pdf_text(pdf_data: bytes, url: str) -> str:
     try:
         reader = PdfReader(BytesIO(pdf_data))
-        pages = [page.extract_text().strip() for page in reader.pages]
-    except PyPdfError as exc:
-        raise OSError(f"Не удалось прочитать PDF-протокол {url}") from exc
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise OSError("В протоколе более 500 страниц")
+        pages = [(page.extract_text() or "").strip() for page in reader.pages]
+    except (PyPdfError, ValueError, KeyError, RecursionError) as exc:
+        raise OSError("Не удалось прочитать PDF-протокол") from exc
 
     text = "\n\n".join(page for page in pages if page)
     if not text:
-        raise OSError(f"В PDF-протоколе нет извлекаемого текста {url}")
+        raise OSError("В PDF-протоколе нет извлекаемого текста")
     return text

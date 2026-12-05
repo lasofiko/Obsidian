@@ -10,8 +10,7 @@ export FACTSCOPE_FRONTEND_MODE=api
 dc() { docker compose -p factscope-live-document "$@"; }
 api="http://127.0.0.1:$FACTSCOPE_API_PORT"
 dc build api worker frontend migrate
-dc up -d api frontend
-dc run --rm --no-deps -T worker python -c 'from ml.llm_adapter import model_from_environment; model_from_environment()'
+dc up -d --wait api frontend
 dc run --rm --no-deps -T worker python -c 'import json,sys; from backend.repositories.registry import import_companies; import_companies((json.loads(line) for line in sys.stdin if line.strip()), control_dataset=True)' < "$companies"
 curl -fsS --retry 10 --retry-connrefused "$api/health"
 dc run --rm --no-deps -T worker python -m backend.process_document < "$doc"

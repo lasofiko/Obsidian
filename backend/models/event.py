@@ -1,6 +1,8 @@
 from typing import Literal, Optional
+from datetime import date
 
 from pydantic import BaseModel, Field, HttpUrl
+from shared.contracts import Evidence
 
 
 class Source(BaseModel):
@@ -24,3 +26,11 @@ class Event(BaseModel):
     verification_status: Literal["verified"]
     sources: list[Source] = Field(min_length=1)
     triggers: list[Trigger] = Field(min_length=1)
+
+
+class SelectionEvent(Event):
+    region: str | None = None
+    category: str | None = None
+    okved: str | None = None
+    event_date: date | None = None
+    evidence: list[Evidence] = Field(default_factory=list)

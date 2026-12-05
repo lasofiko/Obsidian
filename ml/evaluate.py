@@ -52,7 +52,7 @@ def main() -> int:
         print(json.dumps({
             "case_id": case["case_id"], "source": str(document.source.url),
             "role": "winner" if actual_signal else None,
-            "candidate": candidate.model_dump(),
+            "candidate": candidate.model_dump(mode="json"),
             "expected_status": expected["status"], "exact_evidence": exact_evidence,
         }, ensure_ascii=False))
 

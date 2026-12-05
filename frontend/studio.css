@@ -29,6 +29,8 @@ html:has(.studio-theme-dark) { --paper:#252839; --page:#141624; --ink:#f0f1fc; -
 .studio-hero p { color:#e2e4f2!important; max-width:400px; font-size:16px; line-height:1.55; }
 .studio-cta { display:inline-flex; background:#ff794b; color:#171324!important; text-decoration:none!important; border-radius:32px; padding:11px 21px; margin-top:22px; font-size:14px; font-weight:700; min-height:44px; align-items:center; }
 .studio-cta:hover { background:#ffa07d; }
+.studio-top a:focus-visible,.studio-cta:focus-visible { outline:3px solid #cc542b; outline-offset:3px; }
+.studio-recommend,.studio-bar-row span,.st-key-studio_detail h3 { overflow-wrap:anywhere; }
 .studio-heading { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin:16px 0 4px; }
 .studio-heading h2 { margin:0; padding:0; }
 .studio-heading span { font-size:12px; color:var(--muted); }

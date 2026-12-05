@@ -36,6 +36,8 @@ def import_companies(records, batch_size=1000, *, snapshot=None, control_dataset
     records = iter(records)
     with engine.begin() as conn:
         conn.execute(REGISTRY_WRITE_LOCK)
+        if control_dataset and conn.scalar(text("SELECT EXISTS (SELECT FROM company_registry_snapshot)")):
+            raise ValueError("Контрольные записи нельзя загрузить поверх полного снимка реестра")
         loaded = False
         while batch := list(islice(records, batch_size)):
             loaded = True

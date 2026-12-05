@@ -1,22 +1,13 @@
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import text
 
-from backend.models.event import Event
+from backend.models.event import Event, SelectionEvent
 from backend.processing import process_queue
 from backend.repositories.registry import engine, get_company_by_inn
 from backend.repositories.selection import select_events, filter_options
 from backend.repositories.demo_observations import select_observations, observation_options
-from shared.contracts import Company, Evidence, Trigger
+from shared.contracts import Company, Trigger
 from datetime import date
-from pydantic import Field
-
-
-class SelectionEvent(Event):
-    region: str | None = None
-    category: str | None = None
-    okved: str | None = None
-    event_date: date | None = None
-    evidence: list[Evidence] = Field(default_factory=list)
 
 router = APIRouter()
 

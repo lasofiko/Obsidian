@@ -17,6 +17,14 @@ class ClassificationError(Exception):
     """Модель недоступна или не вернула ожидаемый результат."""
 
 
+class DocumentTooLong(ClassificationError):
+    """The document exceeds the configured single-request input budget."""
+
+
+MAX_INPUT_CHARS = 64_000
+MAX_RESPONSE_BYTES = 256 * 1024
+
+
 class GatewayError(ClassificationError):
     def __init__(self, status: int, detail: str):
         self.status = status
@@ -60,6 +68,8 @@ def _http_error_detail(error: HTTPError, api_key: str) -> str:
 
 class JsonModel(Protocol):
     def complete_json(self, prompt: str, text: str) -> str:
+        if len(text) > MAX_INPUT_CHARS:
+            raise DocumentTooLong("Документ превышает лимит одного запроса модели (64 000 символов)")
         """Возвращает текст JSON-ответа модели."""
 
 
@@ -96,7 +106,10 @@ class ChatCompletionsAdapter:
         request.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                content = json.load(response)["choices"][0]["message"]["content"]
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise ClassificationError("Ответ модели превышает допустимый размер")
+                content = json.loads(body)["choices"][0]["message"]["content"]
         except HTTPError as exc:
             raise GatewayError(exc.code, _http_error_detail(exc, self.api_key)) from None
         except OSError:
