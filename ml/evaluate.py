@@ -6,6 +6,7 @@ from pathlib import Path
 
 from backend.models.contracts import RawDocument
 from ml.classifier import ClassificationError
+from ml.deduplicator import tender_event_key
 from ml.entity_resolver import company_name_key
 from ml.extractor import extract_candidate
 
@@ -14,6 +15,37 @@ DEFAULT_FIXTURES = Path(__file__).resolve().parents[1] / "data/evaluation/develo
 
 def _local_only(_text: str):
     raise ClassificationError("Для этого формата нужен внешний классификатор")
+
+
+def _mismatches(case, candidate, exact_evidence):
+    expected = case["expected"]
+    if candidate.status != expected["status"]:
+        return ["status"]
+    if candidate.status == "unverified":
+        return []
+
+    mismatches = []
+    if candidate.status == "verified":
+        if candidate.event_type != expected.get("event_type"):
+            mismatches.append("event_type")
+        if candidate.inn != expected.get("inn"):
+            mismatches.append("inn")
+        if company_name_key(candidate.company_name) != company_name_key(expected.get("company_name") or ""):
+            mismatches.append("company_name")
+        if case.get("event_date") and str(candidate.event_date) != case["event_date"]:
+            mismatches.append("event_date")
+    if key := expected.get("event_key"):
+        if candidate.event_key != key:
+            mismatches.append("event_key")
+    elif number := case.get("procurement_number"):
+        if not candidate.event_key.startswith(tender_event_key(number, "")):
+            mismatches.append("event_key")
+    if candidate.revision < expected.get("min_revision", 1):
+        mismatches.append("revision")
+    expected_quote = " ".join((expected.get("evidence") or "").split())
+    if not exact_evidence or expected_quote not in " ".join(candidate.evidence.split()):
+        mismatches.append("evidence")
+    return mismatches
 
 
 def main() -> int:
@@ -31,7 +63,7 @@ def main() -> int:
     if not cases:
         parser.error("В файле нет указанного случая")
 
-    status_correct = signal_tp = signal_fp = signal_fn = evidence_correct = 0
+    status_correct = signal_tp = signal_fp = signal_fn = evidence_correct = matched_cases = 0
     for completed, case in enumerate(cases):
         raw = dict(case["raw_document"])
         if arguments.pdf:
@@ -53,32 +85,29 @@ def main() -> int:
         expected = case["expected"]
         expected_signal = expected["status"] == "verified"
         actual_signal = candidate.status == "verified"
-        correct_signal = (
-            expected_signal and actual_signal
-            and candidate.event_type == expected.get("event_type")
-            and candidate.inn == expected.get("inn")
-            and company_name_key(candidate.company_name) == company_name_key(expected.get("company_name") or "")
-        )
         exact_evidence = bool(candidate.evidence and candidate.evidence in document.text)
+        mismatches = _mismatches(case, candidate, exact_evidence)
+        correct_signal = expected_signal and actual_signal and not mismatches
         status_correct += candidate.status == expected["status"]
         signal_tp += correct_signal
         signal_fp += actual_signal and not correct_signal
         signal_fn += expected_signal and not correct_signal
         evidence_correct += exact_evidence
+        matched_cases += not mismatches
         print(json.dumps({
             "case_id": case["case_id"], "source": str(document.source.url),
             "role": "winner" if actual_signal else None,
             "candidate": candidate.model_dump(mode="json"),
-            "expected_status": expected["status"], "exact_evidence": exact_evidence,
+            "expected_status": expected["status"], "exact_evidence": exact_evidence, "mismatches": mismatches,
         }, ensure_ascii=False))
 
     print(json.dumps({
-        "cases": len(cases), "status_accuracy": status_correct / len(cases),
+        "cases": len(cases), "matched_cases": matched_cases, "status_accuracy": status_correct / len(cases),
         "signal_precision": signal_tp / (signal_tp + signal_fp) if signal_tp + signal_fp else None,
         "signal_recall": signal_tp / (signal_tp + signal_fn) if signal_tp + signal_fn else None,
         "exact_evidence_count": evidence_correct,
     }, ensure_ascii=False))
-    return int(status_correct != len(cases) or bool(signal_fp or signal_fn))
+    return int(matched_cases != len(cases))
 
 
 if __name__ == "__main__":

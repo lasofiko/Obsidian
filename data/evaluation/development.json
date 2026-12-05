@@ -12,6 +12,7 @@
     },
     "expected": {
       "status": "verified",
+      "event_key": "eis:32615933893:1",
       "event_type": "construction_tender_won",
       "company_name": "ООО «РЕГИОН-ЮГ»",
       "inn": "6163219921",

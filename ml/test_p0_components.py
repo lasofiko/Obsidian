@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from ml.classifier import classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys
 from ml.entity_resolver import CompanyQuery, RegistryCompany, RegistryIndex, is_valid_inn, resolve_company
-from ml.llm_adapter import ChatCompletionsAdapter, ClassificationError, model_from_environment
+from ml.llm_adapter import MAX_INPUT_CHARS, ChatCompletionsAdapter, ClassificationError, DocumentTooLong, model_from_environment
 
 
 class MatcherTest(unittest.TestCase):
@@ -123,6 +123,23 @@ class AdapterTest(unittest.TestCase):
         with patch.dict("os.environ", env, clear=True):
             with self.assertRaisesRegex(ClassificationError, "LLM_API_KEY"):
                 model_from_environment()
+
+    def test_gateway_uses_configured_ca_only_for_its_https_request(self):
+        env = {"LLM_BASE_URL": "https://gateway.example/v1", "LLM_API_KEY": "key",
+               "LLM_MODEL": "model", "LLM_CA_FILE": "/certs/gateway.pem"}
+        body = b'{"choices":[{"message":{"content":"{}"}}]}'
+        with patch.dict("os.environ", env, clear=True), patch("ml.llm_adapter.ssl.create_default_context") as tls:
+            with patch("ml.llm_adapter.urlopen", return_value=io.BytesIO(body)) as request:
+                self.assertEqual(model_from_environment().complete_json("System", "Document"), "{}")
+            tls.assert_called_once_with(cafile=env["LLM_CA_FILE"])
+            self.assertIs(request.call_args.kwargs["context"], tls.return_value)
+
+    def test_oversize_document_is_rejected_before_gateway_request(self):
+        adapter = ChatCompletionsAdapter("https://gateway.example/v1", "key", "model")
+        with patch("ml.llm_adapter.urlopen") as request:
+            with self.assertRaises(DocumentTooLong):
+                adapter.complete_json("System", "x" * (MAX_INPUT_CHARS + 1))
+            request.assert_not_called()
 
     def test_reports_network_error_unauthorized_and_empty_response(self):
         adapter = ChatCompletionsAdapter("https://gateway.example/v1/chat/completions", "test", "gateway")
