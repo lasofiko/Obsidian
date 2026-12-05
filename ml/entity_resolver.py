@@ -121,6 +121,7 @@ class CompanyQuery:
 
 def resolve_company(
     query: CompanyQuery, *, registry: CompanyRegistry | None = None, lookup: CompanyLookup | None = None,
+    raise_on_dependency_error: bool = False,
 ) -> tuple[RegistryCompany | None, str]:
     if query.inn and not is_valid_inn(query.inn):
         return None, "ИНН не прошёл проверку контрольных цифр"
@@ -149,6 +150,8 @@ def resolve_company(
                 return None, "Записи реестра по названию, региону и ОКВЭД неоднозначны"
             company = next(iter(candidates.values()))
     except OSError:
+        if raise_on_dependency_error:
+            raise
         return None, "Локальный реестр МСП временно недоступен"
 
     if not company.is_msp or not is_valid_inn(company.inn):

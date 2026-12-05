@@ -8,7 +8,15 @@ from ml.classifier import TenderFacts
 from ml.deduplicator import normalize_lot
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_company, normalize_text
 
-CONSTRUCTION = re.compile(r"строительств|строительно[\s-]*монтаж|капитальн\w+\s+ремонт|реконструкци")
+CONSTRUCTION = re.compile(
+    r"\b(?:строительств\w*|строительн\w*\s+работ\w*|строительно[\s-]*монтаж\w*|"
+    r"капитальн\w*\s+ремонт\w*|реконструкци\w*)\b"
+)
+NON_WORK_SUBJECT = re.compile(
+    r"\b(?:поставк\w*|поставить|аренд\w*|проектировани\w*|"
+    r"(?:разработк\w*|подготовк\w*)\s+(?:проектн\w*|проектно-сметн\w*|рабоч\w*)\s+документаци\w*|"
+    r"строительн\w*\s+контрол\w*|авторск\w*\s+надзор\w*)\b"
+)
 WINNER_SCOPE = r"(?:по\s+)?(?:лот\w*|закупк\w*|аукцион\w*|конкурс\w*|торг\w*)(?:\s+no\.?\s*\d[\w./-]*)?"
 WINNER = re.compile(
     r"\bпризна(?:ть|л\w*|н\w*)\s+победител\w*"
@@ -86,6 +94,11 @@ class ProtocolValidation:
     revision: int = 1
     error: str | None = None
     cancellation: str | None = None
+
+
+def confirms_construction_works(scope: str) -> bool:
+    subject = normalize_text(scope)
+    return bool(CONSTRUCTION.search(subject) and not NON_WORK_SUBJECT.search(subject))
 
 
 def company_is_named(company: str, quote: str) -> bool:
@@ -326,7 +339,7 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
             return ProtocolValidation(error="Отмена итогов или её ревизия не подтверждены")
         return ProtocolValidation(revision=revision, cancellation=evidence)
 
-    if not CONSTRUCTION.search(scope.casefold()):
+    if not confirms_construction_works(scope):
         return ProtocolValidation(error="Предмет закупки не подтверждён как строительные работы")
     if not WINNER.search(decision) or NEGATED.search(decision) or CANCELLATION.search(decision):
         return ProtocolValidation(error="Цитата не подтверждает решение о победителе")

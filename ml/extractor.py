@@ -18,6 +18,7 @@ def extract_candidate(
     registry: CompanyRegistry | None = None,
     known_events: Iterable[KnownEvent] = (),
     classify: Callable[[str], TenderFacts] | None = None,
+    raise_on_dependency_error: bool = False,
 ) -> Candidate:
     """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
     try:
@@ -27,6 +28,8 @@ def extract_candidate(
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
     except ClassificationError as exc:
+        if raise_on_dependency_error:
+            raise
         return Candidate(status="unverified", reason=str(exc))
 
     if facts.outcome == "irrelevant":
@@ -51,7 +54,7 @@ def extract_candidate(
     company, reason = resolve_company(
         CompanyQuery(facts.company_name, facts.inn, facts.company_region, facts.company_okved,
                      registered_name=winner_registry_name(facts)),
-        registry=registry, lookup=lookup_company,
+        registry=registry, lookup=lookup_company, raise_on_dependency_error=raise_on_dependency_error,
     )
     if not company:
         return Candidate(

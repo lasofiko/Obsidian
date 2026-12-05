@@ -5,16 +5,22 @@ import json
 from pathlib import Path
 
 from backend.models.contracts import RawDocument
+from ml.classifier import ClassificationError
 from ml.entity_resolver import company_name_key
 from ml.extractor import extract_candidate
 
 DEFAULT_FIXTURES = Path(__file__).resolve().parents[1] / "data/evaluation/development.json"
 
 
+def _local_only(_text: str):
+    raise ClassificationError("Для этого формата нужен внешний классификатор")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
     parser.add_argument("--case", help="Проверить один случай по case_id")
+    parser.add_argument("--local-only", action="store_true", help="Проверять локальным парсером без обращения к LLM")
     parser.add_argument("--pdf", type=Path, help="Полный локальный PDF исходного документа для --case")
     arguments = parser.parse_args()
     if arguments.pdf and not arguments.case:
@@ -26,14 +32,24 @@ def main() -> int:
         parser.error("В файле нет указанного случая")
 
     status_correct = signal_tp = signal_fp = signal_fn = evidence_correct = 0
-    for case in cases:
+    for completed, case in enumerate(cases):
         raw = dict(case["raw_document"])
         if arguments.pdf:
             from collectors.tenders import _pdf_text
 
             raw["text"] = _pdf_text(arguments.pdf.read_bytes(), raw["source"]["url"])
         document = RawDocument.model_validate(raw)
-        candidate = extract_candidate(document)
+        try:
+            candidate = extract_candidate(document, classify=_local_only if arguments.local_only else None,
+                                          raise_on_dependency_error=True)
+        except (ClassificationError, OSError) as exc:
+            print(json.dumps({
+                "status": "incomplete", "cases": len(cases), "completed": completed,
+                "case_id": case["case_id"],
+                "component": "classifier" if isinstance(exc, ClassificationError) else "registry",
+                "error_type": type(exc).__name__,
+            }, ensure_ascii=False))
+            return 2
         expected = case["expected"]
         expected_signal = expected["status"] == "verified"
         actual_signal = candidate.status == "verified"

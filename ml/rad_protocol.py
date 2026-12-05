@@ -5,7 +5,7 @@ from datetime import date
 
 from ml.classifier import EVENT_TYPE, TenderFacts
 from ml.validator import (
-    CONSTRUCTION, INN, RAD_COMPANY_AND_INN, RAD_PURCHASE, RAD_SUBJECT, WINNER, rad_single_lot,
+    INN, RAD_COMPANY_AND_INN, RAD_PURCHASE, RAD_SUBJECT, WINNER, confirms_construction_works, rad_single_lot,
 )
 
 TITLE = re.compile(r"\bподведению\s+итогов\s+закупочной\s+процедуры\b", re.I)
@@ -55,7 +55,7 @@ def extract_rad_protocol(text: str) -> TenderFacts | None:
     scope = text[subject.start():purchases[0].end()]
     if not rad_single_lot(scope):
         return TenderFacts(outcome="uncertain")
-    if not CONSTRUCTION.search(scope.casefold()):
+    if not confirms_construction_works(scope):
         return TenderFacts(outcome="irrelevant")
 
     signed = SIGNED.search(text, 0, heading.start())
