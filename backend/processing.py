@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 class QueuedDocument(RawDocument):
     metadata: dict[str, JsonValue]
-    published_at: AwareDatetime | None
+    published_at: AwareDatetime | None = None
 
 
 class WaitingForRegistry(Exception):
