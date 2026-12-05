@@ -1,0 +1,50 @@
+[
+  {
+    "case_id": "DEV-01",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2026-05-06",
+    "procurement_number": "32615933893",
+    "document_reference": "Протокол 0171-КА-26-2 от 06.05.2026, страницы 1–3",
+    "raw_document": {
+      "document_id": "rad-32615933893-0171-ka-26-2",
+      "source": {"name": "Российский аукционный дом / Калугаэнерго", "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000prutic6oqtod36o"},
+      "text": "ПИР СМР Реконструкция ВЛ-10 кВ, строительство ВЛ-0,4 кВ\nПо результатам ранжировки заявок признать Победителем запроса цен:\nООО «РЕГИОН-ЮГ» (Общество с ограниченной ответственностью «РЕГИОН-ЮГ», ИНН 6163219921"
+    },
+    "expected": {
+      "status": "verified",
+      "event_type": "construction_tender_won",
+      "company_name": "ООО «РЕГИОН-ЮГ»",
+      "inn": "6163219921",
+      "role": "winner",
+      "evidence": "По результатам ранжировки заявок признать Победителем запроса цен:\nООО «РЕГИОН-ЮГ» (Общество с ограниченной ответственностью «РЕГИОН-ЮГ», ИНН 6163219921",
+      "reason": "Победитель указан в итоговом протоколе строительных работ и найден в реестре МСП по ИНН",
+      "trigger_rule_ids": ["tender_winner_credit"],
+      "published_event_count": 1
+    },
+    "registry": {"source_url": "https://rmsp.nalog.ru/", "checked_on": "2026-12-04", "registry_snapshot_date_displayed": "2026-11-10", "query": "6163219921", "found": true, "category": "Малое предприятие", "region": "Ростовская область", "ogrn": "1206100019366", "included_on": "2020-07-10", "excluded_on": null},
+    "full_document_checks": {"not_winner_inns": ["4025075647", "4027071937", "4029052464"], "note": "В оригинале на стр. 2–3 есть ещё три участника: ТЕХИНВЕСТ, ЭНЕРГОИНВЕСТСТРОЙ, СМЭУ. Ни одному не присваивать победу. Цена победителя 2188942.30 руб.; не использовать её как порог продукта."}
+  },
+  {
+    "case_id": "DEV-02",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2026-02-25",
+    "raw_document": {
+      "document_id": "mos-hospital-opening-20260225",
+      "source": {"name": "Департамент здравоохранения Москвы", "url": "https://sp53.mos.ru/eip-news/sp53_129"},
+      "text": "В столице после комплексной реконструкции открыли лечебно-диагностический корпус № 8 городской клинической больницы (ГКБ) № 1 имени Н.И. Пирогова."
+    },
+    "expected": {"status": "unverified", "event_type": null, "company_name": null, "inn": null, "evidence": null, "reason": "Открытие корпуса городской больницы не подтверждает победу компании МСП в строительной закупке", "trigger_rule_ids": [], "published_event_count": 0}
+  },
+  {
+    "case_id": "DEV-03",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2024-10-11",
+    "procurement_number": "ИМЗ-2024-009268",
+    "raw_document": {
+      "document_id": "murman-9701551-protocol",
+      "source": {"name": "Закупки Мурманской области", "url": "https://gz-murman.ru/site/GzwSP/Notice?noticeLink=9701551"},
+      "text": "Проведение ремонтных работ в помещении № 249\n11.10.2024 17:00 Закупка не состоялась\nПротокол №П-ИМЗ-2024-009268-8935"
+    },
+    "expected": {"status": "unverified", "event_type": null, "company_name": null, "inn": null, "evidence": "Закупка не состоялась", "reason": "Единственная заявка отклонена, победителя нет", "trigger_rule_ids": [], "published_event_count": 0}
+  }
+]

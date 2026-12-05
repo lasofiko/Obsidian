@@ -1,0 +1,54 @@
+[
+  {
+    "case_id": "QA-01",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2026-02-24",
+    "procurement_number": "32615648260",
+    "document_reference": "Итоговый протокол, редакция 1, процедура 0429226001DP, страницы 1 и 3",
+    "raw_document": {
+      "document_id": "torgi-online-32615648260-r1",
+      "source": {"name": "ТОРГИ-ОНЛАЙН", "url": "https://portal.etptorgionline.ru/fx/gpms/etpGetFileServlet?fileUUID=dbfilefs002080000pp43bmgjhlo6jdc"},
+      "text": "Работы строительные специализированные, не включенные в другие группировки\nпризнать победителем аукциона. Заявку 33907 ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"СТРОЙ ПУТЬ\" ИНН 6448009840"
+    },
+    "expected": {"status": "verified", "event_type": "construction_tender_won", "company_name": "ООО «СТРОЙ ПУТЬ»", "inn": "6448009840", "role": "winner", "evidence": "признать победителем аукциона. Заявку 33907 ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"СТРОЙ ПУТЬ\" ИНН 6448009840", "reason": "Подтверждена победа в закупке строительных работ с идентифицированным победителем из реестра МСП", "trigger_rule_ids": ["tender_winner_credit"], "published_event_count": 1},
+    "registry": {"source_url": "https://rmsp.nalog.ru/", "checked_on": "2026-12-04", "registry_snapshot_date_displayed": "2026-11-10", "query": "6448009840", "found": true, "category": "Малое предприятие", "region": "Саратовская область", "ogrn": "1056404108386", "included_on": "2016-08-01", "excluded_on": null},
+    "full_document_checks": {"not_winner_inns": ["6441026236", "0276944133"], "note": "Первый ИНН принадлежит заказчику, второй — оператору площадки. Второй участник с заявкой 33958 не победил. Код ОКПД2 43.99.90 подтверждает строительный характер работ."}
+  },
+  {
+    "case_id": "QA-02",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2026-08-03",
+    "procurement_number": "ИМЗ-2026-004765",
+    "raw_document": {"document_id": "murman-10958920-protocol", "source": {"name": "Закупки Мурманской области", "url": "https://gz-murman.ru/site/GzwSP/Notice?noticeLink=10958920"}, "text": "Поставка бумаги для офисной техники\nПобедителем признается участник ИМЗ-2026-004765-011492"},
+    "expected": {"status": "unverified", "event_type": null, "company_name": null, "inn": null, "evidence": "Поставка бумаги для офисной техники", "reason": "Победа в закупке бумаги не относится к строительному тендеру", "trigger_rule_ids": [], "published_event_count": 0},
+    "full_document_checks": {"not_winner_inns": ["5111003302"], "note": "ИНН на странице относится к заказчику."}
+  },
+  {
+    "case_id": "QA-03",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2025-04-23",
+    "procurement_number": "32151437061",
+    "document_reference": "Итоговый протокол РКСМ-1695, лот 1",
+    "raw_document": {"document_id": "rks-1695-final-20250423", "source": {"name": "РКС-Холдинг", "url": "https://roscomsys.ru/upload/iblock/a55/8z7mo57dhaoa7wkm2n69xwwbspd5solg/%D0%95%D0%98%D0%A1_%D0%98%D1%82%D0%BE%D0%B3%D0%BE%D0%B2%D1%8B%D0%B9%20%D0%9F%D1%80%D0%BE%D1%82%D0%BE%D0%BA%D0%BE%D0%BB%201770%20%D0%BF%D0%BE%20%D0%A0%D0%9A%D0%A1%D0%9C-1695.pdf"}, "text": "выполнение электромонтажных работ\nИНН претендента\nПобедитель, Первое место"},
+    "expected": {"status": "unverified", "event_type": "construction_tender_won", "company_name": null, "inn": null, "evidence": "Победитель, Первое место", "reason": "Победа зафиксирована для заявки, но наименование и ИНН претендента в протоколе не раскрыты", "trigger_rule_ids": [], "published_event_count": 0},
+    "note": "Сравниваем только предоставленный документ: если дополнительно получен первичный источник, однозначно раскрывающий победителя, это другой сценарий проверки."
+  },
+  {
+    "case_id": "QA-04",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2026-09-10",
+    "procurement_number": "32616356410",
+    "raw_document": {"document_id": "rad-32616356410-cancel-notice", "source": {"name": "Российский аукционный дом", "url": "https://tender.lot-online.ru/etp/app/OfferCard/page?OfferCard.offerUUID=Sgpmspc19718u80000q0uqniges6j3o8k"}, "text": "Строительство ВЛИ-0,4 кВ\nИзвещение об отказе от проведения закупки\nПротокол отмены закупки ЗЭС-862 от 10.09.2026.rar"},
+    "expected": {"status": "unverified", "event_type": null, "company_name": null, "inn": null, "evidence": "Извещение об отказе от проведения закупки", "reason": "Закупка отменена до подведения итогов, победа не подтверждена", "trigger_rule_ids": [], "published_event_count": 0},
+    "note": "Ранее подтверждённая победа отсутствует в этом контрольном сценарии; допустима отдельная классификация cancelled с точным ключом, но публичного события быть не должно."
+  },
+  {
+    "case_id": "QA-05",
+    "data_kind": "real_source_excerpt",
+    "event_date": "2025-06-06",
+    "procurement_number": "32514500507",
+    "raw_document": {"document_id": "rad-32514500507-cancellation-57308", "source": {"name": "Российский аукционный дом", "url": "https://tender.lot-online.ru/etp/app/OfferCard/page?OfferCard.offerUUID=Scorebo19718ug0000p9t4su01ts0ek2o"}, "text": "Строительство ВЛ-6/10 кВ\nПротокол заседания комиссии по подведению итогов (1393)\nПротокол отмены закупочной процедуры (57308)"},
+    "expected": {"status": "cancelled", "event_type": null, "company_name": null, "inn": null, "evidence": "Протокол отмены закупочной процедуры (57308)", "reason": "Площадка показывает протокол итогов от 16.05.2025 и последующую отмену закупки от 06.06.2025", "trigger_rule_ids": [], "published_event_count": 0},
+    "note": "Реальная отмена после итогового протокола. Для полноценного теста снятия ранее опубликованной карточки нужно отдельно прочитать оригинальный итоговый документ и проверить ИНН победителя. Не приписывать отмену компаниям из других кейсов. Ключ должен относиться к той же закупке и лоту 1; ревизия выше предыдущей."
+  }
+]
