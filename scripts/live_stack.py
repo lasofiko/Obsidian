@@ -66,6 +66,7 @@ def upgrade(args):
     if not env_file.is_file():
         raise ValueError("Укажите существующий локальный env-файл")
     env = os.environ.copy()
+    env["FACTSCOPE_PG_VOLUME"] = volume
 
     def run(command, *, capture=False, **kwargs):
         return subprocess.run(command, cwd=ROOT, env=env, check=True,
@@ -102,8 +103,13 @@ def upgrade(args):
     validate_config(config, project, database, volume)
     print(f"Проверен проект {project}: БД {database}, том {volume}", flush=True)
 
-    # Build while the previous application is still up. No changes to the DB.
+    # Check the new image and mounts while the previous application is still up.
     dc("build", "migrate")
+    dc("run", "--rm", "--no-deps", "-T", "sources",
+       "python", "-m", "backend.source_refresh", "--check-archive")
+    if args.proxy:
+        dc("run", "--rm", "--no-deps", "-T", "proxy",
+           "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile")
     probe = (
         "import json; from backend.database.connection import postgres_engine; "
         "e=postgres_engine(); c=e.connect(); "
@@ -133,7 +139,7 @@ def upgrade(args):
     with tempfile.NamedTemporaryFile(prefix=f"{project}.", dir=backup_dir, delete=False) as file:
         backup = Path(file.name)
         run(["docker", "exec", "-i", container, "sh", "-ec",
-             'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc'], stdout=file)
+             'exec pg_dump -U "$POSTGRES_USER" -d "$1" -Fc', "backup", database], stdout=file)
     with backup.open("rb") as file:
         toc = run(["docker", "exec", "-i", container, "pg_restore", "-l"], capture=True, stdin=file).stdout
     if f"dbname: {database}" not in toc or not all(f"TABLE DATA public {t} " in toc

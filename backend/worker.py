@@ -7,6 +7,7 @@ from threading import Event
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.processing import process_queue
+from backend.service_health import clear_ready, mark_ready
 
 
 def process():
@@ -18,6 +19,7 @@ def process():
 
 
 def main():
+    clear_ready("worker")
     interval = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
     if interval < 1:
         raise ValueError("POLL_INTERVAL_SECONDS должен быть положительным")
@@ -31,8 +33,10 @@ def main():
                       coalesce=True, next_run_time=datetime.now(timezone.utc))
     scheduler.start()
     try:
+        mark_ready("worker")
         stop.wait()
     finally:
+        clear_ready("worker")
         scheduler.shutdown(wait=True)
 
 

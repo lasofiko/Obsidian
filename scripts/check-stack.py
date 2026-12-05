@@ -6,7 +6,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.request import urlopen
+from urllib.error import URLError
+from urllib.request import build_opener, ProxyHandler
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,10 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run_checks(mode, directory):
     project = "factscope-test-" + uuid4().hex
+    volume = project + "-database"
     directory.chmod(0o755)  # The non-root container must traverse the read-only bind mount.
     manifest = directory / "empty.json"
     manifest.write_text("[]")
     manifest.chmod(0o644)
+    second_directory = directory / "second"
+    second_directory.mkdir(mode=0o755)
     failure = directory / "migration-failure.yml"
     failure.write_text("services:\n  migrate:\n    command: [alembic, upgrade, missing_test_revision]\n")
     fast_health = directory / "fast-health.yml"
@@ -31,24 +35,51 @@ def run_checks(mode, directory):
     env.update(POSTGRES_DB="factscope_test", POSTGRES_USER="factscope_test",
                POSTGRES_PASSWORD=uuid4().hex + "$literal # ' \" \\ : ? @",
                TENDER_PROTOCOLS_FILE="/app/tender-input/empty.json", SECTOR_RADAR_ENABLED="0",
+               TENDER_SOURCE="manifest", TENDER_LOCAL_ONLY="1", NEWS_ARCHIVE_AUTO="0",
+               NEWS_COLLECTION_INTERVAL_SECONDS="0", VACANCY_COLLECTION_INTERVAL_SECONDS="0",
+               NEWS_PARSE_INTERVAL_SECONDS="0", NEWS_VERIFY_INTERVAL_SECONDS="0",
+               SOURCE_ARCHIVE_UID=str(os.getuid()), SOURCE_ARCHIVE_GID=str(os.getgid()),
                TENDER_INPUT_DIR=str(directory), MSP_DATA_DIR=str(directory),
                FACTSCOPE_API_PORT="0", FACTSCOPE_UI_PORT="0")
+    opener = build_opener(ProxyHandler({}))
 
     def dc(*args, second=False, override=None, settings=None, capture=False, check=True):
         name = project + ("-second" if second else "")
         options = ["docker", "compose", "--env-file", os.devnull, "-p", name,
                    "-f", str(ROOT / "docker-compose.yml")]
+        if second:
+            options.extend(["-f", str(ROOT / "deploy/compose.live.yml")])
         if override is not None:
             options.extend(["-f", str(override)])
-        return subprocess.run(options + list(args), cwd=ROOT, env={**env, **(settings or {})},
+        project_env = dict(
+            TENDER_INPUT_DIR=str(second_directory), MSP_DATA_DIR=str(second_directory),
+            TENDER_PROTOCOLS_FILE="/app/tender-input/unavailable.json", POLL_INTERVAL_SECONDS="2",
+            FACTSCOPE_HTTP_PORT="0", FACTSCOPE_HTTPS_PORT="0",
+        ) if second else {"FACTSCOPE_PG_VOLUME": volume}
+        return subprocess.run(options + list(args), cwd=ROOT, env={**env, **project_env, **(settings or {})},
                               check=check, capture_output=capture, text=True)
 
     def address(service, port, second=False):
         return "http://" + dc("port", service, str(port), second=second, capture=True).stdout.strip()
 
     def get(url):
-        with urlopen(url, timeout=5) as response:
+        with opener.open(url, timeout=10) as response:
             return json.load(response)
+
+    def wait_for(check, message, timeout=30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if result := check():
+                    return result
+            except URLError:
+                pass
+            time.sleep(0.5)
+        raise RuntimeError(message)
+
+    def streamlit_health(address):
+        with opener.open(address + "/_stcore/health", timeout=5) as response:
+            return response.read().strip() == b"ok"
 
     projects = [False]
     try:
@@ -61,9 +92,9 @@ def run_checks(mode, directory):
             assert failed.isdigit() and int(failed) != 0, "Ожидалась ошибка Alembic"
             assert not dc("ps", "--status", "running", "-q", "api", "worker", "frontend",
                           capture=True).stdout.strip(), "Сервисы обошли ошибку миграции"
-        dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+        dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources")
         if mode == "test":
-            ids = dc("ps", "-a", "-q", "db", "migrate", "api", "worker", "frontend",
+            ids = dc("ps", "-a", "-q", "db", "migrate", "api", "worker", "frontend", "sources",
                      capture=True).stdout.split()
             containers = subprocess.run(["docker", "inspect", *ids], env=env,
                                         check=True, capture_output=True, text=True)
@@ -71,8 +102,19 @@ def run_checks(mode, directory):
                         for item in json.loads(containers.stdout)}
             db = services["db"]
             assert db["State"]["Health"]["Status"] == "healthy"
+            db_data, = [mount for mount in db["Mounts"] if mount["Destination"] == "/var/lib/postgresql/data"]
+            assert db_data["Name"] == volume
             assert services["migrate"]["State"]["Status"] == "exited"
             assert services["migrate"]["State"]["ExitCode"] == 0
+            for name in ("api", "frontend", "worker", "sources"):
+                assert services[name]["State"]["Health"]["Status"] == "healthy", name
+            source_env = dict(item.split("=", 1) for item in services["sources"]["Config"]["Env"])
+            assert not any(key in source_env for key in ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD"))
+            # Only the fresh source archive is writable; the worker reads it.
+            dc("exec", "-T", "sources", "python", "-c",
+               "from pathlib import Path; Path('/app/signal-input/ci-marker').write_text('archive-isolated')")
+            dc("exec", "-T", "worker", "python", "-c",
+               "from pathlib import Path; assert Path('/app/signal-input/ci-marker').read_text()=='archive-isolated'")
             db_env = dict(item.split("=", 1) for item in db["Config"]["Env"])
             assert db_env["POSTGRES_PASSWORD"] == env["POSTGRES_PASSWORD"], "Пароль искажён в db"
             for service in ("migrate", "api", "worker"):
@@ -83,6 +125,12 @@ def run_checks(mode, directory):
 
             missing = dc("config", "--quiet", settings={"POSTGRES_PASSWORD": ""}, check=False, capture=True)
             assert missing.returncode and "POSTGRES_PASSWORD" in missing.stderr
+            missing_archive = directory / "missing-test-archive"
+            result = dc("run", "--rm", "--no-deps", "-T", "sources",
+                        "python", "-m", "backend.source_refresh", "--check-archive",
+                        settings={"MSP_DATA_DIR": str(missing_archive)}, check=False, capture=True)
+            assert result.returncode and missing_archive.name in result.stderr, result.stderr
+            assert not missing_archive.exists()
             dc("stop", "frontend", "api", "worker")
             for key, value, variable, diagnostic in (
                 ("POSTGRES_PASSWORD", uuid4().hex, "PGPASSWORD", "Отказ парольной авторизации"),
@@ -97,41 +145,91 @@ def run_checks(mode, directory):
                 result = dc("run", "--rm", "--no-deps", "-T", "-e", variable, "migrate",
                             settings={**settings, variable: value}, check=False, capture=True)
                 assert result.returncode and diagnostic in result.stderr, diagnostic
-            dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+            dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources")
             dc("run", "--rm", "--no-deps", "-T", "migrate")
         api = address("api", 8000)
         assert get(api + "/health") == {"status": "ok"}
-        with urlopen(address("frontend", 8501) + "/_stcore/health", timeout=5) as response:
-            assert response.read().strip() == b"ok"
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
+        assert streamlit_health(address("frontend", 8501))
+
+        def finished_run():
             status = get(api + "/api/pipeline/status")
-            if status and status["finished_at"]:
-                assert not status["error"], status
-                break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("Worker не завершил контрольный проход")
+            return status if status and status["finished_at"] else None
+
+        status = wait_for(finished_run, "Worker не завершил контрольный проход")
+        assert not status["error"], status
         dc("stop", "worker")
         if mode == "test":
-            dc("run", "--rm", "--no-deps", "-T", "-e", "FACTSCOPE_TEST_DB=1", "worker",
+            dc("run", "--rm", "--no-deps", "-T", "-e", "FACTSCOPE_TEST_DB=1",
+               "-e", "TENDER_LOCAL_ONLY=0", "worker",
                "python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests", "ml", "frontend", "collectors")
         for _ in range(2):
             dc("run", "--rm", "--no-deps", "-T", "worker", "python", "-m", "backend.registry_demo")
             events = get(api + "/events")
             assert len(events) == 1 and events[0]["inn"] == "6163219921"
-            assert len(get(api + "/api/triggers")) == len(get(api + "/notifications")) == 1
+            notifications = get(api + "/notifications")
+            assert len(get(api + "/api/triggers")) == len(notifications) == 1
+            assert len(get(api + "/api/trigger-catalog")["rules"]) == 64
+            selection = get(api + "/api/selection")
+            assert len(selection) == 1 and selection[0]["event_id"] == events[0]["event_id"]
+        # Exercise the actual container-to-container API URL used by Streamlit.
+        dc("exec", "-T", "frontend", "python", "-c",
+           "from frontend.data_provider import load_events; rows=load_events('api', {}); "
+           "assert len(rows)==1 and rows[0]['inn']=='6163219921'")
         if mode == "test":
+            company = get(api + "/api/companies/6163219921")
             projects.append(True)
-            dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", second=True)
-            assert get(address("api", 8000, True) + "/events") == []
+            dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources", second=True)
+            second_api = address("api", 8000, True)
+            assert get(second_api + "/events") == []
             assert address("frontend", 8501, True) != address("frontend", 8501)
+            dc("exec", "-T", "sources", "python", "-c",
+               "from pathlib import Path; assert not Path('/app/signal-input/ci-marker').exists()", second=True)
+
+            # Seed the inbox only; the scheduled worker must publish via its normal ML path.
+            dc("exec", "-T", "worker", "python", "-c", """
+from backend.models.contracts import RawDocument
+from backend.processing import ingest
+from backend.repositories.registry import import_companies
+from ml.test_extractor import INN, RAD_TEXT
+from shared.contracts import Company
+
+import_companies([Company(inn=INN, name="ООО «ТМ»", as_of="2026-11-10")], control_dataset=True)
+ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT,
+                   source={"name": "РАД", "url": "https://tender.lot-online.ru/test"}))
+""", second=True)
+            card, = wait_for(lambda: get(second_api + "/events"), "Worker не опубликовал протокол РАД")
+            assert card["inn"] == "7700000009"
+            assert card["triggers"][0]["rule_id"] == "tender_winner_credit"
+            failure_status = wait_for(lambda: get(second_api + "/api/pipeline/status").get("error"),
+                                      "Worker не записал ошибку недоступного источника")
+            assert "/app/tender-input/unavailable.json" in failure_status
+            dc("exec", "-T", "frontend", "python", "-c", """
+from streamlit.testing.v1 import AppTest
+
+page = AppTest.from_file("frontend/app.py", default_timeout=20)
+page.query_params["page"] = "feed"
+page.run()
+assert not page.exception, page.exception
+assert any("7700000009" in entry.value for entry in page.caption)
+""", second=True)
+            dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
+               "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)
+            dc("up", "-d", "--no-deps", "proxy", second=True)
+            proxy = address("proxy", 80, True)
+            wait_for(lambda: streamlit_health(proxy), "Caddy не передал ответ Streamlit")
+
             dc("restart", "db")
-            dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+            dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources")
             assert get(address("api", 8000) + "/events") == events
             dc("down")
-            dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
-            assert get(address("api", 8000) + "/events") == events
+            dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources")
+            restarted_api = address("api", 8000)
+            assert get(restarted_api + "/events") == events
+            assert get(restarted_api + "/api/selection") == selection
+            assert get(restarted_api + "/api/companies/6163219921") == company
+            assert get(restarted_api + "/notifications") == notifications
+            dc("exec", "-T", "sources", "python", "-c",
+               "from pathlib import Path; assert Path('/app/signal-input/ci-marker').read_text()=='archive-isolated'")
         print("DEV-01: одна карточка, один триггер, одно уведомление после двух проходов.")
     except (Exception, KeyboardInterrupt):
         for second in projects:
