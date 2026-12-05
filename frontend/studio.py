@@ -4,7 +4,6 @@ import csv
 import io
 import json
 import re
-from datetime import date
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -13,29 +12,20 @@ import streamlit as st
 
 from frontend.config import EVIDENCE_LABELS
 from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_pipeline_status,
-                                    load_demo_observations, load_events, load_filter_options,
-                                    load_news_observations)
+                                    load_demo_observations, load_events, load_filter_options)
 from frontend.notifications import notification_panel
 from frontend.sector_radar import show_sector_radar
+from frontend.selection_results import selection_results
 
 
 LABELS = {'construction_tender_won': 'Победа в строительном тендере',
-          'business_opening': 'Открытие новой точки',
           'court_enforcement': 'Судебное взыскание',
           'funding_received': 'Получение финансирования', 'production_launch': 'Запуск производства',
-          'production_expansion': 'Расширение производства', 'new_sales_channel': 'Новый канал продаж',
-          'large_contract_signed': 'Подписание крупного контракта', 'tender_won': 'Победа в закупке',
-          'industry_support': 'Поддержка отрасли', 'foreign_trade': 'Внешняя торговля',
-          'hiring_growth': 'Рост найма', 'corporate_restructuring': 'Реструктуризация компании',
-          'tax_issue': 'Налоговый спор',
           'vacancy_published': 'Публикация вакансии'}
-NEWS_STAGES = {'planned': 'Запланировано', 'announced': 'Объявлено', 'in_progress': 'В процессе',
-               'completed': 'Состоялось', 'cancelled': 'Отменено'}
-STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'news': 'Новости', 'review': 'На проверке',
+STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
-BADGES = {'ok': 'Подтверждено', 'news': 'Из новости', 'review': 'Требует проверки',
-          'archive': 'Отменено', 'scenario': 'Сведения'}
-PAGES = {'feed': 'Лента событий', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
+BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
+PAGES = {'feed': 'Лента', 'selection': 'Выборки', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
 MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
 
 
@@ -47,9 +37,7 @@ def event_rows(events, observations, candidates):
     rows = [{**e, 'id': 'event:' + e['event_id'], 'status': 'ok',
              'evidence': e.get('evidence') or []} for e in events]
     for o in observations:
-        is_news = o['kind'] == 'live_news'
-        rows.append({**o, 'id': ('news:' if is_news else 'obs:') + o['id'],
-                     'status': 'news' if is_news else 'scenario',
+        rows.append({**o, 'id': 'obs:' + o['id'], 'status': 'scenario',
                      'sources': [o['source']], 'triggers': [],
                      'evidence': [{'quote': o['evidence'], 'source_url': o['source']['url']}]})
     seen = set()
@@ -79,42 +67,14 @@ def event_rows(events, observations, candidates):
     return rows
 
 
-def filter_news(news, filters):
-    if any(filters.get(key) for key in ('category', 'okved', 'rule_id', 'product')):
-        return []
-    query = (filters.get('search') or '').strip().casefold()
-    start, end = filters.get('date_from'), filters.get('date_to')
-    matches = []
-    for row in news:
-        if any(filters.get(key) and filters[key] != row.get(key) for key in ('event_type', 'region')):
-            continue
-        if query and not any(query in (row.get(key) or '').casefold()
-                             for key in ('company_name', 'industry', 'inn', 'description')):
-            continue
-        if start or end:
-            if not row.get('event_date'):
-                continue
-            day = date.fromisoformat(row['event_date'])
-            if (start and day < start) or (end and day > end):
-                continue
-        matches.append(row)
-    return matches
-
-
-def load_rows(filters, archive_demo, candidates, news):
+def load_rows(filters, archive_demo, candidates):
     source_filter = filters.get('source')
     api_filters = {k: v for k, v in filters.items() if k != 'source'}
-    observations = filter_news(news, filters)
-    try:
-        events = load_events('api', api_filters)
-    except DataUnavailable as exc:
-        if not news:
-            raise
-        events = []
-        st.warning(f"Показываем доступные записи. {exc}")
+    events = load_events('api', api_filters)
+    observations = []
     if archive_demo:
         try:
-            observations.extend(load_demo_observations(api_filters))
+            observations = load_demo_observations(api_filters)
         except DataUnavailable as exc:
             st.warning(f"Частичный результат. {exc}")
     diagnostics = []
@@ -187,7 +147,7 @@ def event_picker(rows):
 
     def option_label(row_id):
         row = by_id[row_id]
-        name = ' '.join(subject(row).split())
+        name = ' '.join((row.get('company_name') or 'Компания не установлена').split())
         event = ' '.join(label(row.get('event_type')).split())
         context = ' · '.join(part for part in (event, BADGES[row['status']], row.get('event_date')) if part)
         name = MARKDOWN_PUNCTUATION.sub(r'\\\1', name)
@@ -262,7 +222,7 @@ def apply_search():
     st.session_state['studio_applied_filters'] = applied
 
 
-def filter_panel(options):
+def filter_panel(options, page='feed'):
     applied = st.session_state.get('studio_applied_filters', {})
     # Streamlit discards a widget's value on a page where the widget is absent.
     for field, value in applied.items():
@@ -301,13 +261,20 @@ def filter_panel(options):
             if value:
                 filters[field] = value
 
+    selection = page == 'selection'
+    primary = {'event_type', 'region'} if selection else set()
+    select_fields([(k, t) for k, t in fields if k in primary])
+    extra = [(k, t) for k, t in fields if k not in primary]
     submit = False
-    if fields or has_period:
-        with st.expander('Фильтры'):
-            select_fields(fields)
+    if extra or has_period:
+        with st.expander('Ещё фильтры' if selection else 'Фильтры'):
+            select_fields(extra)
             if has_period:
                 period_fields()
-            submit = st.button('Применить', key='studio_apply', width='stretch')
+            if not selection:
+                submit = st.button('Применить', key='studio_apply', width='stretch')
+    if selection and (fields or has_period):
+        submit = st.button('Показать результаты', key='studio_apply', type='primary')
     if submit:
         if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
             st.error('Дата окончания периода должна быть не раньше даты начала.')
@@ -368,14 +335,10 @@ def assistant_dialog(row):
         st.text(answer)
 
 
-def subject(row):
-    return row.get('company_name') or row.get('industry') or 'Компания не установлена'
-
-
 def details(row):
     status = row['status']
     inn = row.get('inn')
-    name = subject(row)
+    name = row.get('company_name') or 'Компания не установлена'
     evidence, sources = row['evidence'], row['sources']
     quote = evidence[0]['quote'] if evidence else ''
     reason = (row.get('reason') or '').strip()
@@ -385,14 +348,11 @@ def details(row):
 
     st.html(f'<span class="event-status {status}">{BADGES[status]}</span>'
             f'<h3 class="event-company" id="workspace-card">{escape(name)}</h3>')
-    meta = [] if row.get('scope') == 'industry' else ['ИНН ' + (inn or 'не установлен')]
-    if status == 'news' and row.get('stage') in NEWS_STAGES:
-        meta.append(NEWS_STAGES[row['stage']])
+    meta = ['ИНН ' + (inn or 'не установлен')]
     if row.get('event_date'):
         date_title = 'Публикация' if row.get('date_kind') == 'publication' else 'Дата события'
         meta.append(f"{date_title} {row['event_date']}")
-    if meta:
-        st.caption(' · '.join(meta))
+    st.caption(' · '.join(meta))
 
     event_type = row.get('event_type')
     if event_type:
@@ -426,9 +386,7 @@ def details(row):
         st.caption('Источник не указан.')
 
     with st.container(horizontal=True, gap='small', key='studio_card_actions'):
-        if status == 'news':
-            st.link_button('Открыть новость', sources[0]['url'], key='studio_source_0')
-        elif evidence or len(sources) > 1:
+        if evidence or len(sources) > 1:
             if st.button('Цитаты и источники' if evidence else 'Источники', key='studio_open_source'):
                 document_dialog(row)
         elif sources:
@@ -546,13 +504,11 @@ def pipeline_summary():
 def studio(archive_demo, registry_search):
     deep_link = 'selected' in st.query_params or st.query_params.get('assistant') == '1'
     page = st.query_params.get('page', 'feed' if deep_link else 'home')
-    if page == 'selection':
-        st.query_params['page'] = page = 'feed'
     if page not in PAGES:
         page = 'home'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
-                    for name in ('studio.css', 'detail.css', 'analytics.css'))
+                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css', 'selectors.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')
@@ -583,19 +539,19 @@ def show_page(page, archive_demo, registry_search):
             if page == 'analytics':
                 st.header('Аналитика')
                 st.caption('Статистика по загруженным записям ленты.')
+            elif page == 'selection':
+                st.title('Выборка событий')
             else:
                 st.title('Лента событий')
                 pipeline_summary()
         with actions:
             st.button('Обновить данные', key='studio_refresh')
-            if page == 'feed':
-                with st.popover('Реестр МСП'):
-                    registry_search()
-    try:
-        news = load_news_observations()
-    except DataUnavailable as exc:
-        news = []
-        st.warning(str(exc))
+    if page == 'selection':
+        mode = st.segmented_control('Источник выборки', ['События', 'Реестр МСП'], default='События',
+                                    required=True, key='studio_selection_mode', label_visibility='collapsed')
+        if mode == 'Реестр МСП':
+            registry_search()
+            return
     try:
         candidates = load_candidates()
     except DataUnavailable as exc:
@@ -612,7 +568,7 @@ def show_page(page, archive_demo, registry_search):
         except DataUnavailable as exc:
             st.warning(str(exc))
     try:
-        all_rows = load_rows({}, archive_demo, candidates, news)
+        all_rows = load_rows({}, archive_demo, candidates)
     except DataUnavailable as exc:
         st.error(str(exc))
         return
@@ -623,42 +579,40 @@ def show_page(page, archive_demo, registry_search):
         return
 
     options['sources'] = sorted({s['name'] for row in all_rows for s in row['sources'] if s.get('name')})
-    for key, field in (('event_types', 'event_type'), ('regions', 'region'), ('event_dates', 'event_date')):
-        values = {row[field] for row in news if row.get(field)}
-        if values:
-            options[key] = sorted(values.union(options.get(key, [])))
     left, right = st.columns([1, 1.8], gap='large')
     with left.container(key='studio_feed'):
-        filter_panel(options)
+        filter_panel(options, page)
         applied = st.session_state.get('studio_applied_filters')
         try:
-            rows = load_rows(applied, archive_demo, candidates, news) if applied else all_rows
+            rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
         except DataUnavailable as exc:
             st.error(str(exc))
             return
-        statuses = [s for s in STATUSES if (s != 'scenario' or archive_demo) and (s != 'news' or news)]
+        statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
         counts = Counter(row['status'] for row in rows)
         counts['all'] = len(rows)
-        if st.session_state.get('studio_status') not in statuses:
-            saved = st.session_state.get('studio_status_value')
-            st.session_state['studio_status'] = saved if saved in statuses else 'all'
-        status = st.selectbox('Статус', statuses, key='studio_status',
-                              format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
+        saved_status = st.session_state.get('studio_status_value', 'all')
+        status = st.pills('Статус', statuses, key='studio_status', required=True, wrap=True,
+                          default=saved_status if saved_status in statuses else 'all',
+                          format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
         st.session_state['studio_status_value'] = status
         visible = rows if status == 'all' else [r for r in rows if r['status'] == status]
-        if visible:
-            jump = st.empty()
-            with st.container(key='studio_event_list'):
-                selected = event_picker(visible)
-            if selected:
-                jump.html('<a class="workspace-card-jump" href="#workspace-card" target="_self">К выбранной карточке ↓</a>')
-            st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv')
-        else:
-            st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
-                    else 'Событий пока нет. Они появятся после обработки документов.')
-            selected = None
+        if page == 'feed':
+            if visible:
+                jump = st.empty()
+                with st.container(key='studio_event_list'):
+                    selected = event_picker(visible)
+                if selected:
+                    jump.html('<a class="workspace-card-jump" href="#workspace-card" target="_self">К выбранной карточке ↓</a>')
+                st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv')
+            else:
+                st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
+                        else 'Событий пока нет. Они появятся после обработки документов.')
+                selected = None
 
     with right:
+        if page == 'selection':
+            selected = selection_results(visible, csv_export=csv_bytes, event_label=label, status_labels=BADGES)
         if selected:
             with st.container(key='studio_detail'):
                 if st.session_state.get('studio_last_card') != selected['id']:
