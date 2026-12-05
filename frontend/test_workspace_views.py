@@ -24,6 +24,7 @@ def test_analytics_counts_companies_and_card_recommendations_once():
     def frequencies():
         return {bar.span.text: int(bar.b.text) for bar in rendered(page).select(".studio-bar-row")}
 
+    assert page.selectbox(key="studio_analytics_group").value == "status"
     assert frequencies() == {"Подтверждено": 2, "Требует проверки": 1}
     page.selectbox(key="studio_analytics_group").set_value("product").run()
     assert frequencies() == {"Кредит": 1, "Гарантия": 1}

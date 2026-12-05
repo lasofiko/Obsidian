@@ -218,7 +218,9 @@ def constructor(mode):
 st.set_page_config(page_title="FactScope · События МСП", layout="wide")
 mode = os.getenv("FACTSCOPE_FRONTEND_MODE", os.getenv("OBSIDIAN_FRONTEND_MODE", "api"))
 if mode == "demo":
-    st.markdown(f"<style>{Path(__file__).with_name('style.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+    css = "\n".join(Path(__file__).with_name(name).read_text(encoding="utf-8")
+                    for name in ("style.css", "selectors.css"))
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     constructor(mode)
 else:
     from frontend.studio import studio

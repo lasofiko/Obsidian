@@ -508,7 +508,7 @@ def studio(archive_demo, registry_search):
         page = 'home'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
-                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css'))
+                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css', 'selectors.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')

@@ -180,10 +180,18 @@ html:has(.studio-page-analytics) .st-key-studio_section h2 {
     width: 24px;
     height: 24px;
     flex: none;
-    background: currentColor;
+    background: var(--ink);
     mask: url("app/static/obsidian-mark.svg") center / contain no-repeat;
 }
+.st-key-studio_brand button:is(:hover, :focus-visible, :active)::before {
+    background: var(--focus-ring);
+}
+.st-key-studio_brand button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}
 .st-key-studio_brand button p {
+    color: var(--ink);
     font-family: var(--display-font);
     font-size: 24px;
     font-weight: 780;
@@ -206,6 +214,27 @@ html:has(.studio-page-analytics) .st-key-studio_section h2 {
     color: var(--ink) !important;
 }
 .st-key-studio_nav button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.st-key-studio_dark label {
+    --switch-track: var(--muted);
+    --switch-thumb: #fff;
+}
+.st-key-studio_dark label[data-selected] {
+    --switch-track: #ff9a63;
+    --switch-thumb: var(--psb-blue);
+}
+.st-key-studio_dark label > div:first-of-type {
+    background-color: var(--switch-track);
+}
+.st-key-studio_dark label > div:first-of-type > div {
+    background-color: var(--switch-thumb);
+}
+.st-key-studio_dark label[data-focus-visible] {
+    background: transparent;
+}
+.st-key-studio_dark label[data-focus-visible] > div:first-of-type {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
 .st-key-studio_top [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
     align-items: flex-end;
     gap: 4px;
@@ -700,16 +729,15 @@ html:has(.studio-theme-dark) {
         background-color: transparent;
     }
     & [data-testid="stDateInputField"] [data-placeholder], & input::placeholder { color: var(--muted); }
-    & [role="option"] { background: var(--paper); color: var(--ink); }
-    & :is([role="option"], [data-testid="stDateInputCalendar"] [role="button"]):is(:hover, [data-focused], [aria-selected="true"], [data-selected]) {
-        background: var(--blue-soft);
-        color: var(--ink);
+    & :is([data-testid="stDateInputCalendar"], [data-testid="stDateInputQuickSelectPopover"]) {
+        & [role="option"] { background: var(--paper); color: var(--ink); }
+        & :is([role="option"], [role="button"]):is(:hover, [data-focused], [aria-selected="true"], [data-selected]) {
+            background: var(--blue-soft);
+            color: var(--ink);
+        }
+        & [aria-selected="true"] { box-shadow: inset 0 -2px var(--psb-orange); }
     }
-    & :is([data-testid="stDateInputCalendar"] [aria-selected="true"], [role="option"][aria-selected="true"]) {
-        box-shadow: inset 0 -2px var(--psb-orange);
-    }
-    & :is([data-testid="stTextInputRootElement"], [data-testid="stDateInputField"], [data-testid="stNumberInputContainer"],
-          [data-testid="stSelectbox"] div:has(> input[role="combobox"])):focus-within {
+    & :is([data-testid="stTextInputRootElement"], [data-testid="stDateInputField"], [data-testid="stNumberInputContainer"]):focus-within {
         border-color: var(--focus-ring) !important;
     }
     & :is(.st-key-studio_section, [data-testid="stDialog"]) a:not([data-testid]) {
