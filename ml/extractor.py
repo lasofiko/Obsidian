@@ -6,11 +6,9 @@ from backend.models.contracts import Candidate, RawDocument
 from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
 from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
-from ml.rad_protocol import (
-    ProtocolMetadataError, check_protocol_metadata, extract_rad_protocol, protocol_lots, rad_source_lot,
-)
+from ml.rad_protocol import extract_rad_protocol, rad_source_lot
 from ml.registry import FnsRegistry
-from ml.validator import CancellationTarget, validate_protocol, validate_separate_cancellation, winner_registry_name
+from ml.validator import validate_protocol, winner_registry_name
 
 
 def extract_candidate(
@@ -20,34 +18,19 @@ def extract_candidate(
     registry: CompanyRegistry | None = None,
     known_events: Iterable[KnownEvent] = (),
     classify: Callable[[str], TenderFacts] | None = None,
-    cancellation_target: CancellationTarget | None = None,
     raise_on_dependency_error: bool = False,
 ) -> Candidate:
     """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
-    protocol = getattr(document, "metadata", {}).get("protocol")
     source_lot = None
     try:
-        if protocol is not None and not isinstance(protocol, dict):
-            raise ProtocolMetadataError("Некорректный формат metadata.protocol")
-        protocol = protocol or {}
-        if protocol.get("representation") == "structured":
-            raise ProtocolMetadataError("Для подтверждения нужен оригинал протокола")
-        kind = protocol.get("kind")
-        if cancellation_target is not None or kind == "cancellation":
-            return _extract_separate_cancellation(document, protocol, cancellation_target)
-        if kind not in (None, "final"):
-            raise ProtocolMetadataError("Метаданные не подтверждают итоговый протокол")
         facts = None
         if document.source.url.host == "tender.lot-online.ru":
+            protocol = getattr(document, "metadata", {}).get("protocol")
             facts = extract_rad_protocol(document.text, protocol=protocol)
             if facts and facts.outcome == "won":
                 source_lot = rad_source_lot(protocol, facts.purchase_number, facts.inn)
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
-        if protocol and facts.outcome in ("won", "cancelled"):
-            check_protocol_metadata(protocol, facts)
-    except ProtocolMetadataError as exc:
-        return Candidate(status="unverified", reason=str(exc))
     except ClassificationError as exc:
         if raise_on_dependency_error:
             raise
@@ -100,26 +83,4 @@ def extract_candidate(
         description=f"Победитель строительной закупки № {facts.purchase_number}, лот {facts.lot} — {company.name}.",
         event_date=facts.event_date,
         evidence=facts.evidence,
-    )
-
-
-def _extract_separate_cancellation(
-    document: RawDocument, protocol: dict, target: CancellationTarget | None,
-) -> Candidate:
-    if target is None:
-        return Candidate(status="unverified", reason="Нет связи с опубликованным решением и ревизией события")
-    lots = protocol_lots(protocol)
-    if (
-        protocol.get("kind") not in (None, "cancellation")
-        or protocol.get("purchase_number") not in (None, target.purchase_number)
-        or lots and lots != {normalize_lot(target.lot)}
-    ):
-        return Candidate(status="unverified", reason="Метаданные противоречат связи с опубликованным решением")
-    validation = validate_separate_cancellation(document.text, target)
-    if validation.error:
-        return Candidate(status="unverified", reason=validation.error)
-    return Candidate(
-        status="cancelled", reason="Подтверждена отмена опубликованного решения по лоту",
-        event_key=tender_event_key(target.purchase_number, target.lot),
-        revision=validation.revision, evidence=validation.cancellation,
     )

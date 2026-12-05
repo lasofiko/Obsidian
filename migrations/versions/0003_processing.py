@@ -2,8 +2,7 @@
 from alembic import op
 
 revision = "0003"
-# Both branches shipped 0002. Reconcile the legacy main layout before using the inbox.
-down_revision = "0002_main_bridge"
+down_revision = "0002"
 
 
 def upgrade():

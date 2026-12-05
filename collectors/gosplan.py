@@ -13,7 +13,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 from typing import Literal
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from zipfile import BadZipFile, ZipFile
 
@@ -277,15 +276,12 @@ def collect_protocol_records(
     if not isinstance(items, list):
         raise OSError("ГосПлан вернул неожиданный формат списка закупок")
     used = 0
-    failures = []
     for item in items:
         if not isinstance(item, dict):
-            failures.append("некорректная запись закупки")
-            continue
+            raise OSError("ГосПлан вернул некорректную запись закупки")
         number = item.get("purchase_number", "")
         if not isinstance(number, str) or not re.fullmatch(r"[0-9]{11}", number):
-            failures.append("некорректный номер закупки")
-            continue
+            raise OSError("ГосПлан вернул некорректный номер закупки")
         stamp = [item.get("updated_at"), item.get("docs")]
         if not any(d.get("doc_type") in PROTOCOL_TYPES and d.get("published_at")
                    and _source_datetime(d["published_at"]) >= since for d in _objects(stamp[1])):
@@ -300,37 +296,18 @@ def collect_protocol_records(
             if delay > 0:
                 sleep(delay)
             last_request = monotonic()
-            try:
-                purchase = _get_json(f"{API}/{number}")
-            except OSError as exc:
-                failures.append(f"{number}: {exc}")
-                if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 429:
-                    # The remaining cached purchases can still be emitted without API requests.
-                    used = detail_budget
-                continue
+            purchase = _get_json(f"{API}/{number}")
             if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
-                failures.append(f"{number}: неверная карточка закупки")
-                continue
+                raise OSError(f"ГосПлан вернул некорректную карточку закупки {number}")
             if purchase.get("updated_at") != item.get("updated_at"):
                 continue  # Список и карточка обновились в разные моменты. Повторить на следующем проходе.
-            try:
-                fresh = _protocols(purchase, received_at)
-            except OSError as exc:
-                failures.append(f"{number}: {exc}")
-                continue
+            fresh = _protocols(purchase, received_at)
             old = {r["raw_document"]["document_id"]: ProtocolRecord.model_validate(r) for r in cached.get("records", [])}
-            records = []
-            for record in fresh:
-                previous = old.get(record.raw_document.document_id)
-                if previous and record.model_copy(update={"received_at": previous.received_at}) == previous:
-                    record = previous
-                records.append(record)
+            records = [old.get(r.raw_document.document_id, r) for r in fresh]
             _cache_write(path, {"stamp": stamp, "records": [record.model_dump(mode="json") for record in records]})
         else:
             continue
         yield from (record for record in records if record.published_at >= since)
-    if failures:
-        raise OSError("Не получены протоколы ГосПлана: " + "; ".join(failures[:5]))
 
 
 def main() -> None:

@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shlex
-import ssl
 from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
@@ -69,6 +68,8 @@ def _http_error_detail(error: HTTPError, api_key: str) -> str:
 
 class JsonModel(Protocol):
     def complete_json(self, prompt: str, text: str) -> str:
+        if len(text) > MAX_INPUT_CHARS:
+            raise DocumentTooLong("Документ превышает лимит одного запроса модели (64 000 символов)")
         """Возвращает текст JSON-ответа модели."""
 
 
@@ -79,11 +80,8 @@ class ChatCompletionsAdapter:
     model: str
     timeout: float = 30
     disable_thinking: bool = False
-    ca_file: str | None = None
 
     def complete_json(self, prompt: str, text: str) -> str:
-        if len(text) > MAX_INPUT_CHARS:
-            raise DocumentTooLong("Документ превышает лимит одного запроса модели (64 000 символов)")
         url = self.base_url.rstrip("/")
         parsed = urlsplit(url)
         if (parsed.scheme not in ("http", "https") or not parsed.hostname
@@ -91,14 +89,6 @@ class ChatCompletionsAdapter:
             raise ClassificationError("Адрес API модели должен быть HTTP(S) URL без учётных данных")
         if not parsed.path.endswith("/chat/completions"):
             url += "/chat/completions"
-        context = None
-        if self.ca_file:
-            if parsed.scheme != "https":
-                raise ClassificationError("LLM_CA_FILE можно использовать только с HTTPS")
-            try:
-                context = ssl.create_default_context(cafile=self.ca_file)
-            except OSError:
-                raise ClassificationError("Не удалось загрузить сертификаты из LLM_CA_FILE") from None
         payload = {
             "model": self.model,
             "messages": [
@@ -115,7 +105,7 @@ class ChatCompletionsAdapter:
         )
         request.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         try:
-            with urlopen(request, timeout=self.timeout, context=context) as response:
+            with urlopen(request, timeout=self.timeout) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(body) > MAX_RESPONSE_BYTES:
                     raise ClassificationError("Ответ модели превышает допустимый размер")
@@ -142,7 +132,7 @@ def _read_gateway_file(path: Path) -> dict[str, str]:
     for line in lines:
         name, _, value = line.strip().removeprefix("export ").partition("=")
         name = name.strip()
-        if name not in {"LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_CA_FILE"}:
+        if name not in {"LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"}:
             continue
         try:
             tokens = shlex.split(value, comments=True)
@@ -168,7 +158,7 @@ def model_from_environment(*, env_file: Path | None = None) -> ChatCompletionsAd
         model = settings.get("LLM_MODEL")
         if not key or not model:
             raise ClassificationError("Для шлюза нужны LLM_API_KEY и LLM_MODEL")
-        return ChatCompletionsAdapter(gateway, key, model, ca_file=settings.get("LLM_CA_FILE") or None)
+        return ChatCompletionsAdapter(gateway, key, model)
 
     key = os.getenv("DEEPSEEK_API_KEY")
     if not key:

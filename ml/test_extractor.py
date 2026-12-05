@@ -13,7 +13,6 @@ from ml.classifier import TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent
 from ml.entity_resolver import RegistryCompany, RegistryIndex
 from ml.extractor import extract_candidate
-from ml.validator import CancellationTarget
 
 PURCHASE = "32400000001"
 INN = "7700000009"
@@ -32,10 +31,6 @@ RAD_TEXT = """Протокол заседания по подведению ит
 3. По результатам ранжировки заявок признать Победителем запроса цен:
 ООО «ТМ» (Общество с ограниченной ответственностью «Тестмонтаж», ИНН 7700000009, КПП 770001001).
 4. Поручить уведомить участников."""
-
-
-class DocumentWithMetadata(RawDocument):
-    metadata: dict
 
 
 def document(text=TEXT, document_id="protocol-1"):
@@ -286,7 +281,6 @@ class ExtractorTest(unittest.TestCase):
         other_company = "ООО «Другая компания»"
         statements = (
             f"Комиссия решила признать победителем {other_company}.",
-            f"Комиссия решила признать победителем {other_company} и просит уведомить участников.",
             f"Победителем по лоту №4 признано {other_company}.",
             "Комиссия решила признать победителем ООО Другая компания.",
             f"Комиссия признала победителем {COMPANY}, ИНН 7800000002.",
@@ -511,19 +505,6 @@ class RadProtocolTest(unittest.TestCase):
         lookup.assert_not_called()
         classify.assert_not_called()
 
-    def test_rad_refusal_to_proceed_is_handled_without_the_model(self):
-        heading, _, _ = RAD_TEXT.partition("Решение закупочной комиссии:")
-        text = (
-            f"{heading}Решение закупочной комиссии:\nРанжировать заявки.\n"
-            "Принято решение об отказе от дальнейшего проведения закупочной процедуры."
-        )
-        classify = Mock()
-        lookup = Mock()
-        candidate = extract_candidate(self.rad_document(text), classify=classify, lookup_company=lookup)
-        self.assertEqual(candidate.status, "unverified")
-        classify.assert_not_called()
-        lookup.assert_not_called()
-
     def test_second_company_in_winning_clause_is_ambiguous(self):
         text = RAD_TEXT.replace("КПП 770001001).", "КПП 770001001) и ООО «Другая», ИНН 7800000002.")
         lookup = Mock()
@@ -560,37 +541,6 @@ class DecisionContextTest(unittest.TestCase):
                                               lookup_company=lambda _: COMPANY)
                 self.assertEqual(candidate.status, "unverified")
 
-    def test_refusal_proposal_and_draft_cannot_confirm_a_win(self):
-        decision = f"признать победителем {COMPANY}."
-        for prefix in (
-            "Комиссия отказалась ",
-            "Проект решения комиссии: ",
-            "Председатель предложил ",
-            "Решение: отклонить предложение ",
-            "Проект решения комиссии.\n\n1. ",
-            "Председатель считает, что нужно ",
-            "Заявитель решил ",
-        ):
-            for quote in (decision, prefix + decision):
-                with self.subTest(prefix=prefix, quote=quote):
-                    lookup = Mock(return_value=COMPANY)
-                    candidate = extract_candidate(document(TEXT.replace(WINNER, prefix + decision)),
-                                                  classify=lambda _: facts(evidence=quote), lookup_company=lookup)
-                    self.assertEqual(candidate.status, "unverified")
-                    lookup.assert_not_called()
-
-    def test_authoritative_heading_can_precede_the_cited_operative_clause(self):
-        quote = f"Признать победителем {COMPANY}."
-        result = extract_candidate(document(TEXT.replace(WINNER, f"Решение закупочной комиссии:\n\n1. {quote}")),
-                                   classify=lambda _: facts(evidence=quote), lookup_company=lambda _: COMPANY)
-        self.assertEqual((result.status, result.evidence), ("verified", quote))
-
-    def test_proposed_different_winner_is_not_a_final_conflict(self):
-        proposal = "Председатель предложил признать победителем ООО «Другая компания»."
-        result = extract_candidate(document(f"{TEXT}\n{proposal}"), classify=lambda _: facts(),
-                                   lookup_company=lambda _: COMPANY)
-        self.assertEqual(result.status, "verified")
-
     def test_subject_distinguishes_works_from_supplies_and_services_on_both_paths(self):
         for subject, expected in (
             ("поставка бетона для строительства школы", "unverified"),
@@ -610,68 +560,6 @@ class DecisionContextTest(unittest.TestCase):
                 local = extract_candidate(rad, classify=Mock(side_effect=AssertionError("Unexpected LLM call")),
                                           lookup_company=lambda _: COMPANY)
                 self.assertEqual((parsed.status, local.status), (expected, expected))
-
-
-class StructuredProtocolTest(unittest.TestCase):
-    def test_rad_uses_the_matching_lot_and_verbatim_inn_kpp(self):
-        text = RAD_TEXT.replace("по лоту: ", "").replace(
-            f"ООО «ТМ» (Общество с ограниченной ответственностью «Тестмонтаж», ИНН {INN}, КПП 770001001)",
-            f"{COMPANY} ИНН/КПП {INN}/770001001",
-        )
-        raw = DocumentWithMetadata(
-            document_id="rad-final", source={"name": "РАД", "url": "https://tender.lot-online.ru/example"}, text=text,
-            metadata={"protocol": {"kind": "final", "representation": "docx", "purchase_number": PURCHASE,
-                                   "participants": [{"role": "winner", "lot_number": "4", "inn": INN, "name": COMPANY}]}},
-        )
-        classify = Mock(side_effect=AssertionError("Unexpected LLM call"))
-        candidate = extract_candidate(raw, classify=classify, lookup_company=lambda _: COMPANY)
-        self.assertEqual((candidate.status, candidate.event_key, candidate.inn), ("verified", f"eis:{PURCHASE}:4", INN))
-        self.assertIn(candidate.evidence, text)
-        self.assertIn(f"ИНН/КПП {INN}/770001001", candidate.evidence)
-        self.assertEqual(extract_candidate(raw.model_copy(update={"metadata": {}}), classify=classify).status, "unverified")
-        classify.assert_not_called()
-
-    def test_only_final_originals_with_consistent_metadata_are_verified(self):
-        raw = document()
-        protocol = {"kind": "final", "purchase_number": PURCHASE,
-                    "participants": [{"role": "winner", "lot_number": "4", "inn": INN, "name": COMPANY}]}
-        for changes in (
-            {"kind": "protocol"},
-            {"representation": "structured"},
-            {"purchase_number": "32616569648"},
-            {"participants": [{"role": "participant", "lot_number": "5"}]},
-            {"participants": [{"role": "winner", "inn": "7800000002"}]},
-        ):
-            with self.subTest(changes=changes):
-                supplied = DocumentWithMetadata(**raw.model_dump(), metadata={"protocol": protocol | changes})
-                lookup = Mock(return_value=COMPANY)
-                result = extract_candidate(supplied, classify=lambda _: facts(), lookup_company=lookup)
-                self.assertEqual(result.status, "unverified")
-                lookup.assert_not_called()
-
-    def test_separate_cancellation_is_bound_to_original_decision(self):
-        quote = f"Комиссия решила отменить итоговый протокол № TEST-01 закупки № {PURCHASE} по лоту №4."
-        raw = DocumentWithMetadata(
-            **document(f"Версия №1\n\n{quote}").model_dump(),
-            metadata={"protocol": {"kind": "cancellation", "purchase_number": PURCHASE, "revision": "1"}},
-        )
-        target = CancellationTarget(PURCHASE, "4", "TEST-01", 1, 2)
-        classify = Mock(side_effect=AssertionError("Unexpected LLM call"))
-        result = extract_candidate(raw, classify=classify, cancellation_target=target)
-        self.assertEqual((result.status, result.event_key, result.revision, result.evidence),
-                         ("cancelled", f"eis:{PURCHASE}:4", 2, quote))
-        self.assertEqual(extract_candidate(raw, classify=classify).status, "unverified")
-        for text in (
-            raw.text.replace("TEST-01", "OTHER"),
-            raw.text.replace("№4.", "№5."),
-            raw.text.replace("Комиссия решила", "Участники просят"),
-            raw.text.replace(quote, f"Проект решения комиссии.\n\n{quote}"),
-        ):
-            with self.subTest(text=text):
-                rejected = extract_candidate(raw.model_copy(update={"text": text}), classify=classify,
-                                             cancellation_target=target)
-                self.assertEqual(rejected.status, "unverified")
-        classify.assert_not_called()
 
 
 if __name__ == "__main__":

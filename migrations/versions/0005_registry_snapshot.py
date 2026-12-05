@@ -7,9 +7,8 @@ down_revision = "0004"
 
 
 def upgrade():
-    # The legacy main 0002 already created this table with the same schema.
     op.execute("""
-        CREATE TABLE IF NOT EXISTS company_registry_snapshot (
+        CREATE TABLE company_registry_snapshot (
             singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
             report jsonb NOT NULL
         )
