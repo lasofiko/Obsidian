@@ -2,10 +2,12 @@
 from sqlalchemy import String, bindparam, text
 
 from backend.repositories.registry import engine
+from backend.repositories.risk_context import enrich_events
 
 
 def select_events(search=None, event_type=None, region=None, category=None, okved=None,
-                  rule_id=None, product=None, date_from=None, date_to=None):
+                  rule_id=None, product=None, date_from=None, date_to=None,
+                  priority=None, signal_type=None, trigger_category=None, source=None, has_risk=None):
     params = dict(search=search, event_type=event_type, region=region, category=category,
                   okved=okved, rule_id=rule_id, product=product,
                   date_from=date_from.isoformat() if date_from else None,
@@ -47,8 +49,9 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
           AND (CAST(:category AS text) IS NULL OR c.payload->>'category'=:category)
           AND (CAST(:okved AS text) IS NULL OR EXISTS (SELECT 1 FROM company_okveds o WHERE o.inn=c.inn AND o.okved=:okved))
           AND EXISTS (SELECT 1 FROM triggers t WHERE t.event_id=e.event_id
-              AND (CAST(:rule_id AS text) IS NULL OR t.rule_id=:rule_id)
-              AND (CAST(:product AS text) IS NULL OR t.payload->>'product'=:product))
+              AND (CAST(:rule_id AS text) IS NULL OR t.rule_id=:rule_id OR t.payload->'matched_rule_ids' ? :rule_id)
+              AND (CAST(:product AS text) IS NULL OR t.payload->>'product'=:product
+                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.payload->'additional','[]'::jsonb)) a WHERE a->>'product'=:product)))
         ) selected
         WHERE (CAST(:date_from AS text) IS NULL OR event_date >= :date_from)
           AND (CAST(:date_to AS text) IS NULL OR event_date <= :date_to)
@@ -66,17 +69,25 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
             if source not in sources:
                 sources.append(source)
         triggers = [t for t in event['triggers']
-                    if (not rule_id or t['rule_id'] == rule_id) and (not product or t.get('product') == product)]
+                    if (not rule_id or rule_id in [t['rule_id'], *t.get('matched_rule_ids', [])])
+                    and (not product or t.get('product') == product or any(a.get('product') == product for a in t.get('additional', [])))
+                    and (not priority or t.get('priority', 'medium') == priority)
+                    and (not signal_type or t['type'] == signal_type)
+                    and (not trigger_category or trigger_category in [t.get('category'), *t.get('categories', [])])]
+        if not triggers or source and not any(s['name'] == source for s in sources):
+            continue
         evidence = [item for source_evidence in row['evidence'] for item in source_evidence]
         selection.append({**event, 'sources': sources, 'triggers': triggers, 'region': row['company'].get('region'),
                           'category': row['company'].get('category'), 'okved': row['company'].get('main_okved'),
                           'event_date': row['event_date'], 'evidence': evidence})
-    return selection
+    with engine.connect() as conn:
+        enriched = enrich_events(conn, selection)
+    return [event for event in enriched if has_risk is None or bool(event['risk_review']) == has_risk]
 
 
 def filter_options():
     with engine.connect() as conn:
-        return dict(conn.execute(text("""
+        options = dict(conn.execute(text("""
             WITH matched AS (SELECT e.event_id,e.payload,c.inn,c.region,c.payload AS company,
                 (SELECT ce.candidate->>'event_date' FROM event_sources s
                     JOIN company_events ce USING(raw_record_id)
@@ -92,3 +103,18 @@ def filter_options():
                       WHERE t.payload->>'product' IS NOT NULL ORDER BY 1) AS products,
                 ARRAY(SELECT DISTINCT event_date FROM matched WHERE event_date IS NOT NULL ORDER BY 1) AS event_dates
         """)).mappings().one())
+        payloads = conn.exec_driver_sql("SELECT payload FROM events").scalars().all()
+    options["rule_ids"] = sorted({r for event in payloads for t in event["triggers"]
+                                  for r in [t["rule_id"], *t.get("matched_rule_ids", [])]})
+    options["products"] = sorted({p for event in payloads for t in event["triggers"]
+                                  for p in [t.get("product"), *(a.get("product") for a in t.get("additional", []))] if p})
+    options["priorities"] = sorted({t.get("priority", "medium") for event in payloads for t in event["triggers"]})
+    options["signal_types"] = sorted({t["type"] for event in payloads for t in event["triggers"]})
+    options["trigger_categories"] = sorted({category for event in payloads for t in event["triggers"]
+                                            for category in [t.get("category"), *t.get("categories", [])] if category})
+    options["sources"] = sorted({s["name"] for event in payloads for s in event["sources"]})
+    from backend.rules import load_catalog
+
+    options["rule_labels"] = [f"{rule.id}|{rule.name}" for rule in load_catalog().rules]
+    options["risk_presence"] = ["true", "false"] if payloads else []
+    return options

@@ -22,7 +22,9 @@ def build_event(document, candidate, rules):
     return Event(event_id=event_id_for(candidate.event_key), inn=candidate.inn,
                  company_name=candidate.company_name, event_type=candidate.event_type,
                  description=candidate.description, verification_status="verified",
-                 sources=[document.source], triggers=triggers)
+                 sources=[document.source], triggers=triggers,
+                 confidence="evidence_and_registry", identification="matched",
+                 attributes=candidate.attributes)
 
 
 def run_once(*, collect=None, extract=None, save=None, rules=None):

@@ -1,14 +1,1155 @@
-# Правило для подтверждённого итогового протокола.
+# Единый каталог триггеров FactScope. Продукты — направления обслуживания, условия уточняются в ПСБ.
+max_evidence_age_days: 550
+max_news_age_days: 180
+financial_thresholds:
+  revenue_growth: 20
+  profit_growth: 15
+  receivables_growth: 20
+  inventory_growth: 20
+  cost_growth: 20
+  revenue_decline: 30
+products:
+  contract_credit: {name: "Кредит на исполнение контракта", credit: true, purpose: "Покрытие затрат по контракту до получения оплаты."}
+  debt_review: {name: "Проверить финансовую нагрузку", credit: false, purpose: "Оценка размера обязательств и исполнения решения."}
+  development_credit: {name: "Кредит на развитие бизнеса", credit: true, purpose: "Финансирование запуска и масштабирования бизнеса."}
+  equipment_leasing: {name: "Лизинг оборудования", credit: false, purpose: "Приобретение оборудования без полной единовременной оплаты."}
+  investment_credit: {name: "Инвестиционный кредит", credit: true, purpose: "Финансирование долгосрочных капитальных затрат."}
+  acquiring: {name: "Эквайринг", credit: false, purpose: "Приём безналичной оплаты от клиентов."}
+  working_capital: {name: "Кредит на пополнение оборотных средств", credit: true, purpose: "Пополнение оборотных средств на закупки, запасы и исполнение заказов."}
+  cofinancing: {name: "Кредит на софинансирование проекта", credit: true, purpose: "Покрытие подтверждённой собственной доли инвестиционного проекта."}
+  support_finance: {name: "Финансирование оборудования и развития", credit: true, purpose: "Финансирование затрат, не покрытых программой поддержки."}
+  foreign_payments: {name: "Международные расчёты и валютный контроль", credit: false, purpose: "Расчёты с контрагентами и соблюдение валютных требований."}
+  payroll: {name: "Зарплатный проект", credit: false, purpose: "Организация регулярных выплат сотрудникам."}
+  restructure_review: {name: "Проверить изменения структуры компании", credit: false, purpose: "Оценка изменений юридической структуры и обязательств."}
+  tax_review: {name: "Проверить налоговые риски", credit: false, purpose: "Проверка состава и статуса налоговой задолженности."}
+  special_account: {name: "Специальный счёт", credit: false, purpose: "Ведение расчётов по обеспечению заявок в закупках."}
+  tender_guarantee: {name: "Тендерная гарантия", credit: true, purpose: "Обеспечение обязательств участника при подаче заявки."}
+  performance_guarantee: {name: "Гарантия исполнения контракта", credit: true, purpose: "Обеспечение исполнения обязательств по заключаемому контракту."}
+  advance_guarantee: {name: "Гарантия возврата аванса", credit: true, purpose: "Обеспечение возврата полученного аванса."}
+  warranty_guarantee: {name: "Гарантия гарантийных обязательств", credit: true, purpose: "Обеспечение исполнения гарантийных обязательств после работ."}
+  credit_line: {name: "Возобновляемая кредитная линия", credit: true, purpose: "Повторное финансирование подтверждённых потребностей в оборотных средствах."}
+  factoring: {name: "Факторинг", credit: true, purpose: "Получение финансирования под уступаемую дебиторскую задолженность."}
+  rko: {name: "РКО", credit: false, purpose: "Организация расчётов и банковского обслуживания бизнеса."}
+  card: {name: "Корпоративные карты", credit: false, purpose: "Оплата хозяйственных расходов и контроль трат сотрудников."}
+  trade_acquiring: {name: "Торговый эквайринг", credit: false, purpose: "Приём оплаты в торговой точке."}
+  internet_acquiring: {name: "Интернет-эквайринг", credit: false, purpose: "Приём безналичной оплаты на сайте."}
+  sbp: {name: "СБП для бизнеса", credit: false, purpose: "Приём платежей через СБП при применимости."}
+  cash_register: {name: "Онлайн-касса", credit: false, purpose: "Фискализация розничных расчётов при наличии соответствующих обязанностей."}
+  real_estate: {name: "Финансирование приобретения коммерческой недвижимости", credit: true, purpose: "Финансирование покупки помещения для бизнеса."}
+  acquisition: {name: "Финансирование приобретения бизнеса", credit: true, purpose: "Финансирование приобретения действующего бизнеса."}
+  vehicle_leasing: {name: "Автолизинг", credit: false, purpose: "Финансирование приобретения транспорта."}
+  machinery_leasing: {name: "Лизинг спецтехники", credit: false, purpose: "Финансирование приобретения строительной техники."}
+  seller_banking: {name: "Банковское обслуживание продавцов маркетплейсов", credit: false, purpose: "Расчёты с маркетплейсами и операционное обслуживание продавца."}
+  deposit: {name: "Депозит", credit: false, purpose: "Размещение подтверждённо свободных средств."}
+  minimum_balance: {name: "Неснижаемый остаток", credit: false, purpose: "Размещение минимального остатка при сохранении ликвидности."}
+  overdraft: {name: "Овердрафт", credit: true, purpose: "Покрытие подтверждённого краткосрочного кассового разрыва."}
+  foreign_support: {name: "Сопровождение ВЭД", credit: false, purpose: "Поддержка проведения внешнеторговых сделок."}
+  currency_control: {name: "Валютный контроль", credit: false, purpose: "Соблюдение требований валютного законодательства."}
+  international_payment: {name: "Международные расчёты", credit: false, purpose: "Расчёты с зарубежными контрагентами."}
+  documentary: {name: "Документарные операции", credit: false, purpose: "Управление документами и условиями расчётов по внешней сделке."}
+  letter_of_credit: {name: "Аккредитивы", credit: false, purpose: "Условное исполнение платежа при представлении документов."}
+  bankruptcy_review: {name: "Приостановить автоматические кредитные предложения и проверить компанию", credit: false, purpose: "Проверка статуса дела и приостановка автоматических кредитных предложений."}
+  supplier_review: {name: "Проверить благонадёжность компании", credit: false, purpose: "Проверка актуальности записи РНП и обстоятельств включения."}
+  stability_review: {name: "Проверить финансовую устойчивость", credit: false, purpose: "Оценка причин снижения оборота и способности исполнять обязательства."}
+  contract_risk: {name: "Пересмотреть кредитные риски", credit: false, purpose: "Оценка влияния утраченного контракта на денежные потоки."}
 rules:
   - id: tender_winner_credit
+    name: "Победа в строительном тендере"
+    category: "procurement"
+    product_id: "contract_credit"
+    sources: ["tender"]
+    support: "existing"
+    legacy: true
+    patterns: ["побед"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: performance_guarantee
+        patterns: ["обеспечени\\w*\\s+исполнени"]
+        excluded: ["без\\s+обеспечени","обеспечени\\w*.*не\\s+(?:требу|предусмотр)"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: machinery_leasing
+        patterns: ["потребност\\w*\\s+в\\s+спецтехник"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
     event_type: construction_tender_won
     verification_status: verified
     type: product
     product: Кредит на исполнение контракта
     reason: Победителю могут потребоваться средства на материалы и работы до оплаты контракта.
   - id: court_debt_review
+    name: "Судебное взыскание"
+    category: "risk"
+    product_id: "debt_review"
+    sources: ["court"]
+    support: "existing"
+    legacy: true
+    patterns: ["взыска"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
     event_type: court_enforcement
     verification_status: verified
     type: risk
     product: Проверить финансовую нагрузку
     reason: Первая инстанция постановила взыскать долг с компании. Проверьте дальнейшее движение дела и исполнение решения.
+  - id: business_opening_credit
+    name: "Открытие бизнеса"
+    category: "business"
+    product_id: "development_credit"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["откры\\w*|зарегистрир\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: rko
+        patterns: ["регистрац\\w*|зарегистрир\\w*"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: card
+        patterns: ["потребност\\w*\\s+в\\s+карт"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: trade_acquiring
+        patterns: ["розничн\\w*\\s+продаж"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: business_opening
+    verification_status: verified
+    type: product
+    product: Кредит на развитие бизнеса
+    reason: Открытие бизнеса или новой точки может потребовать финансирования помещения, оборудования и оборотных средств.
+  - id: production_launch_leasing
+    name: "Запуск производства"
+    category: "production"
+    product_id: "equipment_leasing"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["запуст\\w*|открыл\\w*|ввел\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: production_launch
+    verification_status: verified
+    type: product
+    product: Лизинг оборудования
+    reason: Запуск производства может создавать потребность в приобретении или обновлении оборудования.
+  - id: production_expansion_credit
+    name: "Расширение производства"
+    category: "production"
+    product_id: "investment_credit"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["расшир\\w*|увелич\\w*|модерниз\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: equipment_leasing
+        patterns: ["закуп\\w*\\s+оборудован"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: credit_line
+        patterns: ["потребност\\w*\\s+в\\s+кредитн\\w*\\s+лини"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: production_expansion
+    verification_status: verified
+    type: product
+    product: Инвестиционный кредит
+    reason: Расширение производственных мощностей может потребовать финансирования капитальных затрат.
+  - id: new_sales_channel_acquiring
+    name: "Новый канал продаж"
+    category: "commerce"
+    product_id: "acquiring"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["запуст\\w*|открыл\\w*|выш\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: new_sales_channel
+    verification_status: verified
+    type: product
+    product: Эквайринг
+    reason: Новый канал продаж может потребовать подключения безналичной оплаты. Уточните применимость эквайринга.
+  - id: large_contract_working_capital
+    name: "Крупный контракт"
+    category: "procurement"
+    product_id: "working_capital"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["заключ\\w*|подпис\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: factoring
+        patterns: ["отсрочк\\w*\\s+(?:оплат|платеж)"]
+        excluded: ["без\\s+отсрочк","отсрочк\\w*.*не\\s+(?:предусмотр|предоставл|согласован)"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: performance_guarantee
+        patterns: ["обеспечени\\w*\\s+исполнени"]
+        excluded: ["без\\s+обеспечени","обеспечени\\w*.*не\\s+(?:требу|предусмотр)"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: large_contract_signed
+    verification_status: verified
+    type: product
+    product: Кредит на пополнение оборотных средств
+    reason: Заключение крупного контракта может потребовать авансирования закупок, работ и поставок.
+  - id: tender_won_credit
+    name: "Победа в другом тендере"
+    category: "procurement"
+    product_id: "contract_credit"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["побед\\w*|выиграл\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: tender_won
+    verification_status: verified
+    type: product
+    product: Кредит на исполнение контракта
+    reason: Подтверждённая победа в закупке может создать потребность в финансировании исполнения контракта.
+  - id: funding_received_cofinancing
+    name: "Получение финансирования"
+    category: "finance"
+    product_id: "cofinancing"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["получ\\w*|привлек\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: funding_received
+    verification_status: verified
+    type: product
+    product: Кредит на софинансирование проекта
+    reason: Получение внешнего финансирования может сопровождаться потребностью в дополнительных средствах. Уточните условия проекта.
+  - id: industry_support_financing
+    name: "Отраслевая программа поддержки"
+    category: "support"
+    product_id: "support_finance"
+    sources: ["sector"]
+    support: "existing"
+    legacy: true
+    patterns: ["отбор\\w*|субсид\\w*|грант\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: industry_support
+    verification_status: verified
+    type: product
+    product: Финансирование оборудования и развития
+    reason: Действующая отраслевая программа может создать возможность финансирования для компаний, соответствующих её условиям.
+  - id: foreign_trade_payments
+    name: "Внешнеторговая деятельность"
+    category: "foreign_trade"
+    product_id: "foreign_payments"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["экспорт\\w*|импорт\\w*|зарубеж\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: foreign_trade
+    verification_status: verified
+    type: product
+    product: Международные расчёты и валютный контроль
+    reason: Внешнеторговые операции могут потребовать сопровождения расчётов и валютного контроля.
+  - id: hiring_growth_payroll
+    name: "Расширение штата"
+    category: "employment"
+    product_id: "payroll"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["расшир\\w*|увелич\\w*|нанял\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: card
+        patterns: ["потребност\\w*\\s+в\\s+корпоративн\\w*\\s+карт"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: hiring_growth
+    verification_status: verified
+    type: product
+    product: Зарплатный проект
+    reason: Подтверждённое расширение штата может увеличить потребность в обслуживании зарплатных выплат.
+  - id: corporate_restructuring_review
+    name: "Реорганизация компании"
+    category: "risk"
+    product_id: "restructure_review"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["реорганиз\\w*|слияни\\w*|присоединени\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: corporate_restructuring
+    verification_status: verified
+    type: risk
+    product: Проверить изменения структуры компании
+    reason: Реорганизация может изменить структуру обязательств и контрагентов. Уточните характер изменений.
+  - id: tax_issue_review
+    name: "Налоговые проблемы"
+    category: "risk"
+    product_id: "tax_review"
+    sources: ["news"]
+    support: "existing"
+    legacy: true
+    patterns: ["налог\\w*|доначисл\\w*"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    event_type: tax_issue
+    verification_status: verified
+    type: risk
+    product: Проверить налоговые риски
+    reason: Подтверждённая налоговая проблема может повлиять на финансовую нагрузку. Уточните статус и размер обязательств.
+  - id: first_procurement_participation
+    name: "Первое участие в госзакупках"
+    category: "procurement"
+    event_type: "procurement_activity"
+    verification_status: "verified"
+    type: "product"
+    product_id: "special_account"
+    product: "Специальный счёт"
+    reason: "Первое участие в госзакупках. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["tender"]
+    support: "data_required"
+    patterns: ["впервые","заявк\\w*"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["first_participation"]
+    limitation: "Нет полной истории заявок и подтверждения первого участия."
+  - id: secured_tender_application
+    name: "Подача заявки на тендер с обеспечением"
+    category: "procurement"
+    event_type: "procurement_activity"
+    verification_status: "verified"
+    type: "product"
+    product_id: "tender_guarantee"
+    product: "Тендерная гарантия"
+    reason: "Подача заявки на тендер с обеспечением. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["tender"]
+    support: "normalized_input"
+    patterns: ["подал\\w*\\s+заявк","обеспечени\\w*\\s+заявк"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b","без\\s+обеспечени","обеспечени\\w*.*не\\s+(?:требу|предусмотр)"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["secured_application"]
+    limitation: "Нужна предоставленная официальная выгрузка поданных заявок; итоговый протокол их не доказывает."
+  - id: secured_tender_win
+    name: "Победа в тендере с обеспечением исполнения"
+    category: "procurement"
+    event_type: "construction_tender_won"
+    verification_status: "verified"
+    type: "product"
+    product_id: "performance_guarantee"
+    product: "Гарантия исполнения контракта"
+    reason: "Победа в тендере с обеспечением исполнения. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["tender"]
+    support: "evidence"
+    patterns: ["победител\\w*|побед\\w*","обеспечени\\w*\\s+исполнени"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b","без\\s+обеспечени","обеспечени\\w*.*не\\s+(?:требу|предусмотр)"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: contract_without_advance
+    name: "Заключение контракта без авансирования"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "contract_credit"
+    product: "Кредит на исполнение контракта"
+    reason: "Заключение контракта без авансирования. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*\\s+контракт|подпис\\w*\\s+контракт","без\\s+аванс\\w*|аванс\\s+не\\s+предусмотрен"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: advance_return_security
+    name: "Заключение контракта с обеспечением возврата аванса"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "advance_guarantee"
+    product: "Гарантия возврата аванса"
+    reason: "Заключение контракта с обеспечением возврата аванса. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*|подпис\\w*","обеспечени\\w*\\s+возврат\\w*\\s+аванс"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b","без\\s+обеспечени","обеспечени\\w*.*не\\s+(?:требу|предусмотр)"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: multiple_tender_wins
+    name: "Победа сразу в нескольких тендерах"
+    category: "procurement"
+    event_type: "construction_tender_won"
+    verification_status: "verified"
+    type: "product"
+    product_id: "credit_line"
+    product: "Возобновляемая кредитная линия"
+    reason: "Победа сразу в нескольких тендерах. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["tender"]
+    support: "data_required"
+    patterns: ["побед\\w*","нескольк\\w*\\s+тендер"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["multiple_wins"]
+    limitation: "Нужны разные подтверждённые закупки и согласованное окно агрегации; повтор протокола не считается победой."
+  - id: contract_amount_increase
+    name: "Увеличение суммы действующего контракта"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "contract_credit"
+    product: "Кредит на исполнение контракта"
+    reason: "Увеличение суммы действующего контракта. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["подпис\\w*|заключ\\w*","увеличени\\w*\\s+сумм\\w*.*контракт"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: warranty_after_completion
+    name: "Завершение работ с гарантийными обязательствами"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "warranty_guarantee"
+    product: "Гарантия гарантийных обязательств"
+    reason: "Завершение работ с гарантийными обязательствами. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заверш\\w*\\s+работ","гарантийн\\w*\\s+обязательств"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: long_term_contract
+    name: "Заключение долгосрочного контракта"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "credit_line"
+    product: "Возобновляемая кредитная линия"
+    reason: "Заключение долгосрочного контракта. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*|подпис\\w*","долгосрочн\\w*\\s+контракт"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: deferred_payment_contract
+    name: "Контракт с отсрочкой оплаты после поставки"
+    category: "procurement"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "factoring"
+    product: "Факторинг"
+    reason: "Контракт с отсрочкой оплаты после поставки. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*|подпис\\w*","отсрочк\\w*\\s+(?:оплат|платеж)"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b","без\\s+отсрочк","отсрочк\\w*.*не\\s+(?:предусмотр|предоставл|согласован)"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: company_registration
+    name: "Регистрация нового юридического лица или ИП"
+    category: "business"
+    event_type: "company_registration"
+    verification_status: "verified"
+    type: "product"
+    product_id: "rko"
+    product: "РКО"
+    reason: "Регистрация нового юридического лица или ИП. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["egrul_egrip"]
+    support: "normalized_input"
+    patterns: ["зарегистрир\\w*","егрюл|егрип"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["registration"]
+    limitation: "Нет выгрузки даты регистрации из ЕГРЮЛ/ЕГРИП; дата включения в МСП не равна регистрации."
+    secondary:
+      - product_id: card
+        patterns: ["регистрац\\w*|зарегистрир\\w*"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: branch_opening
+    name: "Открытие филиала"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "rko"
+    product: "РКО"
+    reason: "Открытие филиала. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["откры\\w*","филиал"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: development_credit
+        patterns: ["потребност\\w*\\s+в\\s+финансирован"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: new_region
+    name: "Выход компании в новый регион"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "development_credit"
+    product: "Кредит на развитие бизнеса"
+    reason: "Выход компании в новый регион. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["выш\\w*|начала\\s+работать","нов\\w*\\s+регион"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: store_opening
+    name: "Открытие новой торговой точки"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "trade_acquiring"
+    product: "Торговый эквайринг"
+    reason: "Открытие новой торговой точки. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["откры\\w*","торгов\\w*\\s+точк|магазин"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: cash_register
+        patterns: ["розничн\\w*\\s+продаж"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: sbp
+        patterns: ["оплат\\w*\\s+по\\s+qr"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: warehouse_opening
+    name: "Открытие нового склада"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "investment_credit"
+    product: "Инвестиционный кредит"
+    reason: "Открытие нового склада. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["откры\\w*|запуст\\w*","склад"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: office_construction
+    name: "Строительство нового офисного здания"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "investment_credit"
+    product: "Инвестиционный кредит"
+    reason: "Строительство нового офисного здания. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["начал\\w*\\s+строительств|строит\\w*","офисн\\w*\\s+здани"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: commercial_property_purchase
+    name: "Покупка коммерческой недвижимости"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "real_estate"
+    product: "Финансирование приобретения коммерческой недвижимости"
+    reason: "Покупка коммерческой недвижимости. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["купил\\w*|приобрел\\w*","коммерческ\\w*\\s+недвижим"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: business_acquisition
+    name: "Покупка действующего бизнеса"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "acquisition"
+    product: "Финансирование приобретения бизнеса"
+    reason: "Покупка действующего бизнеса. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["купил\\w*|приобрел\\w*","действующ\\w*\\s+бизнес"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: franchise_launch
+    name: "Запуск франшизы или открытие точки по франшизе"
+    category: "business"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "development_credit"
+    product: "Кредит на развитие бизнеса"
+    reason: "Запуск франшизы или открытие точки по франшизе. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["откры\\w*|запуст\\w*","франшиз"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: rko
+        patterns: ["откры\\w*\\s+точк"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: new_product_line
+    name: "Запуск нового продукта или товарной линейки"
+    category: "business"
+    event_type: "production_launch"
+    verification_status: "verified"
+    type: "product"
+    product_id: "working_capital"
+    product: "Кредит на пополнение оборотных средств"
+    reason: "Запуск нового продукта или товарной линейки. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["запуст\\w*|выпуст\\w*","нов\\w*\\s+(?:товарн\\w*\\s+линейк|продукт)"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: production_modernization
+    name: "Модернизация производства"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "equipment_leasing"
+    product: "Лизинг оборудования"
+    reason: "Модернизация производства. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["модернизир\\w*|заверш\\w*\\s+модернизац","производств"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: equipment_purchase
+    name: "Закупка нового оборудования"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "equipment_leasing"
+    product: "Лизинг оборудования"
+    reason: "Закупка нового оборудования. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["закупил\\w*|приобрел\\w*|купил\\w*","оборудован"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: investment_credit
+        patterns: ["инвестиционн\\w*\\s+проект"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: vehicle_fleet_expansion
+    name: "Расширение автопарка"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "vehicle_leasing"
+    product: "Автолизинг"
+    reason: "Расширение автопарка. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["расшир\\w*|пополнил\\w*|закупил\\w*","автопарк|грузов\\w*\\s+автомобил"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: construction_machinery
+    name: "Приобретение строительной спецтехники"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "machinery_leasing"
+    product: "Лизинг спецтехники"
+    reason: "Приобретение строительной спецтехники. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["приобрел\\w*|закупил\\w*","строительн\\w*\\s+спецтехник|экскаватор|бульдозер"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: production_automation
+    name: "Автоматизация производственных процессов"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "investment_credit"
+    product: "Инвестиционный кредит"
+    reason: "Автоматизация производственных процессов. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["автоматизир\\w*|внедрил\\w*\\s+автоматизац","производств"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: production_complex
+    name: "Строительство производственного комплекса"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "investment_credit"
+    product: "Инвестиционный кредит"
+    reason: "Строительство производственного комплекса. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["начал\\w*\\s+строительств|строит\\w*","производственн\\w*\\s+комплекс"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: logistics_center
+    name: "Запуск нового логистического центра"
+    category: "production"
+    event_type: "production_launch"
+    verification_status: "verified"
+    type: "product"
+    product_id: "equipment_leasing"
+    product: "Лизинг оборудования"
+    reason: "Запуск нового логистического центра. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["запуст\\w*|откры\\w*","логистическ\\w*\\s+центр"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: investment_credit
+        patterns: ["инвестиционн\\w*\\s+проект"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: domestic_equipment
+    name: "Переход на отечественное оборудование"
+    category: "production"
+    event_type: "production_expansion"
+    verification_status: "verified"
+    type: "product"
+    product_id: "investment_credit"
+    product: "Инвестиционный кредит"
+    reason: "Переход на отечественное оборудование. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["перешл\\w*|заменил\\w*","отечественн\\w*\\s+оборудован"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: online_store
+    name: "Запуск интернет-магазина"
+    category: "commerce"
+    event_type: "new_sales_channel"
+    verification_status: "verified"
+    type: "product"
+    product_id: "internet_acquiring"
+    product: "Интернет-эквайринг"
+    reason: "Запуск интернет-магазина. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["запуст\\w*|откры\\w*","интернет[- ]магазин"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: marketplace_entry
+    name: "Выход на маркетплейс"
+    category: "commerce"
+    event_type: "new_sales_channel"
+    verification_status: "verified"
+    type: "product"
+    product_id: "seller_banking"
+    product: "Банковское обслуживание продавцов маркетплейсов"
+    reason: "Выход на маркетплейс. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["выш\\w*|начала\\s+продаж","маркетплейс"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: working_capital
+        patterns: ["потребност\\w*\\s+в\\s+оборотн"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: pickup_point_opening
+    name: "Открытие пункта выдачи заказов"
+    category: "commerce"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "rko"
+    product: "РКО"
+    reason: "Открытие пункта выдачи заказов. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["откры\\w*","пункт\\w*\\s+выдач\\w*\\s+заказ|\\bпвз\\b"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: development_credit
+        patterns: ["потребност\\w*\\s+в\\s+финансирован"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: pickup_network
+    name: "Запуск сети пунктов выдачи заказов"
+    category: "commerce"
+    event_type: "business_opening"
+    verification_status: "verified"
+    type: "product"
+    product_id: "development_credit"
+    product: "Кредит на развитие бизнеса"
+    reason: "Запуск сети пунктов выдачи заказов. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["запуст\\w*|откры\\w*","сет\\w*\\s+пункт\\w*\\s+выдач"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: retail_chain_contract
+    name: "Заключение договора с крупной торговой сетью"
+    category: "commerce"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "factoring"
+    product: "Факторинг"
+    reason: "Заключение договора с крупной торговой сетью. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*|подпис\\w*","крупн\\w*\\s+торгов\\w*\\s+сет.*отсрочк\\w*\\s+(?:платеж|оплат)"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b","без\\s+отсрочк","отсрочк\\w*.*не\\s+(?:предусмотр|предоставл|согласован)"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: delivery_launch
+    name: "Запуск собственного сервиса доставки"
+    category: "commerce"
+    event_type: "new_sales_channel"
+    verification_status: "verified"
+    type: "product"
+    product_id: "acquiring"
+    product: "Эквайринг"
+    reason: "Запуск собственного сервиса доставки. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["запуст\\w*|откры\\w*","сервис\\w*\\s+доставк"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: card
+        patterns: ["расход\\w*\\s+курьер"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: vehicle_leasing
+        patterns: ["закуп\\w*\\s+автомобил"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: seasonal_sales
+    name: "Подготовка к сезонному увеличению продаж"
+    category: "commerce"
+    event_type: "new_sales_channel"
+    verification_status: "verified"
+    type: "product"
+    product_id: "working_capital"
+    product: "Кредит на пополнение оборотных средств"
+    reason: "Подготовка к сезонному увеличению продаж. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["начал\\w*\\s+закуп|закупил\\w*","сезонн\\w*.*продаж"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: revenue_growth
+    name: "Существенный рост выручки"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "credit_line"
+    product: "Возобновляемая кредитная линия"
+    reason: "Существенный рост выручки. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "normalized_input"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ.","Проверить наличие потребности в финансировании."]
+    required_features: ["revenue_growth"]
+    limitation: "Нужна нормализованная годовая отчётность ГИР БО и подтверждение потребности в кредите."
+  - id: profit_growth
+    name: "Увеличение чистой прибыли"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "deposit"
+    product: "Депозит"
+    reason: "Увеличение чистой прибыли. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "data_required"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ.","Подтвердить свободные средства после покрытия обязательств."]
+    required_features: ["profit_growth"]
+    limitation: "Рост прибыли не доказывает свободные денежные средства; требуется отдельное подтверждение."
+  - id: receivables_growth
+    name: "Рост дебиторской задолженности"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "factoring"
+    product: "Факторинг"
+    reason: "Рост дебиторской задолженности. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "normalized_input"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["receivables_growth"]
+    limitation: "Нужна выгрузка ГИР БО; проверить уступаемость требований."
+  - id: inventory_growth
+    name: "Увеличение товарных запасов"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "working_capital"
+    product: "Кредит на пополнение оборотных средств"
+    reason: "Увеличение товарных запасов. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "normalized_input"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["inventory_growth"]
+    limitation: "Нужна выгрузка сопоставимой отчётности."
+  - id: raw_material_cost_growth
+    name: "Рост затрат на закупку сырья"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "working_capital"
+    product: "Кредит на пополнение оборотных средств"
+    reason: "Рост затрат на закупку сырья. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "normalized_input"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["cost_growth"]
+    limitation: "Нужны раскрытые затраты именно на сырьё; общая себестоимость недостаточна."
+  - id: cash_gap
+    name: "Краткосрочный кассовый разрыв"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "overdraft"
+    product: "Овердрафт"
+    reason: "Краткосрочный кассовый разрыв. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "data_required"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["cash_gap"]
+    limitation: "Нужен календарь денежных потоков; годовые показатели не подтверждают кассовый разрыв."
+  - id: free_cash_accumulation
+    name: "Накопление свободных денежных средств"
+    category: "finance"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "product"
+    product_id: "deposit"
+    product: "Депозит"
+    reason: "Накопление свободных денежных средств. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["gir_bo"]
+    support: "data_required"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["free_cash"]
+    limitation: "Остаток денег не равен свободным средствам; нужна проверка обязательств и ликвидности."
+    secondary:
+      - product_id: minimum_balance
+        patterns: ["неснижаем\\w*\\s+остат"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: export_start
+    name: "Начало экспортной деятельности"
+    category: "foreign_trade"
+    event_type: "foreign_trade"
+    verification_status: "verified"
+    type: "product"
+    product_id: "foreign_support"
+    product: "Сопровождение ВЭД"
+    reason: "Начало экспортной деятельности. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["начал\\w*|впервые\\s+поставил\\w*","экспорт"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: currency_control
+        patterns: ["валютн\\w*\\s+контракт"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: import_start
+    name: "Начало импорта товаров"
+    category: "foreign_trade"
+    event_type: "foreign_trade"
+    verification_status: "verified"
+    type: "product"
+    product_id: "international_payment"
+    product: "Международные расчёты"
+    reason: "Начало импорта товаров. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["начал\\w*|впервые\\s+ввез\\w*","импорт"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: foreign_support
+        patterns: ["иностранн\\w*\\s+поставщик"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: foreign_supplier_contract
+    name: "Заключение договора с иностранным поставщиком"
+    category: "foreign_trade"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "product"
+    product_id: "international_payment"
+    product: "Международные расчёты"
+    reason: "Заключение договора с иностранным поставщиком. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["заключ\\w*|подпис\\w*","иностранн\\w*\\s+поставщик"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    secondary:
+      - product_id: documentary
+        patterns: ["документарн\\w*\\s+расчет"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+      - product_id: letter_of_credit
+        patterns: ["аккредитив"]
+        reason: "Дополнительная потребность подтверждается цитатой; обсудить применимость продукта."
+        checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: foreign_market_entry
+    name: "Выход на новый зарубежный рынок"
+    category: "foreign_trade"
+    event_type: "foreign_trade"
+    verification_status: "verified"
+    type: "product"
+    product_id: "foreign_support"
+    product: "Сопровождение ВЭД"
+    reason: "Выход на новый зарубежный рынок. Событие может создать потребность в соответствующем банковском обслуживании."
+    priority: "medium"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["выш\\w*|начала\\s+продаж","нов\\w*\\s+зарубежн\\w*\\s+рын"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+  - id: bankruptcy_filing
+    name: "Подача заявления о банкротстве"
+    category: "risk"
+    event_type: "bankruptcy_filing"
+    verification_status: "verified"
+    type: "risk"
+    product_id: "bankruptcy_review"
+    product: "Приостановить автоматические кредитные предложения и проверить компанию"
+    reason: "Подача заявления о банкротстве. Событие требует проверки рисков; решение принимает сотрудник банка."
+    priority: "high"
+    sources: ["efrsb_kad"]
+    support: "normalized_input"
+    patterns: ["заявлени\\w*\\s+о\\s+банкротств","подан\\w*|подал\\w*"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["bankruptcy_filing"]
+    limitation: "Нет проверенного потока ЕФРСБ/КАД с ИНН должника и актуальным статусом дела."
+    risk_hold: true
+  - id: supplier_registry_entry
+    name: "Включение в реестр недобросовестных поставщиков"
+    category: "risk"
+    event_type: "supplier_registry"
+    verification_status: "verified"
+    type: "risk"
+    product_id: "supplier_review"
+    product: "Проверить благонадёжность компании"
+    reason: "Включение в реестр недобросовестных поставщиков. Событие требует проверки рисков; решение принимает сотрудник банка."
+    priority: "high"
+    sources: ["eis_rnp"]
+    support: "normalized_input"
+    patterns: ["включен\\w*","реестр\\w*\\s+недобросовестн\\w*\\s+поставщик"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["supplier_registry"]
+    limitation: "Нет подключённой выгрузки действующих записей РНП ЕИС."
+  - id: revenue_decline
+    name: "Резкое снижение выручки"
+    category: "risk"
+    event_type: "financial_statement"
+    verification_status: "verified"
+    type: "risk"
+    product_id: "stability_review"
+    product: "Проверить финансовую устойчивость"
+    reason: "Резкое снижение выручки. Событие требует проверки рисков; решение принимает сотрудник банка."
+    priority: "high"
+    sources: ["gir_bo"]
+    support: "normalized_input"
+    patterns: []
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]
+    required_features: ["revenue_decline"]
+    limitation: "Нужна годовая отчётность ГИР БО."
+  - id: major_contract_termination
+    name: "Расторжение крупного контракта"
+    category: "risk"
+    event_type: "large_contract_signed"
+    verification_status: "verified"
+    type: "risk"
+    product_id: "contract_risk"
+    product: "Пересмотреть кредитные риски"
+    reason: "Расторжение крупного контракта. Событие требует проверки рисков; решение принимает сотрудник банка."
+    priority: "high"
+    sources: ["news"]
+    support: "evidence"
+    patterns: ["расторг\\w*","крупн\\w*\\s+контракт"]
+    excluded: ["\\b(?:отменено|не состоялось)\\b"]
+    checks: ["Уточнить фактическую потребность, актуальность события и применимость продукта по условиям ПСБ."]

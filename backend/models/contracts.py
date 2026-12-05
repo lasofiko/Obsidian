@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import BaseModel, Field, HttpUrl, JsonValue, StringConstraints, model_validator
 
 from backend.models.event import Source
 from shared.contracts import Evidence, EvidenceItem, LocatedEvidence
@@ -29,6 +29,7 @@ class Candidate(BaseModel):
     event_date: date | None = None
     evidence: Text | None = None
     evidence_items: list[EvidenceItem] = Field(default_factory=list)
+    attributes: dict[str, JsonValue] = Field(default_factory=dict)
 
     def evidence_matches(self, document: RawDocument) -> bool:
         kind = PRIMARY_EVIDENCE_KINDS.get(self.status)

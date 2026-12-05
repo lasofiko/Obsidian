@@ -30,6 +30,60 @@ def test_sale_and_risk_rules():
     assert triggers_for(Candidate(status="unverified", reason="test", event_type="test"), rules) == []
 
 
+def test_extended_signals_queue_api_risk_and_reapply(isolated_db, tmp_path):
+    from datetime import date
+
+    from backend.reapply_rules import reapply_rules
+    from backend.signal_inputs import news_records
+    from backend.models.contracts import RawDocument
+    from ml.news_parser import NewsResult
+
+    today = date.today()
+    inn = "6163219921"
+    name = "ООО Пример"
+    registry.import_companies([Company(inn=inn, name=name, as_of=today)], control_dataset=True)
+    evidence = f"{name}, ИНН {inn}, {today.isoformat()} расширила производство и закупила новое оборудование."
+    document = RawDocument(document_id="news-test", text=evidence,
+                           source={"name": "Новости", "url": "https://example.org/news/1"})
+    result = NewsResult.model_validate_json(json.dumps({
+        "document_id": document.document_id, "source": document.source.model_dump(mode="json"),
+        "status": "extracted", "diagnostics": [], "events": [{
+            "event_type": "production_expansion", "stage": "completed", "scope": "company",
+            "company_name": name, "company_role": "main_company", "inn": inn,
+            "event_date": today.isoformat(), "description": evidence, "evidence": evidence
+        }]}))
+    raw, parsed = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    raw.write_text(document.model_dump_json() + "\n")
+    parsed.write_text(result.model_dump_json() + "\n")
+    collect = lambda: news_records(raw, parsed)
+    assert process_queue(collect=collect)["published"] == 1
+    assert process_queue(collect=collect)["processed"] == 0
+    client = TestClient(app)
+    event, = client.get("/events").json()
+    assert event["inn"] == inn
+    selected, = client.get("/api/selection", params={"rule_id": "equipment_purchase", "product": "Лизинг оборудования"}).json()
+    assert selected["event_id"] == event["event_id"] and selected["evidence"][0]["quote"] == evidence
+    assert len(client.get("/notifications").json()) == 1
+    assert len(client.get("/api/trigger-catalog").json()["rules"]) == 64
+    assert client.get("/api/companies", params={"search": inn}).json()[0]["inn"] == inn
+    assert reapply_rules()["changed"] == 0
+
+    quote = f"Должник: {name}, ИНН {inn}, {today.isoformat()}: подано заявление о банкротстве."
+    risk = RawRecord(source="ЕФРСБ", source_url="https://fedresurs.ru/message/test",
+                     source_record_id="bankruptcy-test", text=quote,
+                     metadata={"document_type": "structured_signal", "signal": {
+                         "kind": "bankruptcy_filing", "inn": inn, "company_name": name,
+                         "event_date": today.isoformat(), "evidence": quote}})
+    assert process_queue(collect=lambda: [risk])["published"] == 1
+    events = client.get("/api/events").json()
+    opportunity = next(e for e in events if e["event_id"] == event["event_id"])
+    assert opportunity["risk_review"]
+    assert any(t["blocked"] for t in opportunity["triggers"] if t["credit"])
+    assert any(t["blocked"] for t in client.get("/api/triggers").json() if t["event_id"] == event["event_id"])
+    assert len(client.get("/api/selection", params={"signal_type": "risk", "has_risk": True}).json()) == 1
+    assert len(client.get("/notifications").json()) == 2
+
+
 @pytest.fixture
 def isolated_db(monkeypatch, request):
     if os.getenv("FACTSCOPE_TEST_DB", os.getenv("OBSIDIAN_TEST_DB")) != "1":

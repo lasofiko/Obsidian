@@ -8,11 +8,15 @@ from sqlalchemy import text
 
 from backend.database.events import notify
 from backend.repositories.registry import REGISTRY_WRITE_LOCK, engine
+from backend.repositories.risk_context import enrich_events
+from backend.rules import load_catalog
 from ml.support_program import SupportProgram, UnsupportedSupportProgram, assess_support_company, extract_support_program
 from shared.contracts import Company
 
 PROGRAM = TypeAdapter(SupportProgram)
-PRODUCT = "Обсудить финансирование оборудования и развития"
+def _product():
+    rule = next(rule for rule in load_catalog().rules if rule.id == "industry_support_financing")
+    return "Обсудить " + rule.product[:1].lower() + rule.product[1:]
 
 
 def current_time():
@@ -91,6 +95,7 @@ def _replace_matches(conn, key, program, at, registry_hash):
         WHERE (payload->>'main_okved') >= '10' AND (payload->>'main_okved') < '34'
     """).execution_options(yield_per=1000)
     count = 0
+    product = _product()
     with conn.execute(query) as rows:
         for batch in rows.scalars().partitions(1000):
             matches = []
@@ -100,7 +105,7 @@ def _replace_matches(conn, key, program, at, registry_hash):
                 if assessment.status != "preliminary_match":
                     continue
                 payload = dict(inn=company.inn, company_name=company.name, main_okved=company.main_okved,
-                               region=company.region, registry_as_of=company.as_of.isoformat(), product=PRODUCT,
+                               region=company.region, registry_as_of=company.as_of.isoformat(), product=product,
                                registry_sha256=registry_hash, reason=assessment.reason,
                                checks=list(assessment.fields_to_verify))
                 matches.append((key, company.inn, Jsonb(payload)))
@@ -157,6 +162,7 @@ def _effective_stage(row, at):
 
 def list_programs():
     at = current_time()
+    product = _product()
     with engine.connect() as conn:
         rows = conn.exec_driver_sql("""
             SELECT s.*, r.source AS source_name,
@@ -174,7 +180,7 @@ def list_programs():
             details = row["program"]
             result.append(dict(program_id=row["program_id"], title=row["title"], source_name=row["source_name"],
                                source_url=row["source_url"], opens_at=details["opens_at"], closes_at=details["closes_at"],
-                               stage=stage, reason=row["reason"], product=PRODUCT, evidence=details["evidence"],
+                               stage=stage, reason=row["reason"], product=product, evidence=details["evidence"],
                                amendments=row["amendments"] or [],
                                matched_count=row["matched_count"] if stage == "open" else 0))
         return result
@@ -192,5 +198,9 @@ def list_matches(program_id, limit, offset, *, inn=None):
         if inn is not None:
             query += " AND inn=%s"
             params.append(inn)
-        return conn.exec_driver_sql(query + " ORDER BY inn LIMIT %s OFFSET %s",
-                                    (*params, limit, offset)).scalars().all()
+        matches = conn.exec_driver_sql(query + " ORDER BY inn LIMIT %s OFFSET %s",
+                                       (*params, limit, offset)).scalars().all()
+        risk = enrich_events(conn, [{**match, "triggers": [{"type": "product", "credit": True}]} for match in matches])
+        return [{**match, "product": _product(), "risk_review": event["risk_review"],
+                 "credit_blocked": event["triggers"][0].get("blocked", False)}
+                for match, event in zip(matches, risk)]

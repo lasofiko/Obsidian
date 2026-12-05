@@ -33,6 +33,9 @@ x-pipeline: &pipeline
     SECTOR_RADAR_ENABLED: ${SECTOR_RADAR_ENABLED:-1}
     TENDER_LOCAL_ONLY: ${TENDER_LOCAL_ONLY:-0}
     TENDER_PROTOCOLS_FILE: ${TENDER_PROTOCOLS_FILE:-}
+    NEWS_INPUT_FILE: ${NEWS_INPUT_FILE:-}
+    NEWS_RESULTS_FILE: ${NEWS_RESULTS_FILE:-}
+    OFFICIAL_SIGNALS_FILE: ${OFFICIAL_SIGNALS_FILE:-}
     GOSPLAN_CUSTOMER: ${GOSPLAN_CUSTOMER:-5260200603}
     GOSPLAN_CACHE_DIR: ${GOSPLAN_CACHE_DIR:-/app/tender-cache}
     GOSPLAN_LOOKBACK_DAYS: ${GOSPLAN_LOOKBACK_DAYS:-7}
@@ -41,6 +44,7 @@ x-pipeline: &pipeline
   volumes:
     - tender-cache:${GOSPLAN_CACHE_DIR:-/app/tender-cache}
     - ${TENDER_INPUT_DIR:-./data/raw}:/app/tender-input:ro
+    - ${MSP_DATA_DIR:-./data/processed}:/app/signal-input:ro
   depends_on: &after-migration
     migrate: {condition: service_completed_successfully}
   restart: unless-stopped

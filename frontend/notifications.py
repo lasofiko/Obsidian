@@ -10,6 +10,7 @@ CHANGE_LABELS = {
     "cancelled": "Сигнал отозван",
     "winner_conflict": "Сигнал снят до проверки",
     "no_matching_rule": "Рекомендация снята",
+    "rules_reapplied": "Рекомендации пересчитаны",
     "sector_opened": "Начался приём заявок",
     "sector_closed": "Подборка по программе снята",
 }
