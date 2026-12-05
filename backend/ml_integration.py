@@ -1,4 +1,5 @@
 """Производственный вызов экстрактора из worker и ручного прохода."""
+import os
 import re
 from functools import partial
 
@@ -23,6 +24,8 @@ class ModelDeferred(RuntimeError):
 
 
 def _classify(text):
+    if os.getenv("TENDER_LOCAL_ONLY") == "1":
+        raise ModelUnavailable("Формат требует внешней модели. Документ сохранён в очереди.")
     try:
         return classify_protocol(text)
     except DocumentTooLong:

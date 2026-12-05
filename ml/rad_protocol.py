@@ -69,24 +69,46 @@ def check_protocol_metadata(protocol: dict, facts: TenderFacts) -> None:
         raise ProtocolMetadataError("Победитель в документе противоречит metadata.protocol")
 
 
-def _decision_lot(protocol: dict, purchase: str, scope: str) -> str:
+def rad_source_lot(protocol: dict, purchase: str, winner_inn: str) -> str | None:
+    if (not isinstance(protocol, dict) or protocol.get("kind") != "final"
+            or protocol.get("representation") != "docx" or protocol.get("purchase_number") != purchase):
+        return None
+    participants = protocol.get("participants")
+    if not isinstance(participants, list) or not all(isinstance(item, dict) for item in participants):
+        return None
+    bidders = [item for item in participants if item.get("role") in ("winner", "participant")]
+    if any(not isinstance(item.get("lot_number"), str) for item in bidders):
+        return None
+    lots = {item["lot_number"] for item in bidders}
+    if len(lots) != 1:
+        return None
+    lot, = lots
+    winners = [item.get("inn") for item in bidders if item["role"] == "winner"]
+    if winners == [winner_inn] and re.fullmatch(r"[1-9][0-9]{0,8}", lot):
+        return lot
+    return None
+
+
+def _decision_lot(protocol: dict, purchase: str, winner_inn: str, scope: str) -> str:
     normalized = normalize_lot(scope)
     text_lots = _lot_references(normalized)
     if len(text_lots) > 1 or OTHER_LOTS.search(normalized):
         raise ProtocolMetadataError("В тексте не определён единственный лот решения РАД")
-    if not text_lots and rad_single_lot(scope):
-        text_lots = {"1"}
-    # A lot absent from the source text must belong to the same purchase in the metadata.
-    metadata_lots = protocol_lots(protocol) if protocol.get("purchase_number") == purchase else set()
-    if len(metadata_lots) > 1 or text_lots and metadata_lots and text_lots != metadata_lots:
-        raise ProtocolMetadataError("Лот в документе противоречит metadata.protocol")
-    lots = text_lots or metadata_lots
-    if not lots:
-        raise ProtocolMetadataError("В тексте и metadata.protocol не определён лот решения РАД")
-    return next(iter(lots))
+    source_lot = rad_source_lot(protocol, purchase, winner_inn)
+    if source_lot:
+        if text_lots - {source_lot}:
+            raise ProtocolMetadataError("Лот в документе противоречит metadata.protocol")
+        return source_lot
+    if protocol.get("representation") == "docx":
+        raise ProtocolMetadataError("Победитель и лот DOCX не подтверждены metadata.protocol")
+    if text_lots:
+        return next(iter(text_lots))
+    if rad_single_lot(scope):
+        return "1"
+    raise ProtocolMetadataError("В тексте и metadata.protocol не определён лот решения РАД")
 
 
-def extract_rad_protocol(text: str, protocol: dict | None = None) -> TenderFacts | None:
+def extract_rad_protocol(text: str, *, protocol: dict | None = None) -> TenderFacts | None:
     header = text[:1000]
     if DRAFT_TITLE.search(header):
         return TenderFacts(outcome="uncertain")
@@ -117,7 +139,8 @@ def extract_rad_protocol(text: str, protocol: dict | None = None) -> TenderFacts
     if set(INN.findall(winner_details)) != {winner["inn"]}:
         return TenderFacts(outcome="uncertain")
     scope = text[subject.start():purchases[0].end()]
-    lot = _decision_lot(protocol or {}, purchases[0]["number"], scope)
+    purchase = purchases[0]["number"]
+    lot = _decision_lot(protocol or {}, purchase, winner["inn"], scope)
     if not confirms_construction_works(scope):
         return TenderFacts(outcome="irrelevant")
 
@@ -130,7 +153,7 @@ def extract_rad_protocol(text: str, protocol: dict | None = None) -> TenderFacts
         except ValueError:
             return TenderFacts(outcome="uncertain")
     return TenderFacts(
-        outcome="won", event_type=EVENT_TYPE, purchase_number=purchases[0]["number"], lot=lot,
+        outcome="won", event_type=EVENT_TYPE, purchase_number=purchase, lot=lot,
         event_date=event_date, date_evidence=signed[0] if signed else None,
         company_name=winner["name"], inn=winner["inn"],
         scope_evidence=scope,

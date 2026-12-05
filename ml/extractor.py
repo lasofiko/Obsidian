@@ -6,7 +6,9 @@ from backend.models.contracts import Candidate, RawDocument
 from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
 from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
-from ml.rad_protocol import ProtocolMetadataError, check_protocol_metadata, extract_rad_protocol, protocol_lots
+from ml.rad_protocol import (
+    ProtocolMetadataError, check_protocol_metadata, extract_rad_protocol, protocol_lots, rad_source_lot,
+)
 from ml.registry import FnsRegistry
 from ml.validator import CancellationTarget, validate_protocol, validate_separate_cancellation, winner_registry_name
 
@@ -23,7 +25,7 @@ def extract_candidate(
 ) -> Candidate:
     """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
     protocol = getattr(document, "metadata", {}).get("protocol")
-    rad_metadata_bound = False
+    source_lot = None
     try:
         if protocol is not None and not isinstance(protocol, dict):
             raise ProtocolMetadataError("Некорректный формат metadata.protocol")
@@ -37,9 +39,9 @@ def extract_candidate(
             raise ProtocolMetadataError("Метаданные не подтверждают итоговый протокол")
         facts = None
         if document.source.url.host == "tender.lot-online.ru":
-            facts = extract_rad_protocol(document.text, protocol)
-            if facts and facts.outcome == "won" and protocol.get("purchase_number") == facts.purchase_number:
-                rad_metadata_bound = protocol_lots(protocol) == {normalize_lot(facts.lot)}
+            facts = extract_rad_protocol(document.text, protocol=protocol)
+            if facts and facts.outcome == "won":
+                source_lot = rad_source_lot(protocol, facts.purchase_number, facts.inn)
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
         if protocol and facts.outcome in ("won", "cancelled"):
@@ -56,7 +58,7 @@ def extract_candidate(
     if facts.outcome == "uncertain":
         return Candidate(status="unverified", reason="Результат закупки нельзя определить однозначно")
 
-    validation = validate_protocol(document.text, facts, rad_metadata_bound=rad_metadata_bound)
+    validation = validate_protocol(document.text, facts, source_lot=source_lot)
     if validation.error:
         return Candidate(status="unverified", reason=validation.error)
 
