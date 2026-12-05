@@ -21,7 +21,15 @@ from frontend.selection_results import selection_results
 LABELS = {'construction_tender_won': 'Победа в строительном тендере',
           'court_enforcement': 'Судебное взыскание',
           'funding_received': 'Получение финансирования', 'production_launch': 'Запуск производства',
-          'vacancy_published': 'Публикация вакансии'}
+          'vacancy_published': 'Публикация вакансии',
+          'business_opening': 'Развитие бизнеса', 'production_expansion': 'Расширение производства',
+          'new_sales_channel': 'Новый канал продаж', 'large_contract_signed': 'Контракт',
+          'tender_won': 'Победа в тендере', 'industry_support': 'Отраслевая поддержка',
+          'foreign_trade': 'Внешнеэкономическая деятельность', 'hiring_growth': 'Расширение штата',
+          'corporate_restructuring': 'Реорганизация', 'tax_issue': 'Налоговые проблемы',
+          'company_registration': 'Регистрация компании', 'financial_statement': 'Финансовая отчётность',
+          'bankruptcy_filing': 'Заявление о банкротстве', 'supplier_registry': 'РНП',
+          'procurement_activity': 'Участие в закупке'}
 STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
@@ -72,13 +80,14 @@ def load_rows(filters, archive_demo, candidates):
     api_filters = {k: v for k, v in filters.items() if k != 'source'}
     events = load_events('api', api_filters)
     observations = []
-    if archive_demo:
+    advanced = ('priority', 'signal_type', 'trigger_category', 'has_risk')
+    if archive_demo and not any(filters.get(k) is not None for k in advanced):
         try:
             observations = load_demo_observations(api_filters)
         except DataUnavailable as exc:
             st.warning(f"Частичный результат. {exc}")
     diagnostics = []
-    if not any(filters.get(k) for k in ('region', 'category', 'okved', 'rule_id', 'product', 'date_from', 'date_to')):
+    if not any(filters.get(k) for k in ('region', 'category', 'okved', 'rule_id', 'product', 'date_from', 'date_to', *advanced)):
         query = (filters.get('search') or '').strip().casefold()
         for row in candidates:
             c = row.get('candidate', {})
@@ -104,7 +113,8 @@ def csv_bytes(rows):
         writer.writerow([safe(v) for v in (row.get('company_name'), row.get('inn'), label(row.get('event_type')),
                          BADGES[row['status']], row.get('event_date'), row.get('region'),
                          ', '.join(s.get('url', '') for s in row['sources']),
-                         ', '.join(t.get('product') or '' for t in row['triggers']))])
+                         ', '.join(('Приостановлено: ' if p.get('blocked') else '') + (p.get('product') or '')
+                                   for t in row['triggers'] for p in (t, *t.get('additional', []))))])
     return out.getvalue().encode('utf-8-sig')
 
 
@@ -201,6 +211,10 @@ FILTER_FIELDS = (
     ('okved', 'ОКВЭД', 'okveds'),
     ('source', 'Источник', 'sources'),
     ('rule_id', 'Правило', 'rule_ids'),
+    ('trigger_category', 'Категория триггера', 'trigger_categories'),
+    ('priority', 'Приоритет', 'priorities'),
+    ('signal_type', 'Тип сигнала', 'signal_types'),
+    ('has_risk', 'Риски компании', 'risk_presence'),
 )
 
 
@@ -232,6 +246,12 @@ def filter_panel(options, page='feed'):
                            placeholder='Название компании или ИНН', label_visibility='collapsed',
                            max_chars=200, on_change=apply_search).strip()
     filters = {'search': search} if search else {}
+    rule_labels = dict(item.split('|', 1) for item in options.get('rule_labels', []) if '|' in item)
+    labels = {'high': 'Высокий', 'medium': 'Средний', 'low': 'Низкий', 'product': 'Коммерческая возможность',
+              'risk': 'Риск', 'procurement': 'Закупки', 'business': 'Развитие бизнеса', 'production': 'Производство',
+              'commerce': 'Торговля', 'finance': 'Финансы', 'foreign_trade': 'ВЭД', 'support': 'Поддержка',
+              'employment': 'Персонал', 'true': 'Есть риск-сигналы', 'false': 'Нет выявленных риск-сигналов'}
+    display = lambda value: rule_labels.get(value, labels.get(value, label(value)))
     choices = {}
     for field, _, options_key in FILTER_FIELDS:
         values = list(options.get(options_key) or [])
@@ -250,7 +270,7 @@ def filter_panel(options, page='feed'):
         for i, (field, title) in enumerate(items):
             value = columns[i % len(columns)].selectbox(
                 title, [None, *choices[field]], key='studio_filter_' + field,
-                format_func=lambda value: label(value) if value else 'Все',
+                format_func=lambda value: display(value) if value else 'Все',
             )
             if value:
                 filters[field] = value
@@ -286,7 +306,7 @@ def filter_panel(options, page='feed'):
     for field, title in [*fields, ('date_from', 'С'), ('date_to', 'По')]:
         value = applied.get(field)
         if value:
-            text = value.strftime('%d.%m.%Y') if field in ('date_from', 'date_to') else label(value)
+            text = value.strftime('%d.%m.%Y') if field in ('date_from', 'date_to') else display(value)
             conditions.append(f'<li>{title} · {escape(str(text))}</li>')
     if conditions:
         st.html('<ul class="workspace-active-filters" aria-label="Применённые условия">'
@@ -365,10 +385,32 @@ def details(row):
 
     for trigger in row['triggers']:
         is_risk = trigger.get('type') == 'risk'
-        heading = 'Риск-сигнал' if is_risk else 'Что обсудить с компанией'
+        heading = 'Риск-сигнал' if is_risk else 'Предложение приостановлено — проверка риска' if trigger.get('blocked') else 'Что обсудить с компанией'
+        if situations := trigger.get('situations'):
+            st.caption(' · '.join(situations))
+        if category := trigger.get('category'):
+            st.caption('Категория: ' + category)
+        if trigger.get('priority'):
+            st.caption('Приоритет: ' + {'high': 'высокий', 'medium': 'средний', 'low': 'низкий'}.get(trigger['priority'], trigger['priority']))
         product = escape(trigger.get('product') or ('Сигнал риска' if is_risk else 'Банковский продукт'))
         st.html(f'<section class="event-offer"><small>{heading}</small>'
                 f'<h4>{product}</h4><p>{escape(trigger["reason"])}</p></section>')
+        for check in trigger.get('checks', []):
+            st.caption(check)
+        for extra in trigger.get('additional', []):
+            st.write(('Приостановлено: ' if extra.get('blocked') else 'Дополнительно: ') + extra['product'])
+            st.caption(extra['reason'])
+            for check in extra.get('checks', []):
+                st.caption(check)
+    if row.get('risk_review'):
+        st.warning('Риск-сигналы компании: ' + '; '.join(row['risk_review']))
+    if changes := row.get('attributes', {}).get('changes_pct'):
+        metrics = {'revenue': 'Выручка', 'profit': 'Чистая прибыль', 'receivables': 'Дебиторская задолженность',
+                   'inventory': 'Запасы', 'raw_material_cost': 'Расходы на сырьё'}
+        for metric, change in changes.items():
+            st.caption(f'{metrics.get(metric, metric)}: {change:+.1f}% к предыдущему сопоставимому периоду')
+    if row.get('identification') == 'matched':
+        st.caption('Идентификация: ИНН сверён с реестром МСП. Достоверность: подтверждающая цитата и сверка, не вероятность.')
     if any(trigger.get('type') == 'product' for trigger in row['triggers']):
         st.caption('Потребность в финансировании следует уточнить у компании.')
     if reason:
@@ -427,7 +469,9 @@ def analytics(rows):
         ('Записи в ленте', len(rows)),
         ('Подтверждённые события', sum(row['status'] == 'ok' for row in rows)),
         ('Компании с ИНН', len({row['inn'] for row in rows if row.get('inn')})),
-        ('Карточки с рекомендацией', sum(bool(row['triggers']) for row in rows)),
+        ('Карточки с рекомендацией', sum(any(t.get('type') != 'risk' and not p.get('blocked')
+                                             for t in row['triggers'] for p in (t, *t.get('additional', [])))
+                                         for row in rows)),
     ]
     with st.container(key='studio_metrics'):
         st.html('<dl class="workspace-metrics">' + ''.join(
@@ -449,7 +493,8 @@ def analytics(rows):
         covered = 0
         for row in rows:
             if group == 'product':
-                values = {t['product'] for t in row['triggers'] if t.get('product')}
+                values = {p['product'] for t in row['triggers'] for p in (t, *t.get('additional', []))
+                          if p.get('product') and not p.get('blocked') and t.get('type') != 'risk'}
             elif group == 'event_type':
                 values = [label(row.get('event_type'))]
             elif group == 'status':

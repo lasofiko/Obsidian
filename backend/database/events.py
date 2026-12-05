@@ -11,11 +11,13 @@ _COURT_KEY = re.compile(
 
 
 def list_events():
+    from backend.repositories.risk_context import enrich_events
+
     with engine.begin() as connection:
         rows = connection.exec_driver_sql(
             "SELECT payload FROM events ORDER BY created_at DESC, event_id"
         ).fetchall()
-    return [row[0] for row in rows]
+        return enrich_events(connection, [row[0] for row in rows])
 
 
 def list_candidates():
@@ -38,12 +40,18 @@ def list_candidates():
 
 
 def list_notifications(after):
+    from backend.repositories.risk_context import enrich_events
+
     with engine.begin() as conn:
         rows = conn.exec_driver_sql(
             "SELECT id, event_id, revision, kind, payload FROM notifications "
             "WHERE id > %s ORDER BY id LIMIT 100", (after,)
         ).fetchall()
-    return [dict(id=i, event_id=e, revision=r, kind=k, payload=p) for i, e, r, k, p in rows]
+        snapshots = [p for _, _, _, _, p in rows if p.get("inn") and p.get("triggers")]
+        enriched = iter(enrich_events(conn, snapshots))
+        return [dict(id=i, event_id=e, revision=r, kind=k,
+                     payload=next(enriched) if p.get("inn") and p.get("triggers") else p)
+                for i, e, r, k, p in rows]
 
 
 def active_cancellation_target(purchase_number, published_at):

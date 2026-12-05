@@ -82,6 +82,10 @@ def _show_companies(program):
             st.caption(f"ИНН {company.inn} · {company.region} · Основной ОКВЭД {company.main_okved}")
             st.caption(f"Снимок реестра от {company.registry_as_of:%d.%m.%Y}")
             st.text(company.reason)
+            if company.risk_review:
+                st.warning("Риск-сигналы: " + "; ".join(company.risk_review))
+            if company.credit_blocked:
+                st.caption("Автоматическое кредитное предложение приостановлено до проверки.")
             if company.checks:
                 with st.expander("Что ещё проверить"):
                     for check in company.checks:

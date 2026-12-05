@@ -96,3 +96,10 @@ class Trigger(BaseModel):
     rule_id: Text
     reason: Text
     formed_at: AwareDatetime
+    situation: Text | None = None
+    category: Text | None = None
+    priority: Literal["high", "medium", "low"] = "medium"
+    matched_rule_ids: list[str] = Field(default_factory=list)
+    additional: list[dict[str, JsonValue]] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)
+    blocked: bool = False

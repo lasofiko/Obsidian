@@ -77,6 +77,8 @@ class SectorCompany(BaseModel):
     registry_as_of: date
     reason: Text
     checks: list[str]
+    risk_review: list[str] = Field(default_factory=list)
+    credit_blocked: bool = False
 
 
 class Notification(BaseModel):

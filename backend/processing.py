@@ -74,7 +74,7 @@ def store_candidate(key, record, result, rules):
         result = dict(status=status, reason=reason, event_key=result.event_key,
                       revision=result.revision, inn=result.inn, event_type=result.event_type,
                       company_name=result.company_name, description=result.description, evidence=quote,
-                      event_date=result.event_date, evidence_items=items)
+                      event_date=result.event_date, evidence_items=items, attributes=result.attributes)
     candidate = Candidate.model_validate(result)
     doc = legacy_document(record)
     if not candidate.evidence_matches(doc):
@@ -118,6 +118,8 @@ def _sources(override):
     from collectors.tenders import collect_documents
 
     yield collect_documents
+    from backend.signal_inputs import configured_inputs
+    yield from configured_inputs()
     if os.getenv("SECTOR_RADAR_ENABLED", "1") == "1":
         from collectors.support_programs import collect_support_programs
 
@@ -143,6 +145,8 @@ def _run(collect, extract):
                         errors.append(f"Некорректный исходный документ: {exc.error_count()} ошибок валидации")
             except (ImportError, OSError) as exc:
                 errors.append(str(exc))
+            except ValueError:
+                errors.append("Некорректный архив входных событий; проверьте формат и связь с источником")
         rules = load_rules()
         default_extract = registered_extractor_for_pass() if extract is None else None
         for key, record in _pending():
@@ -155,7 +159,11 @@ def _run(collect, extract):
                         store_candidate(key, record, Candidate(status="unverified", reason=str(exc)), rules)
                     processed += 1
                     continue
-                result = default_extract(legacy_document(record)) if default_extract else extract(key, record)
+                if default_extract and record.metadata.get("document_type") in {"news_event", "structured_signal"}:
+                    from backend.signal_inputs import extract_signal
+                    result = extract_signal(record)
+                else:
+                    result = default_extract(legacy_document(record)) if default_extract else extract(key, record)
                 new_publications, new_processed = store_candidate(key, record, result, rules)
                 published += new_publications
                 processed += new_processed
