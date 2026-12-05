@@ -34,15 +34,16 @@ def extract_candidate(
     if facts.outcome == "uncertain":
         return Candidate(status="unverified", reason="Результат закупки нельзя определить однозначно")
 
-    revision, error = validate_protocol(document.text, facts)
-    if error:
-        return Candidate(status="unverified", reason=error)
+    validation = validate_protocol(document.text, facts)
+    if validation.error:
+        return Candidate(status="unverified", reason=validation.error)
 
     key = tender_event_key(facts.purchase_number, facts.lot)
-    if facts.outcome == "cancelled":
+    revision = validation.revision
+    if validation.cancellation:
         return Candidate(
             status="cancelled", reason="В документе подтверждена отмена итогов",
-            event_key=key, revision=revision, evidence=facts.evidence,
+            event_key=key, revision=revision, evidence=validation.cancellation,
         )
 
     if registry is None and lookup_company is None:

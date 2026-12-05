@@ -1,6 +1,7 @@
 """Проверка доказательств в исходном протоколе ЕИС."""
 
 import re
+from dataclasses import dataclass
 from datetime import date
 
 from ml.classifier import TenderFacts
@@ -38,6 +39,22 @@ LOT_MENTION = re.compile(r"\bлот(?:а|у)?\s*(?:no\.?\s*)?(?=\d|[a-zа-я]+\s
 UNNUMBERED_LOT = re.compile(r"\bпо\s+лоту\s*:\s*[«\"]", re.I)
 OTHER_LOTS = re.compile(r"\bлот(?:ы|ам|ах|ов)\b")
 DECISION_DATE = re.compile(r"\b(?:протокол\w*|подведени[ея]\s+итогов|решени[ея])\b")
+RESULT_REFERENCE = re.compile(r"\b(?:итог|результат|решени|протокол|закупк)\w*")
+PURCHASE_REFERENCE = re.compile(
+    r"\b(?:закупк\w*|извещени\w*)\s*(?:в\s+)?(?:еис\s*)?(?:no\.?\s*)?([0-9]{19}|[0-9]{11})(?!\d)"
+)
+LOT_REFERENCE = re.compile(
+    r"\bлот(?:а|у|е|ом)?\s*(?:no\.?\s*(\w+(?:[./-]\w+)*)|(\d\w*(?:[./-]\w+)*))"
+)
+DECISION_BREAK = re.compile(r"(?<=[.!?;])\s+|\n[ \t]*\n")
+CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предлага\w*|планиру\w*)\b")
+
+
+@dataclass(frozen=True)
+class ProtocolValidation:
+    revision: int = 1
+    error: str | None = None
+    cancellation: str | None = None
 
 
 def company_is_named(company: str, quote: str) -> bool:
@@ -107,46 +124,103 @@ def rad_single_lot(scope: str) -> bool:
     )
 
 
-def validate_protocol(text: str, facts: TenderFacts) -> tuple[int, str | None]:
-    """Возвращает ревизию и причину отказа, если доказательств недостаточно."""
+def _is_cancellation(decision: str) -> bool:
+    return bool(
+        CANCELLATION.search(decision) and RESULT_REFERENCE.search(decision)
+        and not NEGATED.search(decision) and not CONDITIONAL_CANCELLATION.search(decision)
+    )
+
+
+def _revisions(text: str) -> set[int]:
+    return {int(value) for value in REVISION.findall(text)}
+
+
+def _lot_references(text: str) -> set[str]:
+    return {marked or number for marked, number in LOT_REFERENCE.findall(text)}
+
+
+def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[str | None, set[int], bool]:
+    """Сохраняет область последнего решения и ревизии в этой области."""
+    purchases, lots = {purchase}, {lot}
+    earlier = normalize_lot(before)
+    purchase_is_unambiguous = not (set(PURCHASE_REFERENCE.findall(earlier)) - {purchase})
+    lot_is_unambiguous = not (_lot_references(earlier) - {lot})
+    revisions: set[int] = set()
+    cancellation = None
+    cancellation_revisions: set[int] = set()
+    saw_cancellation = False
+    for fragment in DECISION_BREAK.split(tail):
+        decision = normalize_lot(fragment)
+        purchase_refs = set(PURCHASE_REFERENCE.findall(decision))
+        lot_refs = _lot_references(decision)
+        if purchase_refs and purchase_refs != purchases:
+            purchases, lots, revisions = purchase_refs, set(), set()
+        if purchase_refs:
+            purchase_is_unambiguous = True
+        if lot_refs and lot_refs != lots:
+            lots, revisions = lot_refs, set()
+        if lot_refs:
+            lot_is_unambiguous = True
+        revisions.update(_revisions(fragment))
+
+        if not CANCELLATION.search(decision) or not RESULT_REFERENCE.search(decision):
+            continue
+        saw_cancellation = True
+        if not _is_cancellation(decision) or purchase not in purchases or lot not in lots:
+            continue
+        # Убираем отдельную строку ревизии только перед цитатой решения.
+        if header := REVISION.match(fragment):
+            fragment = fragment[header.end():]
+        cancellation = fragment.strip()
+        if (
+            purchases == {purchase} and lots == {lot}
+            and purchase_is_unambiguous and lot_is_unambiguous and not OTHER_LOTS.search(decision)
+        ):
+            cancellation_revisions = revisions
+        else:
+            cancellation_revisions = set()
+    return cancellation, cancellation_revisions, saw_cancellation
+
+
+def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
+    """Проверяет исходное решение и его отмену в следующей части протокола."""
     scope = facts.scope_evidence
     evidence = facts.evidence
     if not (scope and evidence and scope in text and evidence in text):
-        return 1, "Цитата о закупке или решение отсутствует в исходном тексте"
+        return ProtocolValidation(error="Цитата о закупке или решение отсутствует в исходном тексте")
     if not facts.purchase_number or not facts.lot:
-        return 1, "Не определены номер закупки и лот"
+        return ProtocolValidation(error="Не определены номер закупки и лот")
 
     if not re.search(rf"(?<!\d){facts.purchase_number}(?!\d)", scope):
-        return 1, "Цитата не подтверждает номер закупки"
-    lot = re.escape(normalize_lot(facts.lot))
-    lot_pattern = re.compile(rf"\bлот(?:а|у)?\s*(?:no\.?\s*)?{lot}(?![\w/-]|\.\w)")
+        return ProtocolValidation(error="Цитата не подтверждает номер закупки")
+    lot = normalize_lot(facts.lot)
+    lot_pattern = re.compile(rf"\bлот(?:а|у|е|ом)?\s*(?:no\.?\s*)?{re.escape(lot)}(?![\w/-]|\.\w)")
     numbered_lot = lot_pattern.search(normalize_lot(scope))
     if not numbered_lot and not (lot == "1" and rad_single_lot(scope)):
-        return 1, "Цитата не подтверждает номер лота"
+        return ProtocolValidation(error="Цитата не подтверждает номер лота")
     decision = normalize_lot(evidence)
+    decision_purchases = set(PURCHASE_REFERENCE.findall(decision))
+    if decision_purchases and decision_purchases != {facts.purchase_number}:
+        return ProtocolValidation(error="Цитата итогового решения ссылается на другую закупку")
     if LOT_MENTION.search(decision) and not lot_pattern.search(decision):
-        return 1, "Цитата итогового решения ссылается на другой лот"
+        return ProtocolValidation(error="Цитата итогового решения ссылается на другой лот")
 
-    versions = {int(value) for value in REVISION.findall(text)}
-    revision = next(iter(versions), 1)
-    if len(versions) > 1 or facts.revision not in (None, revision):
-        return 1, "Ревизия не подтверждена однозначно в исходном документе"
     if facts.event_date:
         proof = facts.date_evidence or scope
         if proof not in text or not DECISION_DATE.search(normalize_text(proof)) or not date_is_named(facts.event_date, proof):
-            return 1, "Цитата не подтверждает дату результата закупки"
+            return ProtocolValidation(error="Цитата не подтверждает дату результата закупки")
 
     if facts.outcome == "cancelled":
-        if revision == 1 or not CANCELLATION.search(decision) or NEGATED.search(decision):
-            return 1, "Отмена итогов или её ревизия не подтверждены"
-        if not re.search(r"итог|результат|решени|протокол|закупк", decision):
-            return 1, "Цитата не связывает отмену с итогами закупки"
-        return revision, None
+        versions = _revisions(text)
+        revision = next(iter(versions), 1)
+        if len(versions) != 1 or revision == 1 or facts.revision not in (None, revision) or not _is_cancellation(decision):
+            return ProtocolValidation(error="Отмена итогов или её ревизия не подтверждены")
+        return ProtocolValidation(revision=revision, cancellation=evidence)
 
     if not CONSTRUCTION.search(scope.casefold()):
-        return 1, "Предмет закупки не подтверждён как строительные работы"
+        return ProtocolValidation(error="Предмет закупки не подтверждён как строительные работы")
     if not WINNER.search(decision) or NEGATED.search(decision) or CANCELLATION.search(decision):
-        return 1, "Цитата не подтверждает решение о победителе"
+        return ProtocolValidation(error="Цитата не подтверждает решение о победителе")
     rad_identity = facts.identity_evidence and RAD_COMPANY_AND_INN.fullmatch(facts.identity_evidence)
     if rad_identity and evidence.endswith(facts.identity_evidence):
         prefix = evidence[:-len(facts.identity_evidence)]
@@ -157,6 +231,19 @@ def validate_protocol(text: str, facts: TenderFacts) -> tuple[int, str | None]:
     else:
         named = bool(facts.company_name) and company_is_named(facts.company_name, evidence)
     if not named:
-        return 1, "Решение не подтверждает название указанного победителя"
+        return ProtocolValidation(error="Решение не подтверждает название указанного победителя")
 
-    return revision, validate_identity(text, facts)
+    evidence_end = text.index(evidence) + len(evidence)
+    before, tail = text[:evidence_end], text[evidence_end:]
+    cancellation, later_versions, saw_cancellation = _later_decisions(before, tail, facts.purchase_number, lot)
+    prior_versions = _revisions(before if saw_cancellation else text)
+    revision = next(iter(prior_versions), 1)
+    if cancellation:
+        later_revision = next(iter(later_versions), 1)
+        if len(prior_versions) > 1 or len(later_versions) != 1 or later_revision <= revision:
+            return ProtocolValidation(error="Победа противоречит позднейшей отмене итогов, более высокая ревизия не подтверждена")
+        return ProtocolValidation(revision=later_revision, cancellation=cancellation)
+    if len(prior_versions) > 1 or facts.revision not in (None, revision):
+        return ProtocolValidation(error="Ревизия не подтверждена однозначно в исходном документе")
+
+    return ProtocolValidation(revision=revision, error=validate_identity(text, facts))

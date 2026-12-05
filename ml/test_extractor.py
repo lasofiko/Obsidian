@@ -201,6 +201,64 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(confirmed.revision, 2)
         self.assertEqual(invented.status, "unverified")
 
+    def test_winner_is_not_verified_when_the_model_misses_later_unversioned_cancellation(self):
+        quote = "Позднейшим решением комиссии итоги закупки отменены."
+        result = extract_candidate(
+            document(f"{TEXT}\n{quote}"), classify=lambda _: facts(), lookup_company=self.lookup,
+        )
+        self.assertEqual(result.status, "unverified")
+        self.assertIn("позднейшей отмене", result.reason)
+        self.lookup.assert_not_called()
+
+    def test_later_cancellation_with_a_higher_revision_replaces_the_model_winner(self):
+        quote = f"Позднейшим решением комиссии итоги закупки №{PURCHASE} по лоту №4 отменены."
+        examples = ((f"Редакция №2\n{quote}", 1), (f"{quote}\nРедакция №2", 2))
+        for later_section, model_revision in examples:
+            with self.subTest(later_section=later_section, model_revision=model_revision):
+                result = extract_candidate(
+                    document(f"Редакция №1\n{TEXT}\n{later_section}"),
+                    classify=lambda _: facts(revision=model_revision), lookup_company=self.lookup,
+                )
+                self.assertEqual((result.status, result.event_key, result.revision, result.evidence),
+                                 ("cancelled", f"eis:{PURCHASE}:4", 2, quote))
+        self.lookup.assert_not_called()
+
+    def test_other_lot_other_purchase_and_negated_cancellation_preserve_winner(self):
+        alternatives = (
+            "Позднейшим решением комиссии итоги закупки по лоту №5 отменены.",
+            "Лот №5.\nПозднейшим решением комиссии итоги закупки отменены.",
+            "Позднейшим решением комиссии итоги закупки №32400000002 по лоту №4 отменены.",
+            "Позднейшим решением комиссии итоги закупки по лоту №4 не отменены.",
+        )
+        for quote in alternatives:
+            with self.subTest(quote=quote):
+                result = extract_candidate(
+                    document(f"Редакция №1\n{TEXT}\nРедакция №2\n{quote}"),
+                    classify=lambda _: facts(revision=1), lookup_company=self.lookup,
+                )
+                self.assertEqual((result.status, result.revision, result.evidence), ("verified", 1, WINNER))
+
+    def test_later_cancellation_requires_an_unambiguous_increase_in_revision(self):
+        quote = "Позднейшим решением комиссии итоги закупки по лоту №4 отменены."
+        for revisions in ("Редакция №2", "Редакция №3\nРедакция №4"):
+            with self.subTest(revisions=revisions):
+                result = extract_candidate(
+                    document(f"Редакция №2\n{TEXT}\n{revisions}\n{quote}"),
+                    classify=lambda _: facts(revision=2), lookup_company=self.lookup,
+                )
+                self.assertEqual(result.status, "unverified")
+                self.assertIn("ревизия не подтверждена", result.reason)
+        self.lookup.assert_not_called()
+
+    def test_implicit_cancellation_with_multiple_lots_cannot_revoke_a_specific_result(self):
+        quote = "Позднейшим решением комиссии итоги закупки отменены."
+        result = extract_candidate(
+            document(f"Лот №5: поставка материалов.\n{TEXT}\nРедакция №2\n{quote}"),
+            classify=lambda _: facts(), lookup_company=self.lookup,
+        )
+        self.assertEqual(result.status, "unverified")
+        self.lookup.assert_not_called()
+
     @patch("ml.llm_adapter._read_gateway_file", return_value={})
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": ""}, clear=True)
     def test_missing_api_key_produces_diagnostic(self, _read_gateway):
@@ -277,6 +335,23 @@ class RadProtocolTest(unittest.TestCase):
         result = extract_candidate(self.rad_document(text), lookup_company=lookup)
         self.assertEqual(result.status, "unverified")
         lookup.assert_not_called()
+
+    @patch("ml.extractor.classify_protocol")
+    def test_rad_uses_the_same_cancellation_check(self, classify):
+        lookup = Mock(return_value=COMPANY)
+        cases = (
+            ("Позднейшим решением комиссии итоги закупки отменены.", "cancelled"),
+            ("Позднейшим решением комиссии итоги закупки не отменены.", "verified"),
+            ("Позднейшим решением комиссии итоги закупки по лоту №2 отменены.", "verified"),
+        )
+        for quote, expected in cases:
+            with self.subTest(quote=quote):
+                doc = self.rad_document(f"{RAD_TEXT}\nРедакция №2\n{quote}")
+                result = extract_candidate(doc, lookup_company=lookup)
+                self.assertEqual((result.status, result.event_key), (expected, f"eis:{PURCHASE}:1"))
+                if expected == "cancelled":
+                    self.assertEqual((result.revision, result.evidence), (2, quote))
+        classify.assert_not_called()
 
 
 if __name__ == "__main__":
