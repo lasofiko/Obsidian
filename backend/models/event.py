@@ -2,7 +2,7 @@ from typing import Literal, Optional
 from datetime import date
 
 from pydantic import BaseModel, Field, HttpUrl
-from shared.contracts import Evidence
+from shared.contracts import EvidenceItem
 
 
 class Source(BaseModel):
@@ -33,4 +33,4 @@ class SelectionEvent(Event):
     category: str | None = None
     okved: str | None = None
     event_date: date | None = None
-    evidence: list[Evidence] = Field(default_factory=list)
+    evidence: list[EvidenceItem] = Field(default_factory=list)

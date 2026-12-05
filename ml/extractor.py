@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 
 from backend.models.contracts import Candidate, RawDocument
 from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
+from ml.court_act import extract_court_act
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
 from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
 from ml.rad_protocol import (
@@ -11,6 +12,8 @@ from ml.rad_protocol import (
 )
 from ml.registry import FnsRegistry
 from ml.validator import CancellationTarget, validate_protocol, validate_separate_cancellation, winner_registry_name
+from ml.yantar_protocol import extract_yantar_protocol
+from shared.contracts import LocatedEvidence
 
 
 def extract_candidate(
@@ -23,8 +26,17 @@ def extract_candidate(
     cancellation_target: CancellationTarget | None = None,
     raise_on_dependency_error: bool = False,
 ) -> Candidate:
-    """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
-    protocol = getattr(document, "metadata", {}).get("protocol")
+    """Обрабатывает документ, используя локальный снимок МСП по умолчанию."""
+    metadata = getattr(document, "metadata", {})
+    if metadata.get("document_type") == "court_act":
+        if registry is None and lookup_company is None:
+            registry = FnsRegistry()
+        return extract_court_act(document, registry=registry, lookup=lookup_company,
+                                 raise_on_dependency_error=raise_on_dependency_error)
+    archive = metadata.get("archive")
+    if ("card" in metadata or "notice" in metadata) and isinstance(archive, dict) and archive.get("format") == "html":
+        return Candidate(status="unverified", reason="Карточка закупки не заменяет оригинал итогового протокола")
+    protocol = metadata.get("protocol")
     source_lot = None
     try:
         if protocol is not None and not isinstance(protocol, dict):
@@ -42,6 +54,11 @@ def extract_candidate(
             facts = extract_rad_protocol(document.text, protocol=protocol)
             if facts and facts.outcome == "won":
                 source_lot = rad_source_lot(protocol, facts.purchase_number, facts.inn)
+        elif (document.source.url.scheme == "https"
+              and document.source.url.host in {"rosseti-yantar.ru", "www.rosseti-yantar.ru"}
+              and protocol.get("representation") in (None, "pdf")
+              and (document.source.url.path or "").casefold().endswith(".pdf")):
+            facts = extract_yantar_protocol(document.text)
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
         if protocol and facts.outcome in ("won", "cancelled"):
@@ -68,6 +85,10 @@ def extract_candidate(
         return Candidate(
             status="cancelled", reason="В документе подтверждена отмена итогов",
             event_key=key, revision=revision, evidence=validation.cancellation,
+            evidence_items=[LocatedEvidence.from_text(
+                "cancellation", validation.cancellation, document.source.url, document.text,
+                start=validation.cancellation_start,
+            )],
         )
 
     if registry is None and lookup_company is None:
@@ -93,6 +114,9 @@ def extract_candidate(
             event_key=key, revision=revision, event_type=EVENT_TYPE, inn=company.inn,
             company_name=company.name, evidence=facts.evidence,
         )
+    quotes = [("decision", facts.evidence), ("identity", facts.identity_evidence), ("scope", facts.scope_evidence)]
+    if facts.event_date:
+        quotes.append(("date", facts.date_evidence or facts.scope_evidence))
     return Candidate(
         status="verified", reason="Победитель подтверждён протоколом, ИНН найден в локальном реестре МСП",
         event_key=key, revision=revision, event_type=EVENT_TYPE,
@@ -100,6 +124,8 @@ def extract_candidate(
         description=f"Победитель строительной закупки № {facts.purchase_number}, лот {facts.lot} — {company.name}.",
         event_date=facts.event_date,
         evidence=facts.evidence,
+        evidence_items=[LocatedEvidence.from_text(kind, quote, document.source.url, document.text)
+                        for kind, quote in quotes if quote],
     )
 
 
@@ -119,7 +145,11 @@ def _extract_separate_cancellation(
     if validation.error:
         return Candidate(status="unverified", reason=validation.error)
     return Candidate(
-        status="cancelled", reason="Подтверждена отмена опубликованного решения по лоту",
+        status="cancelled", reason="Подтверждена отмена итогового решения по лоту",
         event_key=tender_event_key(target.purchase_number, target.lot),
         revision=validation.revision, evidence=validation.cancellation,
+        evidence_items=[LocatedEvidence.from_text(
+            "cancellation", validation.cancellation, document.source.url, document.text,
+            start=validation.cancellation_start,
+        )],
     )

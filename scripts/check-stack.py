@@ -30,7 +30,7 @@ def run_checks(mode, directory):
            or k.startswith(("DOCKER_", "BUILDX_"))}
     env.update(POSTGRES_DB="factscope_test", POSTGRES_USER="factscope_test",
                POSTGRES_PASSWORD=uuid4().hex + "$literal # ' \" \\ : ? @",
-               TENDER_PROTOCOLS_FILE="/app/tender-input/empty.json",
+               TENDER_PROTOCOLS_FILE="/app/tender-input/empty.json", SECTOR_RADAR_ENABLED="0",
                TENDER_INPUT_DIR=str(directory), MSP_DATA_DIR=str(directory),
                FACTSCOPE_API_PORT="0", FACTSCOPE_UI_PORT="0")
 

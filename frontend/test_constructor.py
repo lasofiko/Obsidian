@@ -118,7 +118,7 @@ def test_api_success(monkeypatch):
             if url.endswith("/api/pipeline/status"):
                 result.json.return_value = None
                 return result
-            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith("/candidates") else [sample_event()]
+            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith(("/candidates", "/notifications")) else [sample_event()]
             return result
         get.side_effect = response
         page = AppTest.from_file("app.py")
@@ -203,21 +203,28 @@ def test_company_registry():
 
 
 def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
-    from frontend import studio
+    from frontend import notifications, studio
 
     current = [sample_event()]
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
-    monkeypatch.setattr(studio, "load_filter_options", lambda: {})
+    event_type = current[0]["event_type"]
+    monkeypatch.setattr(studio, "load_filter_options", lambda: {"event_types": [event_type]})
     monkeypatch.setattr(studio, "load_candidates", lambda: [])
     monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
+    monkeypatch.setattr(notifications, "load_notifications", lambda _after: [])
     page = AppTest.from_file("app.py")
     page.query_params["page"] = "feed"
     page.run()
     page.text_input(key="studio_filter_search").set_value("Учебная").run()
-    assert page.session_state["studio_applied_filters"] == {"search": "Учебная"}
+    page.selectbox(key="studio_filter_event_type").select(event_type).run()
+    page.button(key="studio_apply").click().run()
+    applied_filters = {"search": "Учебная", "event_type": event_type}
+    assert page.session_state["studio_applied_filters"] == applied_filters
     assert any("9900000001" in c.value for c in page.caption)
     current.clear()
     page.run()
     assert not page.exception
+    assert page.session_state["studio_applied_filters"] == applied_filters
+    assert any("Подходящих событий нет" in notice.value for notice in page.info)
     assert not any("9900000001" in c.value for c in page.caption)

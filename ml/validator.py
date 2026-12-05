@@ -1,6 +1,7 @@
 """Проверка доказательств в исходном протоколе ЕИС."""
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 
@@ -17,9 +18,12 @@ NON_WORK_SUBJECT = re.compile(
     r"(?:разработк\w*|подготовк\w*)\s+(?:проектн\w*|проектно-сметн\w*|рабоч\w*)\s+документаци\w*|"
     r"строительн\w*\s+контрол\w*|авторск\w*\s+надзор\w*)\b"
 )
-WINNER_SCOPE = r"(?:по\s+)?(?:лот\w*|закупк\w*|аукцион\w*|конкурс\w*|торг\w*)(?:\s+no\.?\s*\d[\w./-]*)?"
+WINNER_SCOPE = (
+    r"(?:по\s+)?(?:лот\w*|закупк\w*|аукцион\w*|конкурс\w*|торг\w*|запрос\w*\s+цен)"
+    r"(?:\s+(?:no\.?\s*)?\d\w*(?:[./-]\w+)*)?"
+)
 WINNER = re.compile(
-    r"\bпризна(?:ть|л\w*|н\w*)\s+победител\w*"
+    rf"\bпризна(?:ть|л\w*|н\w*)\s+победител\w*(?:\s+{WINNER_SCOPE})?"
     rf"|\bпобедителем(?:\s+{WINNER_SCOPE})?\s+призна\w*"
     rf"|\bпобедитель(?:\s+{WINNER_SCOPE})?\s*[:–—]|\bвыиграл\w*\b"
 )
@@ -48,7 +52,7 @@ NEGATED = re.compile(
 )
 REVISION = re.compile(r"(?im)^\s*(?:редакция|версия|ревизия)\s*(?:№|:)?\s*([1-9][0-9]*)\s*$")
 INN_NUMBER = r"(?P<inn>[0-9]{12}|[0-9]{10})(?!\d)"
-INN_LABEL = r"\bИНН(?:ЮЛ|ФЛ)?(?:\s*/\s*КПП)?\s*(?:№|:)?\s*"
+INN_LABEL = r"\bИНН(?:ЮЛ|ФЛ)?(?:\s*/\s*КПП)?\s*(?:№|no\.?|:)?\s*"
 INN = re.compile(INN_LABEL + INN_NUMBER, re.IGNORECASE)
 QUOTED_COMPANY = re.compile(r'\b(ооо|пао|оао|зао|ао|ип)\s*[«"„“]([^»"“”]+)[»"“”]')
 RAD_SUBJECT = re.compile(r"^способ\s+и\s+предмет\s+закупки\s*:", re.I | re.M)
@@ -74,7 +78,8 @@ PURCHASE_REFERENCE = re.compile(
     r"\b(?:закупк\w*|извещени\w*)\s*(?:в\s+)?(?:еис\s*)?(?:no\.?\s*)?([0-9]{19}|[0-9]{11})(?!\d)"
 )
 LOT_REFERENCE = re.compile(
-    r"\bлот(?:а|у|е|ом)?\s*(?:no\.?\s*(\w+(?:[./-]\w+)*)|(\d\w*(?:[./-]\w+)*))"
+    r"\bлот(?:а|у|е|ом)?\s*(?:no\.?\s*([a-zа-яё]+\s+\d\w*(?:[./-]\w+)+|\w+(?:[./-]\w+)*)"
+    r"|(\d\w*(?:[./-]\w+)*))"
 )
 DECISION_BREAK = re.compile(r"(?<=[.!?;])\s+|\n[ \t]*\n")
 CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предлага\w*|планиру\w*)\b")
@@ -92,7 +97,8 @@ NON_FINAL_WINNER_HEADING = re.compile(
 WINNER_AUTHORITY = re.compile(
     r"\b(?:(?:комиссия|заказчик|организатор)\s+(?:единогласно\s+)?"
     r"(?:решил[аи]?|постановил[аи]?|принял[аи]?\s+решение)|решено|постановлено|принято\s+решение|"
-    r"решение\s+(?:закупочной\s+)?комиссии|по\s+результатам\s+ранжировки\s+заявок)"
+    r"решение\s+(?:закупочной\s+)?комиссии|по\s+результатам\s+ранжировки\s+заявок"
+    r"|в\s+результате\s+подведения\s+итогов)"
     r"\s*[:–—-]?\s*(?:\d+[.)]\s*)?$"
 )
 CANCELLATION_CLAUSE_BREAK = re.compile(r"[,;](?!\s*(?:что|чтобы)\b)\s*")
@@ -101,6 +107,37 @@ UNQUOTED_WINNER = re.compile(
     r"(?:\s+(?!(?:в|по|на|с|за|и|инн|кпп|призна\w*|выиграл\w*)\b)\w[\w-]*)*"
 )
 WINNER_INN = re.compile(r"\s*[,(:–—-]?\s*" + INN_LABEL + INN_NUMBER, re.I)
+SCORED_PROPOSAL = re.compile(
+    r"/\s*наилучшим\s+предложение\s+участника\s+запроса\s+предложений\b"
+    r"(?:[^;.!?]|\.(?!\s)){0,950}?,"
+    r"\s*набравш\w+\s+наибольшее\s+количество\s+баллов\s*"
+    r"\([0-9]+(?:[.,][0-9]+)?\s+балл(?:а|ов)?\)\s*[-–—]\s*",
+    re.I,
+)
+POSTAL_ADDRESS = re.compile(
+    r"\s*,\s*[0-9]{6}(?:\s*,\s*(?:респ(?:ублика)?|обл(?:асть)?|край|г(?:ород)?|м(?:естечко)?|"
+    r"ул(?:ица)?|пер(?:еулок)?|просп(?:ект)?|дом|д|к(?:орпус)?|стр(?:оение)?|пом(?:ещение)?|"
+    r"оф(?:ис)?|кв(?:артира)?)\.?\s+[\w./№-]+(?:\s+[\w./№-]+){0,7}){1,8}"
+    r"(?=\s*,\s*инн\b)",
+    re.I,
+)
+UNRELATED_ADDRESS = re.compile(
+    r"\b(?:заказчик\w*|организатор\w*|участник\w*|заявител\w*|поставщик\w*|инн|кпп|огрн)\b",
+    re.I,
+)
+COMPANY_FIELDS = re.compile(
+    r"\s*[,|():–—-]*\s*(?:"
+    + INN_LABEL + INN_NUMBER + r"(?:\s*/\s*[0-9]{9}(?![0-9]))?"
+    r"|\b(?:кпп|огрн(?:ип)?)\s*[:№]?\s*[0-9]+"
+    r"|\bоквэд\s*[:№]?\s*(?P<okved>[0-9]{2}(?:\.[0-9]{1,2}){0,2})(?![0-9]|\.[0-9])"
+    r"|\bрегион(?:а|\s+регистрации)?\s*[:–—-]?\s*(?P<region>[^,;()|!?]+?)"
+    r")(?=\s*(?:$|[,;)|!?]|\.\s*$|\b(?:инн|оквэд|кпп|огрн)\b))",
+    re.I,
+)
+APPLICATION = r"(?:заявк(?:а|у|е|и|ой|ою)|(?:регистрационный\s+)?номер\s+заявки)"
+BID_NUMBER = r"(?:no\.?\s*)?(?P<bid>[0-9][\w./-]*?)(?=\s|[,;:|)!?]|\.(?![\w/.-])|$)"
+WINNING_BID = re.compile(rf"(?:участник\w*\s+(?:с\s+)?(?:{APPLICATION}\s+)?|{APPLICATION}\s+){BID_NUMBER}")
+BID_ROW = re.compile(rf"(?:[0-9]+[.)]\s+)?{APPLICATION}\s+{BID_NUMBER}\s*[:|–—-]\s*")
 
 
 @dataclass(frozen=True)
@@ -108,11 +145,12 @@ class ProtocolValidation:
     revision: int = 1
     error: str | None = None
     cancellation: str | None = None
+    cancellation_start: int | None = None
 
 
 @dataclass(frozen=True)
 class CancellationTarget:
-    """Published decision resolved by the caller independently of the raw document."""
+    """Final decision resolved by the caller independently of the cancellation."""
 
     purchase_number: str
     lot: str
@@ -147,13 +185,20 @@ def confirms_construction_works(scope: str) -> bool:
 
 
 def company_is_named(company: str, quote: str) -> bool:
+    return _company_mention(company, normalize_company(quote)) is not None
+
+
+def _company_mention(company: str, quote: str) -> re.Match | None:
     label = company_name_key(company)
-    quote = normalize_company(quote)
-    names = {company_name_key(f"{form} {name}") for form, name in QUOTED_COMPANY.findall(quote)}
+    names = list(QUOTED_COMPANY.finditer(quote))
     if names:
-        return names == {label}
-    following = r"(?=\s*(?:$|[,.;:–—)]|\b(?:инн|регион|оквэд|признан\w*|выиграл\w*|и заключить)\b))"
-    return re.search(rf"(?<!\w){re.escape(label)}{following}", quote) is not None
+        return names[0] if {_mentioned_company_key(name) for name in names} == {label} else None
+    following = r"(?=\s*(?:$|[,.;:|()–—]|\b(?:инн|регион|оквэд|признан\w*|выиграл\w*|и заключить)\b))"
+    return re.search(rf"(?<!\w){re.escape(label)}{following}", quote)
+
+
+def _mentioned_company_key(mention: re.Match) -> str:
+    return company_name_key(" ".join(mention.groups()) if mention.re == QUOTED_COMPANY else mention[0])
 
 
 def winner_registry_name(facts: TenderFacts) -> str:
@@ -174,31 +219,41 @@ def validate_identity(text: str, facts: TenderFacts) -> str | None:
     identity = facts.identity_evidence
     if not (facts.inn or facts.company_region or facts.company_okved):
         return "Для сверки победителя нужны ИНН или подтверждённые регион/ОКВЭД"
-    if not identity or identity not in text:
+    if not identity or not re.search(rf"(?<!\w){re.escape(identity)}(?!\w)", text):
         return "В исходном тексте нет точной цитаты с реквизитами победителя"
-    rad_identity = RAD_COMPANY_AND_INN.fullmatch(identity)
-    same_rad_company = rad_identity and company_name_key(rad_identity["name"]) == company_name_key(facts.company_name)
-    if not same_rad_company and not company_is_named(facts.company_name, identity):
+    quote = normalize_company(identity)
+    rad_identity = RAD_COMPANY_AND_INN.match(identity)
+    fields: dict[str, set[str]] = {"inn": set(), "region": set(), "okved": set()}
+    if rad_identity and company_name_key(rad_identity["name"]) == company_name_key(facts.company_name):
+        fields["inn"].add(rad_identity["inn"])
+        suffix = normalize_company(identity[rad_identity.end():])
+    elif mention := _company_mention(facts.company_name, quote):
+        suffix = quote[mention.end():]
+        if (address := POSTAL_ADDRESS.match(suffix)) and not UNRELATED_ADDRESS.search(address[0]):
+            suffix = suffix[address.end():]
+    else:
         return "Цитата об ИНН или других реквизитах относится к другой компании"
+
+    # Each labelled field has to follow the company name or another field in its record.
+    while field := COMPANY_FIELDS.match(suffix):
+        for label, value in field.groupdict().items():
+            if value:
+                fields[label].add(value.strip())
+        suffix = suffix[field.end():]
 
     inns = set(INN.findall(identity))
     if facts.inn:
         if not is_valid_inn(facts.inn):
             return "ИНН победителя не прошёл проверку контрольных цифр"
-        if inns != {facts.inn}:
+        if inns != {facts.inn} or fields["inn"] != {facts.inn}:
             return "ИНН в исходном тексте не привязан однозначно к победителю"
     elif inns:
         return "ИНН есть в цитате о победителе, но отсутствует в ответе модели"
 
-    quote = normalize_text(identity)
-    if facts.company_region:
-        region = re.escape(normalize_text(facts.company_region))
-        if not re.search(rf"\bрегион(?:а|\s+регистрации)?\s*[:–—-]?\s*{region}(?![\w-])", quote):
-            return "Цитата не подтверждает регион регистрации победителя"
-    if facts.company_okved:
-        okved = re.escape(facts.company_okved)
-        if not re.search(rf"\bоквэд\s*[:№]?\s*{okved}(?![0-9]|\.[0-9])", quote):
-            return "Цитата не подтверждает ОКВЭД победителя"
+    if facts.company_region and fields["region"] != {normalize_text(facts.company_region).rstrip(".")}:
+        return "Цитата не подтверждает регион регистрации победителя"
+    if facts.company_okved and fields["okved"] != {facts.company_okved}:
+        return "Цитата не подтверждает ОКВЭД победителя"
     return None
 
 
@@ -243,6 +298,14 @@ def _lot_references(text: str) -> set[str]:
     return {marked or number for marked, number in LOT_REFERENCE.findall(text)}
 
 
+def _decision_fragments(text: str) -> Iterator[tuple[int, str]]:
+    start = 0
+    for boundary in DECISION_BREAK.finditer(text):
+        yield start, text[start:boundary.start()]
+        start = boundary.end()
+    yield start, text[start:]
+
+
 def validate_separate_cancellation(text: str, target: CancellationTarget) -> ProtocolValidation:
     if not 1 <= target.published_revision < target.cancellation_revision:
         return ProtocolValidation(error="Не подтверждена более высокая ревизия отмены")
@@ -252,20 +315,21 @@ def validate_separate_cancellation(text: str, target: CancellationTarget) -> Pro
     protocol = {normalize_lot(target.protocol_number)}
     if (set(PURCHASE_REFERENCE.findall(normal)) != purchase or _lot_references(normal) != lot
             or set(TARGET_PROTOCOL.findall(normal)) != protocol or OTHER_LOTS.search(normal)):
-        return ProtocolValidation(error="Отмена не указывает однозначно на опубликованный протокол закупки и лота")
+        return ProtocolValidation(error="Отмена не указывает однозначно на итоговый протокол закупки и лота")
 
     evidence = []
-    for fragment in DECISION_BREAK.split(text):
+    for start, fragment in _decision_fragments(text):
         clause = normalize_lot(fragment)
         if (len(TARGET_PROTOCOL.findall(clause)) != 1 or set(PURCHASE_REFERENCE.findall(clause)) != purchase
                 or _lot_references(clause) != lot):
             continue
         # A request or draft may quote an operative clause without making it a decision.
-        if FINAL_CANCELLATION.fullmatch(clause) and not NON_FINAL_WINNER_HEADING.search(text[:text.index(fragment)]):
-            evidence.append(fragment.strip())
+        if FINAL_CANCELLATION.fullmatch(clause) and not NON_FINAL_WINNER_HEADING.search(text[:start]):
+            evidence.append((fragment.strip(), start + len(fragment) - len(fragment.lstrip())))
     if len(evidence) != 1:
-        return ProtocolValidation(error="Нет однозначной дословной цитаты об отмене опубликованного решения")
-    return ProtocolValidation(revision=target.cancellation_revision, cancellation=evidence[0])
+        return ProtocolValidation(error="Нет однозначной дословной цитаты об отмене итогового решения")
+    quote, start = evidence[0]
+    return ProtocolValidation(revision=target.cancellation_revision, cancellation=quote, cancellation_start=start)
 
 
 def _non_final_winner_context(decision: str, marker: re.Match) -> bool:
@@ -273,34 +337,93 @@ def _non_final_winner_context(decision: str, marker: re.Match) -> bool:
     return bool(DECISION_REQUEST.search(prefix) or NON_FINAL_WINNER.search(prefix))
 
 
-def _named_winners(decision: str) -> set[tuple[str, str | None]]:
+def _winner_references(
+    decision: str, *, company_name: str | None = None,
+) -> tuple[set[tuple[str, str | None]], set[str]]:
+    """Extract the immediate subject of the decision and any joint winner."""
     decision = normalize_company(decision)
     markers = list(WINNER.finditer(decision))
     if not markers:
-        return set()
+        return set(), set()
     companies = sorted(
         [*QUOTED_COMPANY.finditer(decision), *UNQUOTED_WINNER.finditer(decision)], key=lambda m: m.start(),
     )
     names = set()
+    bids = set()
     for index, marker in enumerate(markers):
         if _non_final_winner_context(decision, marker):
             continue
         previous = next((company for company in reversed(companies) if company.end() <= marker.start()), None)
-        if (
-            previous and marker[0].startswith(("признан", "выиграл"))
-            and not decision[previous.end():marker.start()].strip(" ,")
-        ):
-            winner = previous
+        if previous and marker[0].startswith(("признан", "выиграл")):
+            gap = decision[previous.end():marker.start()]
+            inn = WINNER_INN.match(gap)
+            if not (gap[inn.end():] if inn else gap).strip(" ,)"):
+                names.add((_mentioned_company_key(previous), inn["inn"] if inn else None))
+                continue
+        if marker[0].startswith("выиграл"):
+            continue
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(decision)
+        subject = decision[marker.end():end].lstrip(" ,:–—-")
+        if scored := SCORED_PROPOSAL.match(subject):
+            subject = subject[scored.end():]
+        if bid := WINNING_BID.match(subject):
+            bids.add(bid["bid"])
+            following = subject[bid.end():]
         else:
-            end = markers[index + 1].start() if index + 1 < len(markers) else len(decision)
-            winner = next((company for company in companies if marker.end() <= company.start() < end), None)
-        if winner:
-            inn = WINNER_INN.match(decision, winner.end())
-            names.add((company_name_key(winner[0]), inn["inn"] if inn else None))
-    return names
+            winner = QUOTED_COMPANY.match(subject) or UNQUOTED_WINNER.match(subject)
+            if not winner and company_name:
+                mention = _company_mention(company_name, subject)
+                if mention and mention.start() == 0:
+                    winner = mention
+            if not winner:
+                continue
+            inn = WINNER_INN.match(subject, winner.end())
+            names.add((_mentioned_company_key(winner), inn["inn"] if inn else None))
+            following = subject[inn.end() if inn else winner.end():]
+        if conjunction := re.match(r"[\s,)]*и\s+", following):
+            extra = following[conjunction.end():]
+            if another := QUOTED_COMPANY.match(extra) or UNQUOTED_WINNER.match(extra):
+                names.add((_mentioned_company_key(another), None))
+            elif other_bid := WINNING_BID.match(extra):
+                bids.add(other_bid["bid"])
+    return names, bids
 
 
-def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str) -> bool:
+def _linked_bid(text: str, facts: TenderFacts) -> str | None:
+    identity = normalize_company(facts.identity_evidence or "")
+    row_reference = BID_ROW.match(identity)
+    if not row_reference:
+        return None
+    mention = _company_mention(facts.company_name, identity[row_reference.end():])
+    if not mention or mention.start() != 0:
+        return None
+    bid = row_reference["bid"]
+    matching_rows = set()
+    for line in re.finditer(r"[^\r\n]+", text):
+        row = normalize_company(line[0])
+        if not (reference := BID_ROW.match(row)) or reference["bid"] != bid:
+            continue
+        preceding = normalize_lot(text[:line.start()])
+        nearby_lots = LOT_REFERENCE.findall(preceding)[-1:]
+        nearby_purchases = PURCHASE_REFERENCE.findall(preceding)[-1:]
+        if nearby_lots and (nearby_lots[0][0] or nearby_lots[0][1]) != normalize_lot(facts.lot):
+            continue
+        if nearby_purchases and nearby_purchases != [facts.purchase_number]:
+            continue
+        matching_rows.add(row)
+        if len(matching_rows) > 1:
+            return None
+    if not matching_rows:
+        return None
+    row = matching_rows.pop()
+    if not row.startswith(identity) or not _company_mention(facts.company_name, row):
+        return None
+    if set(INN.findall(row)) - {facts.inn}:
+        return None
+    return bid
+
+
+def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str, linked_bid: str | None) -> bool:
     expected = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
     purchases, lots = {facts.purchase_number}, {lot}
     for fragment in DECISION_BREAK.split(text):
@@ -314,13 +437,15 @@ def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str) -> bool:
             continue
         if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision):
             continue
-        if any(name not in expected or (facts.inn and inn and inn != facts.inn)
-               for name, inn in _named_winners(decision)):
+        names, bids = _winner_references(decision)
+        if bids - {linked_bid} or any(
+            name not in expected or (facts.inn and inn and inn != facts.inn) for name, inn in names
+        ):
             return True
     return False
 
 
-def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[str | None, set[int], bool]:
+def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[tuple[str, int] | None, set[int], bool]:
     """Сохраняет область последнего решения и ревизии в этой области."""
     purchases, lots = {purchase}, {lot}
     earlier = normalize_lot(before)
@@ -331,7 +456,7 @@ def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[s
     cancellation_revisions: set[int] = set()
     saw_cancellation = False
     allow_revision_footer = False
-    for fragment in DECISION_BREAK.split(tail):
+    for start, fragment in _decision_fragments(tail):
         if not fragment.strip():
             continue
         if allow_revision_footer and (footer := REVISION.fullmatch(fragment.strip())):
@@ -358,7 +483,8 @@ def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[s
         # Убираем отдельную строку ревизии только перед цитатой решения.
         if header := REVISION.match(fragment):
             fragment = fragment[header.end():]
-        cancellation = fragment.strip()
+            start += header.end()
+        cancellation = (fragment.strip(), len(before) + start + len(fragment) - len(fragment.lstrip()))
         if (
             purchases == {purchase} and lots == {lot}
             and purchase_is_unambiguous and lot_is_unambiguous and not OTHER_LOTS.search(decision)
@@ -414,7 +540,7 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
             or not _is_cancellation(_decision_context(text, evidence), evidence=decision)
         ):
             return ProtocolValidation(error="Отмена итогов или её ревизия не подтверждены")
-        return ProtocolValidation(revision=revision, cancellation=evidence)
+        return ProtocolValidation(revision=revision, cancellation=evidence, cancellation_start=text.index(evidence))
 
     if not confirms_construction_works(scope):
         return ProtocolValidation(error="Предмет закупки не подтверждён как строительные работы")
@@ -441,16 +567,10 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
         nearby_purchases = set(PURCHASE_REFERENCE.findall(preceding)[-1:])
     if nearby_purchases and nearby_purchases != {facts.purchase_number}:
         return ProtocolValidation(error="Контекст решения указывает на другую закупку")
-    rad_identity = facts.identity_evidence and RAD_COMPANY_AND_INN.fullmatch(facts.identity_evidence)
-    if rad_identity and evidence.endswith(facts.identity_evidence):
-        prefix = evidence[:-len(facts.identity_evidence)]
-        named = (
-            company_is_named(facts.company_name, rad_identity["name"])
-            and not QUOTED_COMPANY.search(normalize_company(prefix))
-        )
-    else:
-        named = bool(facts.company_name) and company_is_named(facts.company_name, evidence)
-    if not named:
+    names, bids = _winner_references(decision, company_name=facts.company_name)
+    named = any(name == company_name_key(facts.company_name) for name, _ in names)
+    linked_bid = _linked_bid(text, facts)
+    if not named and (not linked_bid or bids != {linked_bid}):
         return ProtocolValidation(error="Решение не подтверждает название указанного победителя")
 
     evidence_end = text.index(evidence) + len(evidence)
@@ -462,8 +582,9 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
         later_revision = next(iter(later_versions), 1)
         if len(prior_versions) > 1 or len(later_versions) != 1 or later_revision <= revision:
             return ProtocolValidation(error="Победа противоречит позднейшей отмене итогов, более высокая ревизия не подтверждена")
-        return ProtocolValidation(revision=later_revision, cancellation=cancellation)
-    if _has_conflicting_winner(text, facts, lot):
+        quote, start = cancellation
+        return ProtocolValidation(revision=later_revision, cancellation=quote, cancellation_start=start)
+    if _has_conflicting_winner(text, facts, lot, linked_bid):
         return ProtocolValidation(error="В протоколе указаны разные победители одной закупки и лота")
     if marker[0].startswith("признать") and not (
         WINNER_AUTHORITY.search(context[:marker.start()]) or WINNER_AUTHORITY.search(preceding)

@@ -60,7 +60,7 @@ def run_once(*, collect=None, extract=None, save=None, rules=None):
             continue
         try:
             candidate = Candidate.model_validate(extract(document))
-            if candidate.evidence and candidate.evidence not in document.text:
+            if not candidate.evidence_matches(document):
                 candidate = Candidate(status="unverified", reason="Цитата отсутствует в документе")
         except ValidationError as exc:
             candidate = Candidate(status="unverified", reason=f"Ошибка формата кандидата: {exc}")

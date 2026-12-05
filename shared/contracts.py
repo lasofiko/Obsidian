@@ -2,10 +2,11 @@
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Inn = Annotated[str, StringConstraints(pattern=r"^(?:[0-9]{10}|[0-9]{12})$")]
+EvidenceKind = Literal["decision", "identity", "scope", "date", "cancellation"]
 
 
 class RawRecord(BaseModel):
@@ -34,8 +35,41 @@ class Company(BaseModel):
 
 
 class Evidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     source_url: HttpUrl
     quote: Text
+
+    def matches(self, source_url: HttpUrl, text: str) -> bool:
+        return self.source_url == source_url and self.quote in text
+
+
+class LocatedEvidence(Evidence):
+    kind: EvidenceKind
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def check_span(self):
+        if self.end - self.start != len(self.quote):
+            raise ValueError("Границы фрагмента должны соответствовать длине цитаты")
+        return self
+
+    @classmethod
+    def from_text(cls, kind: EvidenceKind, quote: str, source_url: HttpUrl, text: str, *, start: int | None = None):
+        quote = quote.strip()
+        if start is None:
+            start = text.index(quote)
+        end = start + len(quote)
+        if text[start:end] != quote:
+            raise ValueError("Цитата отсутствует в указанной позиции")
+        return cls(kind=kind, quote=quote, source_url=source_url, start=start, end=end)
+
+    def matches(self, source_url: HttpUrl, text: str) -> bool:
+        return self.source_url == source_url and text[self.start:self.end] == self.quote
+
+
+EvidenceItem = LocatedEvidence | Evidence
 
 
 class EventCandidate(BaseModel):
@@ -50,7 +84,7 @@ class EventCandidate(BaseModel):
     identification: Literal["matched", "ambiguous", "unknown", "sector"]
     verification: Literal["verified", "unverified", "conflicting", "cancelled"]
     reason: Text
-    evidence: list[Evidence] = Field(default_factory=list)
+    evidence: list[EvidenceItem] = Field(default_factory=list)
     attributes: dict[str, JsonValue] = Field(default_factory=dict)
 
 

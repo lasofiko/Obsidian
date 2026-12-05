@@ -5,7 +5,7 @@ from functools import partial
 
 from backend.database.events import active_cancellation_target
 from backend.repositories.ml_registry import PostgresRegistry
-from ml.classifier import ClassificationError, classify_protocol
+from ml.classifier import EVENT_TYPE, ClassificationError, classify_protocol
 from ml.extractor import extract_candidate
 from ml.llm_adapter import GatewayError, DocumentTooLong
 from ml.validator import CancellationTarget
@@ -39,21 +39,54 @@ def _classify(text):
         raise ModelUnavailable("Модель недоступна или вернула некорректный ответ. Проверьте настройки шлюза.") from exc
 
 
-def _cancellation_target(document):
+def _original_protocol(document, kind):
     protocol = getattr(document, "metadata", {}).get("protocol")
     published_at = getattr(document, "published_at", None)
-    if not isinstance(protocol, dict) or protocol.get("kind") != "cancellation" or not published_at:
+    if not isinstance(protocol, dict) or protocol.get("kind") != kind or not published_at:
         return None
     if (protocol.get("representation") not in ("pdf", "docx")
-            or document.source.url.host not in ("tender.lot-online.ru", "zakupki.gov.ru")):
+            or kind == "cancellation" and document.source.url.host not in ("tender.lot-online.ru", "zakupki.gov.ru")):
         return None
     purchase_number = protocol.get("purchase_number")
     if not isinstance(purchase_number, str) or not re.fullmatch(r"(?:[0-9]{11}|[0-9]{19})", purchase_number):
         return None
-    previous = active_cancellation_target(purchase_number, published_at)
+    return protocol
+
+
+def _cancellation_target(document):
+    protocol = _original_protocol(document, "cancellation")
+    if protocol is None:
+        return None
+    purchase_number = protocol["purchase_number"]
+    previous = active_cancellation_target(purchase_number, document.published_at)
     if previous:
         lot, protocol_number, revision = previous
         return CancellationTarget(purchase_number, lot, protocol_number, revision, revision + 1)
+    return None
+
+
+def cancellation_target_for_final(document, candidate):
+    if candidate.status != "verified" or candidate.event_type != EVENT_TYPE:
+        return None
+    protocol = _original_protocol(document, "final")
+    if protocol is None:
+        return None
+    purchase_number = protocol["purchase_number"]
+    protocol_number = protocol.get("protocol_number")
+    key_prefix = f"eis:{purchase_number}:"
+    if not isinstance(protocol_number, str) or not protocol_number.strip() or not candidate.event_key.startswith(key_prefix):
+        return None
+    lot = candidate.event_key.removeprefix(key_prefix)
+    if lot:
+        return CancellationTarget(purchase_number, lot, protocol_number, candidate.revision, candidate.revision + 1)
+    return None
+
+
+def extract_cancellation_for_final(document, target):
+    if _original_protocol(document, "cancellation") is not None:
+        candidate = extract_candidate(document, cancellation_target=target)
+        if candidate.status == "cancelled":
+            return candidate
     return None
 
 

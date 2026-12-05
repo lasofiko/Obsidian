@@ -10,18 +10,22 @@ from pathlib import Path
 
 import streamlit as st
 
+from frontend.config import EVIDENCE_LABELS
 from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_pipeline_status,
                                     load_demo_observations, load_events, load_filter_options)
+from frontend.notifications import notification_panel
+from frontend.sector_radar import show_sector_radar
 from frontend.selection_results import selection_results
 
 
 LABELS = {'construction_tender_won': 'Победа в строительном тендере',
+          'court_enforcement': 'Судебное взыскание',
           'funding_received': 'Получение финансирования', 'production_launch': 'Запуск производства',
           'vacancy_published': 'Публикация вакансии'}
 STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
-PAGES = {'feed': 'Лента', 'selection': 'Выборки', 'analytics': 'Аналитика'}
+PAGES = {'feed': 'Лента', 'selection': 'Выборки', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
 MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
 
 
@@ -42,7 +46,9 @@ def event_rows(events, observations, candidates):
         outcome = c.get('outcome')
         if outcome in {'stale', 'already_processed'}:
             continue
-        status = 'archive' if info.get('status') == 'cancelled' else 'review' if info.get('status') == 'unverified' or outcome == 'winner_conflict' else None
+        needs_review = (info.get('status') == 'unverified' or outcome == 'winner_conflict'
+                        or outcome == 'no_matching_rule' and info.get('event_type') == 'court_enforcement')
+        status = 'archive' if info.get('status') == 'cancelled' else 'review' if needs_review else None
         if not status:
             continue
         key = (c.get('document_id'), (c.get('source') or {}).get('url'), status)
@@ -50,12 +56,14 @@ def event_rows(events, observations, candidates):
             continue
         seen.add(key)
         source = c.get('source') or {}
+        proof = info.get('evidence_items') or (
+            [{'quote': info['evidence'], 'source_url': source.get('url')}] if info.get('evidence') else [])
         fingerprint = sha256(json.dumps(key, ensure_ascii=False).encode('utf-8')).hexdigest()
         rows.append({**info, 'id': f'candidate:{fingerprint}', 'status': status,
                      'company_name': info.get('company_name') or 'Компания не установлена',
                      'description': info.get('description') or info.get('reason'),
                      'sources': [source] if source.get('url') else [], 'triggers': [],
-                     'evidence': [{'quote': info['evidence'], 'source_url': source.get('url')}] if info.get('evidence') else []})
+                     'evidence': proof})
     return rows
 
 
@@ -115,7 +123,7 @@ def header(page, theme, archive_demo):
         st.session_state['studio_dark'] = dark
 
     with st.container(key='studio_top'):
-        brand, nav, end = st.columns([1, 1.5, 1], gap='small', vertical_alignment='center')
+        brand, nav, end = st.columns([1, 2.4, 1], gap='small', vertical_alignment='center')
         with brand:
             st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
         with nav:
@@ -288,12 +296,13 @@ def filter_panel(options, page='feed'):
     return filters, submit
 
 
-@st.dialog('Источник и подтверждающая цитата', width='large')
+@st.dialog('Источники и подтверждающие цитаты', width='large')
 def document_dialog(row):
     sources = {item['url']: item['name'] for item in row['sources'] if item.get('url')}
     quoted = set()
     for i, item in enumerate(row['evidence']):
         url = item.get('source_url')
+        st.caption(EVIDENCE_LABELS.get(item.get('kind'), 'Цитата из источника'))
         st.html('<blockquote class="studio-quote">' + escape(item['quote']) + '</blockquote>')
         if url:
             st.link_button(sources.get(url) or 'Открыть оригинал', url, key=f'studio_quote_link_{i}')
@@ -356,10 +365,12 @@ def details(row):
 
     for trigger in row['triggers']:
         is_risk = trigger.get('type') == 'risk'
-        heading = 'Что проверить' if is_risk else 'Что обсудить с компанией'
+        heading = 'Риск-сигнал' if is_risk else 'Что обсудить с компанией'
         product = escape(trigger.get('product') or ('Сигнал риска' if is_risk else 'Банковский продукт'))
         st.html(f'<section class="event-offer"><small>{heading}</small>'
                 f'<h4>{product}</h4><p>{escape(trigger["reason"])}</p></section>')
+    if any(trigger.get('type') == 'product' for trigger in row['triggers']):
+        st.caption('Потребность в финансировании следует уточнить у компании.')
     if reason:
         reason_label = {'review': 'Почему нужна проверка', 'archive': 'Причина отмены'}.get(status, 'Основание')
         st.html(f'<section class="event-reason"><h4>{reason_label}</h4><p>{escape(reason)}</p></section>')
@@ -513,8 +524,12 @@ def studio(archive_demo, registry_search):
         ))
         return
     header(page, theme, archive_demo)
+    notification_panel()
     with st.container(key='studio_section'):
-        show_page(page, archive_demo, registry_search)
+        if page == 'sector':
+            show_sector_radar()
+        else:
+            show_page(page, archive_demo, registry_search)
 
 
 def show_page(page, archive_demo, registry_search):

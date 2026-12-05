@@ -1,18 +1,24 @@
 """Постоянная очередь worker и ручного запуска."""
 import logging
+import os
 
 from pydantic import AwareDatetime, JsonValue, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from backend.database.events import save_result
-from backend.ml_integration import ModelDeferred, ModelRateLimited, ModelUnavailable, registered_extractor_for_pass
-from backend.models.contracts import Candidate, RawDocument
+from backend.database.events import save_queue_result
+from backend.ml_integration import (
+    ModelDeferred, ModelRateLimited, ModelUnavailable, cancellation_target_for_final,
+    extract_cancellation_for_final, registered_extractor_for_pass,
+)
+from backend.models.contracts import PRIMARY_EVIDENCE_KINDS, Candidate, RawDocument
 from backend.pipeline import build_event
-from backend.repositories.documents import pending_records, save_raw_record
+from backend.repositories.documents import later_cancellations, pending_records, save_raw_record
+from backend.repositories import sector
 from backend.repositories.registry import engine, get_company_by_inn, registry_ready
 from backend.rules import load_rules
-from shared.contracts import EventCandidate, RawRecord
+from ml.support_program import UnsupportedSupportProgram
+from shared.contracts import EventCandidate, LocatedEvidence, RawRecord
 
 logger = logging.getLogger(__name__)
 
@@ -54,21 +60,38 @@ def store_candidate(key, record, result, rules):
         reason = result.reason
         if status == "conflicting" or status == "verified" and result.identification != "matched":
             status = "unverified"
-        quote = next((e.quote for e in result.evidence
-                      if e.source_url == record.source_url and e.quote in record.text), None)
+        items = [item for item in result.evidence if item.matches(record.source_url, record.text)]
+        kind = PRIMARY_EVIDENCE_KINDS.get(status)
+        if kind and any(isinstance(item, LocatedEvidence) for item in result.evidence):
+            primary = next((item for item in items if isinstance(item, LocatedEvidence) and item.kind == kind), None)
+            if primary:
+                items = [primary, *(item for item in items if item != primary)]
+            quote = primary.quote if primary else None
+        else:
+            quote = items[0].quote if items else None
         if status != "unverified" and not quote:
             status, reason = "unverified", "Нет цитаты из исходного документа"
         result = dict(status=status, reason=reason, event_key=result.event_key,
                       revision=result.revision, inn=result.inn, event_type=result.event_type,
                       company_name=result.company_name, description=result.description, evidence=quote,
-                      event_date=result.event_date)
+                      event_date=result.event_date, evidence_items=items)
     candidate = Candidate.model_validate(result)
-    if candidate.evidence and candidate.evidence not in record.text:
+    doc = legacy_document(record)
+    if not candidate.evidence_matches(doc):
         candidate = Candidate(status="unverified", reason="Цитата отсутствует в документе")
     if candidate.status == "verified" and get_company_by_inn(candidate.inn) is None:
         candidate = Candidate(status="unverified", reason="ИНН не найден в реестре МСП")
-    doc = legacy_document(record)
-    return save_result(doc, candidate, build_event(doc, candidate, rules), key, detail)
+    if detail is not None and candidate.evidence_items:
+        detail["evidence_items"] = candidate.publication_evidence(doc.source.url)
+    cancellations = []
+    target = cancellation_target_for_final(doc, candidate)
+    if target is not None:
+        for raw_id, cancellation in later_cancellations(target.purchase_number, record.published_at):
+            cancellation_doc = legacy_document(cancellation)
+            cancellation_candidate = extract_cancellation_for_final(cancellation_doc, target)
+            if cancellation_candidate is not None:
+                cancellations.append((raw_id, cancellation_doc, cancellation_candidate))
+    return save_queue_result(doc, candidate, build_event(doc, candidate, rules), key, detail, cancellations)
 
 
 def _pending():
@@ -88,6 +111,19 @@ def process_queue(collect=None, extract=None):
         return _run(collect, extract)
 
 
+def _sources(override):
+    if override is not None:
+        yield override
+        return
+    from collectors.tenders import collect_documents
+
+    yield collect_documents
+    if os.getenv("SECTOR_RADAR_ENABLED", "1") == "1":
+        from collectors.support_programs import collect_support_programs
+
+        yield lambda: collect_support_programs(tracked_orders=sector.tracked_orders())
+
+
 def _run(collect, extract):
     with engine.begin() as conn:
         # Holding the worker lock means an unfinished earlier run lost its process.
@@ -98,23 +134,31 @@ def _run(collect, extract):
     waiting = False
     errors = []
     try:
-        try:
-            if collect is None:
-                from collectors.tenders import collect_documents as collect
-            for value in collect():
-                try:
-                    ingest(value)
-                except ValidationError as exc:
-                    errors.append(f"Некорректный исходный документ: {exc.error_count()} ошибок валидации")
-        except (ImportError, OSError) as exc:
-            errors.append(str(exc))
+        for source in _sources(collect):
+            try:
+                for value in source():
+                    try:
+                        ingest(value)
+                    except ValidationError as exc:
+                        errors.append(f"Некорректный исходный документ: {exc.error_count()} ошибок валидации")
+            except (ImportError, OSError) as exc:
+                errors.append(str(exc))
         rules = load_rules()
         default_extract = registered_extractor_for_pass() if extract is None else None
         for key, record in _pending():
             try:
+                if default_extract and record.metadata.get("document_type") == "support_program":
+                    try:
+                        sector.record_program(key, record)
+                    except UnsupportedSupportProgram as exc:
+                        sector.hold_source(record.source_url, str(exc))
+                        store_candidate(key, record, Candidate(status="unverified", reason=str(exc)), rules)
+                    processed += 1
+                    continue
                 result = default_extract(legacy_document(record)) if default_extract else extract(key, record)
-                published += store_candidate(key, record, result, rules)
-                processed += 1
+                new_publications, new_processed = store_candidate(key, record, result, rules)
+                published += new_publications
+                processed += new_processed
             except OperationalError:
                 raise
             except ModelRateLimited as exc:
@@ -130,6 +174,7 @@ def _run(collect, extract):
                 break
             except Exception as exc:
                 errors.append(f"raw_record {key}: Временная ошибка ML или сохранения ({type(exc).__name__})")
+        published += sector.refresh_programs()
     except WaitingForRegistry:
         waiting = True
     except OperationalError:

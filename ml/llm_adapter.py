@@ -6,7 +6,10 @@ import re
 import shlex
 import ssl
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html import unescape
+from math import isfinite
 from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError
@@ -22,14 +25,36 @@ class DocumentTooLong(ClassificationError):
     """The document exceeds the configured single-request input budget."""
 
 
+class GatewayUnavailable(ClassificationError):
+    """The transport failed before the gateway returned a response."""
+
+
 MAX_INPUT_CHARS = 64_000
 MAX_RESPONSE_BYTES = 256 * 1024
 
 
 class GatewayError(ClassificationError):
-    def __init__(self, status: int, detail: str):
+    def __init__(self, status: int, detail: str, *, retry_after: float | None = None):
         self.status = status
+        self.retry_after = retry_after
         super().__init__(f"API модели вернул HTTP {status}" + (f" — {detail}" if detail else ""))
+
+
+def _retry_after(error: HTTPError) -> float | None:
+    headers = error.headers or {}
+    value = next((value.strip() for name, value in headers.items() if name.lower() == "retry-after"), "")
+    if not value:
+        return None
+    if re.fullmatch(r"[0-9]+", value):
+        seconds = float(value)
+        return seconds if isfinite(seconds) else None
+    try:
+        target = parsedate_to_datetime(value)
+    except (ValueError, OverflowError):
+        return None
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=timezone.utc)
+    return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
 
 
 def _http_error_detail(error: HTTPError, api_key: str) -> str:
@@ -121,9 +146,10 @@ class ChatCompletionsAdapter:
                     raise ClassificationError("Ответ модели превышает допустимый размер")
                 content = json.loads(body)["choices"][0]["message"]["content"]
         except HTTPError as exc:
-            raise GatewayError(exc.code, _http_error_detail(exc, self.api_key)) from None
+            delay = _retry_after(exc)
+            raise GatewayError(exc.code, _http_error_detail(exc, self.api_key), retry_after=delay) from None
         except OSError:
-            raise ClassificationError("API модели временно недоступен") from None
+            raise GatewayUnavailable("API модели временно недоступен") from None
         except (KeyError, IndexError, TypeError, ValueError):
             raise ClassificationError("API модели вернул неожиданный формат ответа") from None
         if not isinstance(content, str) or not content.strip():

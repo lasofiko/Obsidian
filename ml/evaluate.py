@@ -50,15 +50,28 @@ def _mismatches(case, candidate, exact_evidence):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--fixtures", type=Path, help="Короткие выдержки development/holdout")
+    inputs.add_argument("--records", type=Path, help="Полные документы RawRecord JSONL для прогона worker")
     parser.add_argument("--case", help="Проверить один случай по case_id")
     parser.add_argument("--local-only", action="store_true", help="Проверять локальным парсером без обращения к LLM")
     parser.add_argument("--pdf", type=Path, help="Полный локальный PDF исходного документа для --case")
+    parser.add_argument("--labels", type=Path, help="Разметка сценариев для --records")
+    parser.add_argument("--registry", type=Path, help="Зафиксированный экспорт Company JSONL для --records")
     arguments = parser.parse_args()
+    if arguments.records:
+        if not arguments.labels or not arguments.registry or arguments.pdf:
+            parser.error("--records требует --labels и --registry и несовместим с --pdf")
+        from ml.evaluate_replay import evaluate_replay
+
+        return evaluate_replay(arguments.records, arguments.labels, arguments.registry,
+                               case_id=arguments.case, local_only=arguments.local_only)
+    if arguments.labels or arguments.registry:
+        parser.error("--labels и --registry требуют --records")
     if arguments.pdf and not arguments.case:
         parser.error("--pdf требует --case")
 
-    fixtures = json.loads(arguments.fixtures.read_text(encoding="utf-8"))
+    fixtures = json.loads((arguments.fixtures or DEFAULT_FIXTURES).read_text(encoding="utf-8"))
     cases = [case for case in fixtures if not arguments.case or case["case_id"] == arguments.case]
     if not cases:
         parser.error("В файле нет указанного случая")

@@ -1,19 +1,52 @@
 """Автоматический сбор новостей и вакансий с извлечением событий из новостей."""
 
 import argparse
+import logging
 import time
 from pathlib import Path
 
 from collectors import news, vacancies
 from ml import news_filter, news_parser
 from ml.entity_resolver import is_valid_inn
+from ml.llm_adapter import ClassificationError
+
+
+def _follow_news(args, collect):
+    """Keep collecting on schedule while draining ready model work between polls."""
+    collect_at = analyze_at = 0.0
+    while True:
+        collected = time.monotonic() >= collect_at
+        if collected:
+            collect()
+            collect_at = time.monotonic() + args.interval
+        if collected or time.monotonic() >= analyze_at:
+            try:
+                report = news_parser.run_news_batch(
+                    args.data_dir / "news.jsonl", args.data_dir / "news-events.jsonl",
+                    limit=args.limit or 20,
+                )
+            except (OSError, ValueError, ClassificationError) as exc:
+                logging.error("Обработчик новостей: %s", exc)
+                analyze_at = collect_at
+            else:
+                if report.has_ready:
+                    analyze_at = 0.0
+                    continue
+                analyze_at = collect_at
+                if report.retry_at is not None:
+                    retry_delay = report.retry_at - time.time()
+                    if retry_delay > 0:
+                        analyze_at = time.monotonic() + retry_delay
+        delay = min(collect_at, analyze_at) - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data/processed"))
     parser.add_argument("--source", action="append", choices=news.SOURCES, help="по умолчанию все новостные источники")
-    parser.add_argument("--interval", type=int, default=0, help="секунды между проходами, 0 — один проход")
+    parser.add_argument("--interval", type=int, default=0, help="пауза между сборами источников, 0 — один проход")
     parser.add_argument("--limit", type=int, help="предел новых статей для модели за один проход")
     parser.add_argument("--vacancy-limit", type=int, default=100, help="сколько вакансий собрать за один проход")
     parser.add_argument("--vacancy-inn", help="снимать все вакансии этого работодателя и сравнивать с предыдущим днём")
@@ -43,9 +76,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.limit is not None:
             analysis_args.extend(("--limit", str(args.limit)))
 
+    def collect():
+        return [news.main(news_args), vacancies.main(vacancy_args)]
+
     try:
+        if args.interval and not args.collect_only:
+            _follow_news(args, collect)
         while True:
-            results = [news.main(news_args), vacancies.main(vacancy_args), analysis(analysis_args)]
+            results = [*collect(), analysis(analysis_args)]
             if not args.interval:
                 return int(any(results))
             time.sleep(args.interval)

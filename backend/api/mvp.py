@@ -6,10 +6,25 @@ from backend.processing import process_queue
 from backend.repositories.registry import engine, get_company_by_inn
 from backend.repositories.selection import select_events, filter_options
 from backend.repositories.demo_observations import select_observations, observation_options
+from backend.repositories.sector import list_matches, list_programs
 from shared.contracts import Company, Trigger
 from datetime import date
 
 router = APIRouter()
+
+
+@router.get("/api/sector-programs")
+def sector_programs():
+    return list_programs()
+
+
+@router.get("/api/sector-programs/{program_id}/companies")
+def sector_companies(program_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                     inn: str | None = Query(None, pattern=r"^(?:[0-9]{10}|[0-9]{12})$")):
+    matches = list_matches(program_id, limit, offset, inn=inn)
+    if matches is None:
+        raise HTTPException(404, "Отбор отсутствует в отраслевом радаре")
+    return matches
 
 
 def _demo_materials():

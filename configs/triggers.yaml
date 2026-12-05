@@ -6,3 +6,9 @@ rules:
     type: product
     product: Кредит на исполнение контракта
     reason: Победителю могут потребоваться средства на материалы и работы до оплаты контракта.
+  - id: court_debt_review
+    event_type: court_enforcement
+    verification_status: verified
+    type: risk
+    product: Проверить финансовую нагрузку
+    reason: Первая инстанция постановила взыскать долг с компании. Проверьте дальнейшее движение дела и исполнение решения.
