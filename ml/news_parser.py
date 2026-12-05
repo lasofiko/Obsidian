@@ -223,7 +223,7 @@ def process_available(
     return failures
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=Path("data/processed/news.jsonl"))
     parser.add_argument("--output", type=Path, default=Path("data/processed/news-events.jsonl"))
@@ -231,7 +231,7 @@ def main() -> int:
     parser.add_argument("--interval", type=int, default=0, help="секунды между проходами, 0 — один проход")
     parser.add_argument("--min-score", type=int, default=2, help="порог экономического фильтра V4")
     parser.add_argument("--no-filter", action="store_true", help="передавать в модель все статьи")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if (args.input.resolve() == args.output.resolve() or (args.limit is not None and args.limit < 1)
             or args.interval < 0 or args.min_score < 1):
         parser.error("файлы входа и выхода должны различаться, limit и min-score >= 1, interval >= 0")

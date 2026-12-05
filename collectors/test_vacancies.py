@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import MagicMock
+
+import requests
 
 from collectors.vacancies import collect_vacancies, compare_snapshots, vacancy_document
 
@@ -11,6 +14,16 @@ def job(key, inn=INN):
 
 
 class VacanciesTest(unittest.TestCase):
+    def test_retries_a_transient_timeout_without_skipping_the_page(self):
+        session = MagicMock()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.json.return_value = {"status": "200", "results": {"vacancies": [job("one")]}}
+        session.get.side_effect = [requests.ReadTimeout("временно"), response]
+        documents = list(collect_vacancies(session, limit=1))
+        self.assertEqual([document.document_id for document in documents], ["trudvsem:vacancy:one"])
+        self.assertEqual(session.get.call_args_list[0], session.get.call_args_list[1])
+
     def test_returns_stable_id_and_omits_contact_fields(self):
         doc = vacancy_document(job("01"))
         self.assertEqual(doc.document_id, "trudvsem:vacancy:01")

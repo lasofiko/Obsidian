@@ -321,14 +321,14 @@ def poll_source(source, fetch, state, persist, seen, output, *, initial_pages: i
     return errors
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", action="append", choices=SOURCES, help="по умолчанию все источники")
     parser.add_argument("--output", type=Path, default=Path("data/processed/news.jsonl"))
     parser.add_argument("--initial-pages", type=int, default=1, help="число страниц при первом запуске")
     parser.add_argument("--max-pages", type=int, default=50, help="предел поиска предыдущей позиции")
     parser.add_argument("--interval", type=int, default=0, help="секунды между проходами, 0 — один проход")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not 1 <= args.initial_pages <= args.max_pages or args.interval < 0:
         parser.error("нужно 1 <= initial-pages <= max-pages и interval >= 0")
 

@@ -49,12 +49,16 @@ def vacancy_document(item: dict) -> RawDocument | None:
 
 
 def _json(session, url, params):
-    try:
-        with session.get(url, params=params, timeout=20) as response:
-            response.raise_for_status()
-            return response.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise OSError(f"Работа России: {exc}") from exc
+    for attempt in range(2):
+        try:
+            with session.get(url, params=params, timeout=(8, 20)) as response:
+                response.raise_for_status()
+                return response.json()
+        except requests.Timeout as exc:
+            if attempt == 1:
+                raise OSError(f"Работа России: {exc}") from exc
+        except (requests.RequestException, ValueError) as exc:
+            raise OSError(f"Работа России: {exc}") from exc
 
 
 def collect_vacancies(session, *, inn=None, limit=None, max_pages=100, get_json=_json):
@@ -104,14 +108,14 @@ def compare_snapshots(previous, current):
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inn")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--max-pages", type=int, default=100)
     parser.add_argument("--output", type=Path, default=Path("data/processed/vacancies.jsonl"))
     parser.add_argument("--snapshot", action="store_true", help="полный срез активных вакансий по --inn")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if (args.inn and not is_valid_inn(args.inn)) or (args.snapshot and not args.inn):
         parser.error("для среза укажи корректный --inn")
     if min(args.limit, args.max_pages) < 1:

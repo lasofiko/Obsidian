@@ -126,13 +126,13 @@ def export_selection(source, selected, report, threshold):
     return len(seen), forwarded
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=Path("data/processed/news.jsonl"))
     parser.add_argument("--output", type=Path, default=Path("data/processed/news-selected.jsonl"))
     parser.add_argument("--report", type=Path, default=Path("data/processed/news-relevance.jsonl"))
     parser.add_argument("--min-score", type=int, default=2)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if len({path.resolve() for path in (args.input, args.output, args.report)}) != 3 or args.min_score < 1:
         parser.error("файлы должны различаться, min-score >= 1")
     temporary = []
