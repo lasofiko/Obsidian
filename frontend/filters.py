@@ -3,6 +3,23 @@
 from frontend.config import INDUSTRIES
 
 
+def select_clients(events, search="", event_type=None):
+    """Group matching product events by company INN."""
+    query = search.strip().casefold()
+    companies = {}
+    for event in events:
+        if event_type and event["event_type"] != event_type:
+            continue
+        if query and query not in event["company_name"].casefold() and query not in event["inn"]:
+            continue
+        products = [t for t in event["triggers"] if t["type"] == "product" and t.get("product")]
+        if not products:
+            continue
+        company = companies.setdefault(event["inn"], {"name": event["company_name"], "inn": event["inn"], "events": {}, "region": event.get("region"), "okved": event.get("okved"), "category": event.get("category")})
+        company["events"][event["event_id"]] = {**event, "triggers": products}
+    return [{**company, "events": list(company["events"].values())} for company in companies.values()]
+
+
 def matches(row, filters, fields):
     return all(not filters.get(field) or row[field] in filters[field] for field in fields)
 

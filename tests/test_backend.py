@@ -241,6 +241,9 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")).run()
     assert not page.exception
+    assert not any("6163219921" in entry.value for entry in page.caption)
+    next(button for button in page.button if button.label == "Сформировать выборку").click().run()
+    assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
     assert any("Победа в строительном тендере" in entry.value for entry in page.markdown)
 

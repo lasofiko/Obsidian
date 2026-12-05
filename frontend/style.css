@@ -32,8 +32,6 @@
     color: #bdb5bf;
 }
 .st-key-company_panel,
-.st-key-event_panel,
-.st-key-export_panel,
 [data-testid="stVerticalBlockBorderWrapper"] {
     background: #17151b;
     border-color: #4b434e !important;
@@ -43,22 +41,6 @@
     background: #2b252e !important;
     color: #e4c4d2 !important;
     border-radius: 10px;
-}
-[data-testid="stMetric"] {
-    background: linear-gradient(145deg, #30272f, #17151b 78%);
-    border: 1px solid #51444e;
-    border-radius: 14px;
-    padding: 1rem;
-    min-height: 114px;
-}
-[data-testid="stMetricLabel"] p {
-    color: #d3c9d2;
-    font-size: .82rem;
-}
-[data-testid="stMetricValue"] {
-    color: #f6eef2;
-    font-weight: 650;
-    letter-spacing: -.04em;
 }
 [data-baseweb="select"] > div,
 [data-baseweb="input"] > div {
@@ -88,16 +70,6 @@
     color: #f4f0f3;
     border: 1px solid #62525f;
     border-radius: 999px;
-}
-[data-testid="stTabs"] [role="tab"] {
-    color: #d5cbd4;
-}
-[data-testid="stTabs"] [aria-selected="true"] {
-    color: #e4b8cc;
-}
-[data-testid="stDataFrame"] {
-    border-radius: 12px;
-    overflow: hidden;
 }
 @media (max-width: 768px) {
     [data-testid="stMainBlockContainer"] {
