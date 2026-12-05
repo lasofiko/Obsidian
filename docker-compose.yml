@@ -101,6 +101,7 @@ services:
     environment:
       API_URL: ${API_URL:-http://api:8000}
       FACTSCOPE_FRONTEND_MODE: ${FACTSCOPE_FRONTEND_MODE:-${OBSIDIAN_FRONTEND_MODE:-api}}
+      FACTSCOPE_DEMO_DATA: ${FACTSCOPE_DEMO_DATA:-0}
     ports:
       - "127.0.0.1:${FACTSCOPE_UI_PORT:-${OBSIDIAN_UI_PORT:-8501}}:8501"
     depends_on:

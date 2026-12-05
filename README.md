@@ -39,6 +39,19 @@ docker compose --env-file /dev/null -p factscope-stage run --rm --no-deps worker
 
 Откройте `http://localhost:18501`, сформируйте выборку по ИНН `6163219921` и откройте подробности карточки. Стенд использует контрольную запись реестра, а не полный актуальный снимок ФНС. После показа остановите контейнеры командой `docker compose --env-file /dev/null -p factscope-stage down` в том же терминале. Если повторно запустите существующий стенд, используйте его первоначальный пароль PostgreSQL.
 
+### Демонстрация набора factscope-demo.zip через PostgreSQL
+
+Положите предоставленный командой архив `factscope-demo.zip` в `data/raw/`. Импорт читает только файлы данных, не исполняет скрипты архива. Для нового отдельного проекта:
+
+```sh
+export POSTGRES_DB=factscope_demo POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+export FACTSCOPE_API_PORT=20000 FACTSCOPE_UI_PORT=20501 FACTSCOPE_FRONTEND_MODE=api FACTSCOPE_DEMO_DATA=1
+docker compose --env-file /dev/null -p factscope-data-demo up -d --build --wait api frontend
+docker compose --env-file /dev/null -p factscope-data-demo run --rm --no-deps worker python -m backend.demo_dataset /app/tender-input/factscope-demo.zip
+```
+
+Откройте `http://localhost:20501`. Тендер разбирается локальным ML-экстрактором, проходит контрольный реестр и штатное правило; новости и вакансии доступны в общей выборке по тем же фильтрам. Новостная разметка контрольная, без живого LLM, а вакансии не означают рост найма. При выборе фильтра категории МСП, ОКВЭД или банковского продукта отображаются только подтверждённые сведения, для которых доступны эти поля. Импорт повторяемый и запрещён в основной БД. Не запускайте плановый worker на этом отдельном стенде. Для повторного запуска используйте прежний пароль БД.
+
 ### Зависимости Python
 
 Прямые зависимости перечислены в `pyproject.toml`, точные версии и хеши фиксирует `uv.lock`. Оба файла хранятся в Git. Общий образ включает группу `dev` для запуска pytest в том же окружении, что и worker.

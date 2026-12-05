@@ -17,6 +17,33 @@ class DataUnavailable(Exception):
     pass
 
 
+def load_demo_materials():
+    try:
+        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/materials", timeout=8)
+        response.raise_for_status()
+        rows = response.json()
+        if not isinstance(rows, list):
+            raise ValueError("Expected list")
+        return rows
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось загрузить демонстрационные материалы.") from exc
+
+
+def load_demo_observations(filters=None, *, options=False):
+    try:
+        url = os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/observations"
+        if options:
+            url += "/filters"
+        response = requests.get(url, params={k: v for k, v in (filters or {}).items() if v}, timeout=8)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict if options else list):
+            raise ValueError("Invalid response")
+        return payload
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось получить сведения из источников.") from exc
+
+
 def load_company(inn):
     try:
         response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + f"/api/companies/{inn}", timeout=8)

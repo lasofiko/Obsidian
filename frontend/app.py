@@ -6,15 +6,20 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options
+from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options, load_demo_observations
 from frontend.filters import select_clients
 from frontend.config import INDUSTRIES
 
-EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере"}
+EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере",
+                "funding_received": "Получение финансирования",
+                "production_launch": "Запуск производства",
+                "vacancy_published": "Публикация вакансии"}
+STAGE_LABELS = {"planned": "Запланировано", "announced": "Объявлено", "in_progress": "В процессе",
+                "completed": "Состоялось", "cancelled": "Отменено", "published": "Опубликовано"}
 
 
 def reset_filters():
-    for key in ("search", "event_type", "region", "category", "okved", "rule_id", "product", "date_from", "date_to", "selection", "selection_error", "company_details"):
+    for key in ("search", "event_type", "region", "category", "okved", "rule_id", "product", "date_from", "date_to", "selection", "selection_observations", "selection_error", "company_details"):
         st.session_state.pop(key, None)
 
 
@@ -98,22 +103,54 @@ def registry_search():
                 st.write("ОКВЭД: " + (company.get("main_okved") or "не указан"))
 
 
+def observation_cards(rows):
+    grouped = {}
+    for row in rows:
+        name = row.get('company_name') or row.get('industry') or 'Компания не определена'
+        key = row.get('inn') or name
+        grouped.setdefault(key, (name, []))[1].append(row)
+    for name, events in grouped.values():
+        with st.container(border=True):
+            st.subheader(name)
+            st.caption(f"ИНН: {events[0].get('inn') or 'не подтверждён'} · Рекомендации не сформированы")
+            st.write(f"Сведений из источников: {len(events)}")
+            for row in events:
+                st.markdown('---')
+                st.write(f"**{EVENT_LABELS.get(row['event_type'], row['event_type'])}** · {STAGE_LABELS.get(row['stage'], row['stage'])}")
+                st.caption(('Дата публикации: ' if row['date_kind'] == 'publication' else 'Дата события: ') + (row.get('event_date') or 'не указана'))
+                if row.get('region'):
+                    st.caption('Регион: ' + row['region'])
+                st.write(row['description'])
+                st.caption('Контрольная новостная разметка' if row['kind'] == 'news' else 'Объявление о вакансии; рост найма не подтверждён')
+                with st.expander('Подтверждающий фрагмент'):
+                    st.write(row['evidence'])
+                    st.link_button(row['source']['name'], row['source']['url'], key=f"observation-{row['id']}")
+
+
 def constructor(mode):
     demo = mode == "demo"
+    archive_demo = not demo and os.getenv("FACTSCOPE_DEMO_DATA") == "1"
     st.markdown('<p style="font-size:1.05rem;letter-spacing:.02em;color:#d4a6ba;font-weight:700;margin:0">FactScope</p>', unsafe_allow_html=True)
     st.title("Конструктор целевой выборки")
     st.caption("Поиск потенциальных клиентов МСП по значимым бизнес-событиям · ПСБ")
     if demo:
         st.warning("Демонстрационный режим: компании и события вымышлены.")
     else:
-        st.caption("Режим API · опубликованные подтверждённые события")
-        if st.radio("Режим поиска", ["Бизнес-события", "Реестр МСП"], horizontal=True) == "Реестр МСП":
+        st.caption("Режим API · сведения из открытых источников и банковские рекомендации" if archive_demo else "Режим API · опубликованные подтверждённые события")
+        modes = ["Общая выборка" if archive_demo else "Бизнес-события", "Реестр МСП"]
+        if archive_demo:
+            st.warning("Демонстрационный стенд: контрольная запись МСП и материалы из архива.")
+        selected_mode = st.radio("Режим поиска", modes, horizontal=True)
+        if selected_mode == "Реестр МСП":
             registry_search()
             return
     options = {}
     if not demo:
         try:
             options = load_filter_options()
+            if archive_demo:
+                for key, values in load_demo_observations(options=True).items():
+                    options[key] = sorted(set(options.get(key, [])) | set(values))
         except DataUnavailable as exc:
             st.warning(str(exc))
     with st.container(border=True, key="company_panel"):
@@ -122,7 +159,7 @@ def constructor(mode):
         with left:
             search = st.text_input("Название или ИНН", key="search", placeholder="Все компании")
         with right:
-            category = st.selectbox("Бизнес-событие", [None, *(EVENT_LABELS if demo else options.get("event_types", []))], key="event_type",
+            category = st.selectbox("Тип события" if archive_demo else "Бизнес-событие", [None, *(["construction_tender_won"] if demo else options.get("event_types", []))], key="event_type",
                                     format_func=lambda value: EVENT_LABELS.get(value, value or "Все события"))
         filters = {"search": search, "event_type": category}
         if not demo:
@@ -135,9 +172,9 @@ def constructor(mode):
             if options.get("event_dates"):
                 start, end = st.columns(2)
                 with start:
-                    filters["date_from"] = st.date_input("С даты события", value=None, key="date_from")
+                    filters["date_from"] = st.date_input("С даты события / публикации" if archive_demo else "С даты события", value=None, key="date_from")
                 with end:
-                    filters["date_to"] = st.date_input("По дату события", value=None, key="date_to")
+                    filters["date_to"] = st.date_input("По дату события / публикации" if archive_demo else "По дату события", value=None, key="date_to")
         left, right = st.columns(2)
         with left:
             submit = st.button("Сформировать выборку", type="primary", use_container_width=True)
@@ -145,6 +182,7 @@ def constructor(mode):
             st.button("Сбросить фильтры", on_click=reset_filters, use_container_width=True)
     if submit:
         st.session_state.pop("selection", None)
+        st.session_state.pop("selection_observations", None)
         st.session_state.pop("selection_error", None)
         st.session_state.pop("company_details", None)
         with st.spinner("Получаем события и формируем выборку…"):
@@ -153,6 +191,8 @@ def constructor(mode):
                     st.session_state["selection"] = select_clients(load_events(mode), search, category)
                 else:
                     st.session_state["selection"] = select_clients(load_events(mode, filters), include_risks=True)
+                    if archive_demo:
+                        st.session_state["selection_observations"] = load_demo_observations(filters)
             except DataUnavailable as exc:
                 st.session_state["selection_error"] = str(exc)
     if st.session_state.get("selection_error"):
@@ -162,12 +202,16 @@ def constructor(mode):
     if result is None:
         st.info("Нажмите «Сформировать выборку». Фильтры можно оставить пустыми.")
         return
-    st.subheader(f"Потенциальные клиенты · {len(result)}")
+    observations = st.session_state.get("selection_observations", []) if archive_demo else []
+    st.subheader(f"Подтверждённые рекомендации · {len(result)}" if archive_demo else f"Потенциальные клиенты · {len(result)}")
     st.caption("Результаты последней сформированной выборки.")
-    if not result:
+    if not result and not observations:
         st.info("Подходящих компаний пока нет. Измените параметры или повторите поиск позже.")
     for company in result:
         company_card(company, demo)
+    if archive_demo and observations:
+        st.subheader(f"Сведения из источников · {len(observations)}")
+        observation_cards(observations)
 
 
 st.set_page_config(page_title="FactScope · События МСП", layout="wide")

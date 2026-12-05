@@ -5,6 +5,7 @@ from backend.models.event import Event
 from backend.processing import process_queue
 from backend.repositories.registry import engine, get_company_by_inn
 from backend.repositories.selection import select_events, filter_options
+from backend.repositories.demo_observations import select_observations, observation_options
 from shared.contracts import Company, Evidence, Trigger
 from datetime import date
 from pydantic import Field
@@ -18,6 +19,37 @@ class SelectionEvent(Event):
     evidence: list[Evidence] = Field(default_factory=list)
 
 router = APIRouter()
+
+
+def _demo_materials():
+    with engine.connect() as conn:
+        if conn.scalar(text("SELECT current_database()")) != "factscope_demo":
+            raise HTTPException(404, "Демонстрационный раздел недоступен")
+        return [dict(row) for row in conn.execute(text(
+            "SELECT kind,document_id,payload FROM demo_materials ORDER BY kind,document_id"
+        )).mappings()]
+
+
+@router.get("/api/demo/materials")
+def demo_materials():
+    return _demo_materials()
+
+
+@router.get("/api/demo/observations/filters")
+def demo_observation_filters():
+    return observation_options(_demo_materials())
+
+
+@router.get("/api/demo/observations")
+def demo_observations(search: str | None = Query(None, max_length=200), event_type: str | None = None,
+                      region: str | None = None, category: str | None = None, okved: str | None = None,
+                      rule_id: str | None = None, product: str | None = None,
+                      date_from: date | None = None, date_to: date | None = None):
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "Начало периода позже окончания")
+    return select_observations(_demo_materials(), search=search, event_type=event_type, region=region,
+                               category=category, okved=okved, rule_id=rule_id, product=product,
+                               date_from=date_from, date_to=date_to)
 
 
 @router.get("/api/selection/filters")
