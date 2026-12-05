@@ -130,7 +130,7 @@ def observation_cards(rows):
 def constructor(mode):
     demo = mode == "demo"
     archive_demo = not demo and os.getenv("FACTSCOPE_DEMO_DATA") == "1"
-    st.markdown('<p style="font-size:1.05rem;letter-spacing:.02em;color:#d4a6ba;font-weight:700;margin:0">FactScope</p>', unsafe_allow_html=True)
+    st.html('<p class="demo-brand">FactScope</p>')
     st.title("Конструктор целевой выборки")
     st.caption("Поиск потенциальных клиентов МСП по значимым бизнес-событиям · ПСБ")
     if demo:
