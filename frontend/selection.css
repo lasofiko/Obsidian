@@ -1,3 +1,17 @@
+/* Streamlit draws the radio circle and its dot next to the native input. */
+[data-testid="stRadioOption"] > div > div:first-child {
+    background: transparent;
+    border-color: var(--muted);
+}
+[data-testid="stRadioOption"][data-selected] > div > div:first-child {
+    background: var(--radio-accent, var(--action));
+    border-color: var(--radio-accent, var(--action));
+}
+[data-testid="stRadioOption"] > div > div:first-child > div {
+    background: var(--action-ink);
+}
+html:has(.studio-theme-dark) { --radio-accent: var(--focus-ring); }
+
 .st-key-studio_selection_mode button[role="radio"],
 .st-key-studio_status button[role="radio"] {
     min-height: 36px;

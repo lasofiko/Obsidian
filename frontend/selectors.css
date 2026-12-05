@@ -1,0 +1,40 @@
+/* A selected value, a hovered row and keyboard focus are independent in a combobox. */
+[data-testid="stSelectbox"] [role="group"][data-focus-within]:not([data-invalid]) {
+    border-color: var(--line, var(--demo-line, #d7d9e1));
+}
+[data-testid="stSelectbox"] [role="group"][data-focus-visible]:not([data-invalid]) {
+    outline: 2px solid var(--focus-ring, #ad470a);
+    outline-offset: 1px;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] {
+    background: var(--paper, #fff);
+    color: var(--ink, var(--demo-navy, #171d32));
+}
+/* Streamlit gives the initially selected option virtual focus even on pointer open. */
+[data-testid="stSelectboxVirtualDropdown"] [role="option"]:is([data-focused], [data-hovered]) [data-item-hl] {
+    background: transparent;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][aria-selected="true"] [data-item-hl] {
+    position: relative;
+    padding-inline-end: 1.75em;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][aria-selected="true"] [data-item-hl]::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: .65em;
+    top: 50%;
+    width: .38em;
+    height: .68em;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-60%) rotate(45deg);
+}
+@media (hover: hover) {
+    [data-testid="stSelectboxVirtualDropdown"] [role="option"]:not([aria-disabled="true"]):hover [data-item-hl] {
+        background: var(--blue-soft, #e8e9f0);
+    }
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][data-focus-visible] [data-item-hl] {
+    outline: 2px solid var(--focus-ring, #ad470a);
+    outline-offset: -2px;
+}

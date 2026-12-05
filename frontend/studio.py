@@ -439,11 +439,10 @@ def analytics(rows):
         'okved': 'По отрасли (ОКВЭД)', 'product': 'По банковскому продукту',
     }
     with st.container(key='studio_breakdown', border=True):
-        title, control = st.columns([1.5, 1], gap='small', vertical_alignment='center')
-        title.subheader('Распределение записей')
-        group = control.selectbox('Группировка записей', list(group_labels),
-                                  format_func=group_labels.__getitem__, key='studio_analytics_group',
-                                  label_visibility='collapsed')
+        st.subheader('Распределение записей')
+        group = st.radio('Группировка записей', list(group_labels), horizontal=True,
+                         format_func=group_labels.__getitem__, key='studio_analytics_group',
+                         label_visibility='collapsed')
 
         counts = Counter()
         covered = 0
@@ -508,7 +507,7 @@ def studio(archive_demo, registry_search):
         page = 'home'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
-                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css'))
+                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css', 'selectors.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')

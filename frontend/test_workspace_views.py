@@ -24,13 +24,14 @@ def test_analytics_counts_companies_and_card_recommendations_once():
     def frequencies():
         return {bar.span.text: int(bar.b.text) for bar in rendered(page).select(".studio-bar-row")}
 
+    assert page.radio(key="studio_analytics_group").value == "status"
     assert frequencies() == {"Подтверждено": 2, "Требует проверки": 1}
-    page.selectbox(key="studio_analytics_group").set_value("product").run()
+    page.radio(key="studio_analytics_group").set_value("product").run()
     assert frequencies() == {"Кредит": 1, "Гарантия": 1}
     assert "1 из 3" in page.caption[0].value
-    page.selectbox(key="studio_analytics_group").set_value("region").run()
+    page.radio(key="studio_analytics_group").set_value("region").run()
     assert not page.exception and page.info and not frequencies()
-    page.selectbox(key="studio_analytics_group").set_value("event_type").run()
+    page.radio(key="studio_analytics_group").set_value("event_type").run()
     assert frequencies() == {"Запуск производства": 1, "Получение финансирования": 1, "Тип не установлен": 1}
 
 
@@ -38,7 +39,7 @@ def test_analytics_grouping_keeps_every_known_industry():
     rows = [{"status": "ok", "triggers": [], "okved": str(code)} for code in range(10, 20)]
     rows.append({"status": "ok", "triggers": []})
     page = AppTest.from_string(f"from frontend.studio import analytics\nanalytics({rows!r})").run()
-    page.selectbox(key="studio_analytics_group").set_value("okved").run()
+    page.radio(key="studio_analytics_group").set_value("okved").run()
     assert not page.exception and "10 из 11" in page.caption[0].value
     markup = rendered(page)
     assert len(markup.select(".studio-bar-row")) == 10
