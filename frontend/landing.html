@@ -1,0 +1,46 @@
+<header class="landing-nav">
+  <span class="landing-brand">FactScope</span>
+  <nav aria-label="На стартовой странице">
+    <a href="#case" target="_self">О проекте</a>
+    <a href="#example" target="_self">Пример сигнала</a>
+  </nav>
+  <div class="landing-actions">
+    <a class="landing-theme" href="{theme_url}" target="_self" aria-label="{theme_label}" title="{theme_label}"><span aria-hidden="true">{theme_icon}</span></a>
+    <a class="landing-entry" href="{feed_url}" target="_self">Рабочая лента <span aria-hidden="true">↗</span></a>
+  </div>
+</header>
+
+<section class="studio-hero" aria-labelledby="landing-title">
+  <img src="app/static/business-district{image_suffix}.webp" alt="" width="1942" height="809" fetchpriority="high">
+  <div class="studio-hero-copy">
+    <h1 id="landing-title">Анализ<br>бизнеса</h1>
+    <a class="studio-jump" href="{feed_url}" target="_self">Открыть ленту <span aria-hidden="true">→</span></a>
+  </div>
+</section>
+<p class="landing-caption">Открытые данные о компаниях МСП и их отраслях. Продуктовые возможности и риск-сигналы для банка.</p>
+
+<section id="case" class="landing-case" aria-label="О проекте">
+  <article class="studio-story">
+    <img src="app/static/blueprint-detail{image_suffix}.webp" width="1080" height="810" loading="lazy" alt="">
+    <div><h2>От события<br>к сигналу</h2>
+      <p>Задача банка — связать событие с компанией по ИНН, найти подтверждение в источнике и определить, какое правило сработало.</p></div>
+  </article>
+  <div class="landing-use-cases">
+    <article><h3>Возможность для продаж</h3>
+      <p>Компания открывает новую торговую точку. У менеджера появляется повод обсудить эквайринг.</p></article>
+    <article><h3>Сигнал риска</h3>
+      <p>Судебное взыскание — повод проверить, могут ли возникнуть трудности с погашением кредита.</p></article>
+  </div>
+</section>
+
+<section id="example" class="landing-example" aria-labelledby="example-title">
+  <div class="landing-example-heading"><h2 id="example-title">Пример из прототипа</h2>
+    <p>Победа в строительной закупке</p></div>
+  <div class="landing-protocol">
+    <img src="app/static/tender-still-life{image_suffix}.webp" width="1942" height="809" loading="lazy" alt="">
+    <div><h3>ООО «РЕГИОН-ЮГ»</h3>
+      <p class="landing-inn">ИНН 6163219921</p>
+      <p>Итоговый протокол называет компанию победителем закупки на реконструкцию электросети. После сверки с реестром МСП правило предлагает менеджеру обсудить кредит на исполнение контракта.</p>
+      <a href="https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000prutic6oqtod36o" target="_blank" rel="noopener noreferrer">Оригинал протокола ↗</a></div>
+  </div>
+</section>

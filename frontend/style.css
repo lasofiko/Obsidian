@@ -1,8 +1,8 @@
 /* Палитра ПСБ для автономного конструктора. */
 :root {
     color-scheme: light;
-    --demo-navy: #002172;
-    --demo-orange: #ff6100;
+    --demo-navy: #000F3C;
+    --demo-orange: #ff6200;
     --demo-background: #f4f7ff;
     --demo-line: #d7e1f4;
     --demo-muted: #4a5879;

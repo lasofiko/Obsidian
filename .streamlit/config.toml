@@ -3,8 +3,8 @@ enableStaticServing = true
 
 [theme]
 base = "light"
-primaryColor = "#002172"
+primaryColor = "#000F3C"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#162C58"
+textColor = "#20243B"
 font = "sans serif"

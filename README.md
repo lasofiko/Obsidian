@@ -2,7 +2,7 @@
   <img src="docs/readme/banner.svg" width="880" height="174" alt="FactScope — банковские сигналы для МСП">
 </p>
 
-FactScope помогает сотруднику банка найти компанию МСП, которой может понадобиться кредит на исполнение контракта. Сервис читает итоговый протокол закупки, сверяет ИНН победителя с реестром ФНС и показывает основание на карточке сигнала.
+FactScope — прототип интеллектуального движка событий для банка. По кейсу ПСБ он должен находить в открытых данных значимые события компаний МСП и их отраслей, проверять сведения и уведомлять банк о продуктовых возможностях и потенциальных рисках. В текущем сквозном сценарии победа в закупке связывается с ИНН компании и предложением кредита на исполнение контракта.
 
 [Демонстрация](#демонстрация) · [Запуск](#запуск) · [Архитектура](#архитектура) · [Проверки](#тесты-и-контрольный-сценарий) · [Эксплуатация](docs/operations.md)
 
@@ -32,7 +32,7 @@ docker compose --env-file /dev/null -p factscope-stage up -d --build --wait api 
 docker compose --env-file /dev/null -p factscope-stage run --rm --no-deps worker python -m backend.registry_demo
 ```
 
-Откройте ленту и найдите компанию по ИНН `6163219921`. В карточке доступны цитата и ссылка на протокол. [Локальная лента](http://localhost:18501)
+Откройте ленту и найдите компанию по ИНН `6163219921`. В карточке доступны цитата и ссылка на протокол. [Локальная лента](http://localhost:18501/?page=feed)
 
 Для остановки в том же терминале выполните `docker compose --env-file /dev/null -p factscope-stage down`.
 
@@ -144,6 +144,4 @@ docker compose run --rm import-companies
 - Юля — источники данных и реестр МСП.
 - Анджелла — бизнес-правила, QA и интерфейс.
 
-[Правила работы](AGENTS.md) · [Фирменный стиль ПСБ](https://www.psbank.ru/bank/style) · [Презентация палитры ПСБ, ноябрь 2026](https://www.sostav.ru/publication/psb-obnovil-brendbuk-88428.html)
-
-Фото в ленте сделано Shixart1985. Для интерфейса снимок уменьшен, а насыщенность снижена. [Оригинал на Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Tower_crane_in_action_to_build_building.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)
+[Правила работы](AGENTS.md) · [Сайт ПСБ](https://www.psbank.ru/) · [Брендбук, стр. 17](https://petr-panda.ru/wp-content/uploads/2023/03/Brandbook.pdf#page=17)

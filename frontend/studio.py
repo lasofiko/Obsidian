@@ -112,7 +112,7 @@ def header(page, theme, archive_demo):
     with st.container(key='studio_top'):
         brand, nav, end = st.columns([1, 1.5, 1], gap='small', vertical_alignment='center')
         with brand:
-            st.button('FactScope', key='studio_brand', on_click=open_page, args=('feed',), type='tertiary')
+            st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
         with nav:
             st.segmented_control('Раздел FactScope', PAGES, format_func=PAGES.__getitem__, required=True,
                                  label_visibility='collapsed', key='studio_nav', on_change=open_page, width='stretch')
@@ -120,33 +120,6 @@ def header(page, theme, archive_demo):
             if archive_demo:
                 st.caption('Контрольные данные')
             st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
-
-
-def feed_header():
-    st.html("""
-        <section class="studio-hero" aria-labelledby="studio-hero-title">
-          <img src="app/static/tender-still-life.webp" width="1942" height="809" alt="" fetchpriority="high">
-          <div class="studio-hero-copy">
-            <h1 id="studio-hero-title">Тендеры<br>и компании</h1>
-            <p>Победы малого бизнеса в строительных закупках</p>
-            <a class="studio-jump" href="#events" target="_self">К событиям <span aria-hidden="true">↓</span></a>
-          </div>
-        </section>""")
-    with st.container(key='studio_verification'):
-        story, status = st.columns([1.66, 1], gap='medium')
-        with story:
-            st.html("""
-                <article class="studio-story">
-                  <img src="app/static/blueprint-detail.webp" alt="">
-                  <div><h2>Проверка<br>победителя</h2>
-                  <p>Сверяем ИНН из протокола с реестром МСП. В карточке сохраняем цитату и ссылку на документ.</p></div>
-                </article>""")
-        with status:
-            st.html('<img class="studio-site-photo" src="app/static/construction-crane.webp" alt="">')
-            with st.container(key='studio_pipeline'):
-                st.markdown('**Обработка документов**')
-                pipeline_summary()
-                st.button('Обновить данные', key='studio_refresh', type='tertiary')
 
 
 def event_picker(rows):
@@ -371,12 +344,26 @@ def pipeline_summary():
 
 
 def studio(archive_demo, registry_search):
-    page = st.query_params.get('page', 'feed')
-    page = page if page in PAGES else 'feed'
+    deep_link = 'selected' in st.query_params or st.query_params.get('assistant') == '1'
+    page = st.query_params.get('page', 'feed' if deep_link else 'home')
+    if page not in PAGES:
+        page = 'home'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
                     for name in ('studio.css', 'detail.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
+    if page == 'home':
+        landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')
+        dark = theme == 'dark'
+        other_theme = 'light' if dark else 'dark'
+        st.html(landing.format(
+            feed_url=f'?page=feed&amp;theme={theme}',
+            theme_url=f'?page=home&amp;theme={other_theme}',
+            theme_label='Включить светлую тему' if dark else 'Включить тёмную тему',
+            theme_icon='☀' if dark else '☾',
+            image_suffix='-night' if dark else '',
+        ))
+        return
     header(page, theme, archive_demo)
     with st.container(key='studio_section'):
         show_page(page, archive_demo, registry_search)
@@ -384,9 +371,9 @@ def studio(archive_demo, registry_search):
 
 def show_page(page, archive_demo, registry_search):
     if page == 'feed':
-        feed_header()
-    else:
-        st.button('Обновить данные', key='studio_refresh')
+        st.title('Лента событий')
+        pipeline_summary()
+    st.button('Обновить данные', key='studio_refresh')
     options = {}
     try:
         options = load_filter_options()
@@ -416,8 +403,6 @@ def show_page(page, archive_demo, registry_search):
         if st.radio('Режим поиска', ['События и сведения', 'Реестр МСП'], horizontal=True) == 'Реестр МСП':
             registry_search()
             return
-    if page == 'feed':
-        st.header('Лента событий', anchor='events')
     left, right = st.columns([1, 2.15], gap='large')
     with left:
         with st.container(key='studio_feed'):

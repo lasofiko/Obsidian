@@ -446,7 +446,9 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
         return client.get(url, params=params)
 
     monkeypatch.setattr(requests, "get", get)
-    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")).run()
+    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+    page.query_params["page"] = "feed"
+    page.run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
     next(button for button in page.button if button.label == "Сформировать выборку").click().run()

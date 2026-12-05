@@ -1,7 +1,9 @@
 from datetime import date
+from pathlib import Path
 from unittest.mock import patch
 import requests
 
+from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
 from frontend.data_provider import DataUnavailable, load_company, load_data, load_events
@@ -70,10 +72,35 @@ def test_grouping():
     assert not select_clients([event], event_type="other")
 
 
+@pytest.mark.parametrize(("theme", "other_theme", "image_suffix"), [
+    ("light", "dark", ""),
+    ("dark", "light", "-night"),
+])
+def test_default_landing_opens_without_api(monkeypatch, theme, other_theme, image_suffix):
+    monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
+    with patch.object(requests.Session, "request") as request:
+        page = AppTest.from_file("app.py")
+        if theme == "dark":
+            page.query_params["theme"] = theme
+        page.run()
+        assert not page.exception and not page.error
+        markup = BeautifulSoup("".join(element.value for element in page.html), "html.parser")
+        assert markup.h1.get_text(" ", strip=True) == "Анализ бизнеса"
+        assert markup.select_one(".studio-jump")["href"] == f"?page=feed&theme={theme}"
+        assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
+        for image in markup.select("img"):
+            src = image["src"].removeprefix("app/")
+            assert src.endswith(image_suffix + ".webp")
+            assert (Path(__file__).parent / src).is_file()
+        request.assert_not_called()
+
+
 def test_api_error(monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
     with patch("frontend.data_provider.requests.get", side_effect=requests.ConnectionError):
-        page = AppTest.from_file("app.py").run()
+        page = AppTest.from_file("app.py")
+        page.query_params["page"] = "feed"
+        page.run()
         assert not page.exception and not page.expander
         assert page.error
 
@@ -90,7 +117,9 @@ def test_api_success(monkeypatch):
             result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith("/candidates") else [sample_event()]
             return result
         get.side_effect = response
-        page = AppTest.from_file("app.py").run()
+        page = AppTest.from_file("app.py")
+        page.query_params["page"] = "feed"
+        page.run()
         next(b for b in page.button if b.label == "Сформировать выборку").click().run()
         assert not page.exception and len(page.expander) == 1
         assert get.call_args.args[0].endswith("/api/selection")
@@ -107,6 +136,11 @@ def test_api_success(monkeypatch):
         page.toggle(key="studio_dark").set_value(False).run()
         assert not page.exception
         assert page.query_params["theme"] == "light"
+        get.reset_mock()
+        page.button(key="studio_brand").click().run()
+        assert not page.exception
+        assert page.query_params.get("page", "home") == "home"
+        get.assert_not_called()
 
 
 def test_studio_event_picker_reaches_later_pages():
@@ -173,7 +207,9 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     monkeypatch.setattr(studio, "load_candidates", lambda: [])
     monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
-    page = AppTest.from_file("app.py").run()
+    page = AppTest.from_file("app.py")
+    page.query_params["page"] = "feed"
+    page.run()
     page.text_input(key="studio_filter_search").set_value("Учебная").run()
     assert page.session_state["studio_applied_filters"] == {"search": "Учебная"}
     assert any("9900000001" in c.value for c in page.caption)
