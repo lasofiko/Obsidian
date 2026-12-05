@@ -75,6 +75,17 @@ def _database_path(database: str | Path | None) -> Path:
     return Path(database or os.environ.get("MSP_DB_PATH") or DEFAULT_DATABASE).resolve()
 
 
+def _use_postgres(database: str | Path | None) -> bool:
+    return database is None and os.environ.get("MSP_LOOKUP_BACKEND") == "postgres"
+
+
+def import_companies(database: str | Path | None = None) -> dict:
+    """Загрузить проверенный локальный снимок ФНС в PostgreSQL из PG* окружения."""
+    from collectors.fns_postgres import import_snapshot_to_postgres
+
+    return import_snapshot_to_postgres(_database_path(database))
+
+
 @contextmanager
 def _read_database(path: Path):
     if not path.is_file():
@@ -95,6 +106,10 @@ def lookup_company(inn: str, *, database: str | Path | None = None) -> Company |
     """Найти запись по ИНН. Для отсутствующего ИНН вернуть None."""
     if not isinstance(inn, str) or not INN.fullmatch(inn):
         raise ValueError("ИНН должен быть строкой из 10 или 12 цифр")
+    if _use_postgres(database):
+        from collectors.fns_postgres import lookup_by_inn
+
+        return lookup_by_inn(inn)
     with _read_database(_database_path(database)) as connection:
         row = connection.execute("SELECT * FROM companies WHERE inn = ?", (inn,)).fetchone()
     return _company_from_row(row) if row is not None else None
@@ -123,6 +138,10 @@ def find_companies_by_name(name: str, *, database: str | Path | None = None) -> 
     key = _normalize_name(name)
     if key is None:
         raise ValueError("Укажите название компании или ФИО ИП")
+    if _use_postgres(database):
+        from collectors.fns_postgres import lookup_by_name
+
+        return lookup_by_name(key)
     with _read_database(_database_path(database)) as connection:
         _require_search_indexes(connection)
         rows = connection.execute("""
@@ -143,6 +162,11 @@ def find_companies_by_okved(
     """Выбрать компании по основному или дополнительному ОКВЭД, по одному разу на ИНН."""
     if not isinstance(code, str) or not OKVED.fullmatch(code):
         raise ValueError("Укажите код ОКВЭД в формате, например, 43 или 43.21")
+    if _use_postgres(database):
+        from collectors.fns_postgres import lookup_by_okved
+
+        yield from lookup_by_okved(code, include_descendants, region_code, category_code)
+        return
     if include_descendants:
         matches = "SELECT DISTINCT inn FROM company_activities WHERE code >= ? AND code < ?"
         # У 43.2 потомки 43.20–43.29, у 43.21 — коды, начинающиеся с 43.21.
@@ -376,6 +400,7 @@ def main() -> None:
     load.add_argument("archive", type=Path)
     load.add_argument("--version", type=date.fromisoformat, help="Дата снимка в формате ГГГГ-ММ-ДД")
     load.add_argument("--sha256", help="Опубликованная контрольная сумма архива")
+    commands.add_parser("import-companies", help="Загрузить полный SQLite-снимок в PostgreSQL")
     lookup = commands.add_parser("lookup", help="Найти запись по ИНН")
     lookup.add_argument("inn")
     commands.add_parser("index-search", help="Добавить поисковые индексы к существующему снимку")
@@ -391,6 +416,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.command == "import":
         output = import_snapshot(args.archive, database=args.db, version=args.version, expected_sha256=args.sha256)
+    elif args.command == "import-companies":
+        output = import_companies(args.db)
     elif args.command == "lookup":
         company = lookup_company(args.inn, database=args.db)
         output = asdict(company) if company is not None else None

@@ -49,8 +49,7 @@ class Participant(BaseModel):
     rank: str | None = None
 
 
-class ProtocolRecord(BaseModel):
-    raw_document: RawDocument
+class ProtocolMetadata(BaseModel):
     source_id: str
     purchase_number: str
     protocol_number: str | None
@@ -63,6 +62,18 @@ class ProtocolRecord(BaseModel):
     participants: list[Participant]
     attachment_urls: list[str]
     representation: Literal["pdf", "docx", "structured"]
+
+
+class ProcurementDocument(RawDocument):
+    protocol: ProtocolMetadata
+
+
+class ProtocolRecord(ProtocolMetadata):
+    raw_document: RawDocument
+
+    def as_worker_document(self) -> ProcurementDocument:
+        metadata = ProtocolMetadata.model_validate(self.model_dump(exclude={"raw_document"}))
+        return ProcurementDocument(**self.raw_document.model_dump(), protocol=metadata)
 
 
 class _AttachmentLinks(HTMLParser):

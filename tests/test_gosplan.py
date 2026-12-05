@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from backend.models.contracts import RawDocument
 from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records
 from collectors.tenders import collect_documents
 
@@ -88,6 +89,13 @@ class GosplanTest(unittest.TestCase):
 
     def test_worker_still_consumes_raw_document(self):
         record, = _protocols(purchase(document()), SINCE)
-        with patch.dict("os.environ", {"TENDER_SOURCE": "gosplan"}):
-            with patch("collectors.gosplan.collect_protocol_records", return_value=[record]):
-                self.assertEqual(list(collect_documents()), [record.raw_document])
+        overrides = {"TENDER_SOURCE": "gosplan", "GOSPLAN_LIMIT": "12", "GOSPLAN_DETAIL_BUDGET": "2"}
+        with patch.dict("os.environ", overrides):
+            with patch("collectors.gosplan.collect_protocol_records", return_value=[record]) as collect:
+                document_with_metadata, = collect_documents()
+        self.assertEqual(collect.call_args.kwargs["limit"], 12)
+        self.assertEqual(collect.call_args.kwargs["detail_budget"], 2)
+        normalized = RawDocument.model_validate(document_with_metadata)
+        self.assertIs(normalized, document_with_metadata)
+        self.assertEqual(normalized.document_id, record.raw_document.document_id)
+        self.assertEqual(normalized.model_dump(mode="json")["protocol"]["revision"], "1")
