@@ -174,8 +174,8 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
     page = AppTest.from_file("app.py").run()
-    page.text_input(key="studio_filter_search").set_value("Учебная")
-    next(b for b in page.button if b.label == "Сформировать выборку").click().run()
+    page.text_input(key="studio_filter_search").set_value("Учебная").run()
+    assert page.session_state["studio_applied_filters"] == {"search": "Учебная"}
     assert any("9900000001" in c.value for c in page.caption)
     current.clear()
     page.run()

@@ -123,18 +123,30 @@ def header(page, theme, archive_demo):
 
 
 def feed_header():
-    with st.container(key='studio_overview'):
-        intro, activity, visual = st.columns([1.5, 1.05, 0.9], gap='large', vertical_alignment='center')
-        with intro:
-            st.title('Лента событий')
-            st.markdown('Победы компаний МСП в строительных тендерах, цитаты из протоколов и банковские рекомендации.')
-        with activity:
+    st.html("""
+        <section class="studio-hero" aria-labelledby="studio-hero-title">
+          <img src="app/static/tender-still-life.webp" width="1942" height="809" alt="" fetchpriority="high">
+          <div class="studio-hero-copy">
+            <h1 id="studio-hero-title">Тендеры<br>и компании</h1>
+            <p>Победы малого бизнеса в строительных закупках</p>
+            <a class="studio-jump" href="#events" target="_self">К событиям <span aria-hidden="true">↓</span></a>
+          </div>
+        </section>""")
+    with st.container(key='studio_verification'):
+        story, status = st.columns([1.66, 1], gap='medium')
+        with story:
+            st.html("""
+                <article class="studio-story">
+                  <img src="app/static/blueprint-detail.webp" alt="">
+                  <div><h2>Проверка<br>победителя</h2>
+                  <p>Сверяем ИНН из протокола с реестром МСП. В карточке сохраняем цитату и ссылку на документ.</p></div>
+                </article>""")
+        with status:
+            st.html('<img class="studio-site-photo" src="app/static/construction-crane.webp" alt="">')
             with st.container(key='studio_pipeline'):
                 st.markdown('**Обработка документов**')
                 pipeline_summary()
-                st.button('Обновить данные', key='studio_refresh')
-        with visual:
-            st.html('<img class="studio-overview-art" src="app/static/construction-crane.webp" width="540" height="360" alt="">')
+                st.button('Обновить данные', key='studio_refresh', type='tertiary')
 
 
 def event_picker(rows):
@@ -180,7 +192,17 @@ def reset():
 
 
 def filter_panel(options):
-    search = st.text_input('Поиск по компании, ИНН', key='studio_filter_search', placeholder='Компания, ИНН', max_chars=200)
+    def apply_search():
+        applied = dict(st.session_state.get('studio_applied_filters') or {})
+        search = st.session_state['studio_filter_search'].strip()
+        if search:
+            applied['search'] = search
+        else:
+            applied.pop('search', None)
+        st.session_state['studio_applied_filters'] = applied
+
+    search = st.text_input('Поиск по компании или ИНН', key='studio_filter_search', placeholder='Компания или ИНН',
+                           label_visibility='collapsed', max_chars=200, on_change=apply_search)
     filters = {'search': search}
     with st.expander('Фильтры', expanded=False):
         specs = [('event_type', 'Тип события', 'event_types'), ('region', 'Территория компании', 'regions'),
@@ -199,10 +221,7 @@ def filter_panel(options):
                 filters['date_from'] = st.date_input('С даты события / публикации', value=None, key='studio_filter_date_from')
             with b:
                 filters['date_to'] = st.date_input('По дату события / публикации', value=None, key='studio_filter_date_to')
-    a, b = st.columns(2)
-    with a:
         submit = st.button('Сформировать выборку', type='primary', width='stretch')
-    with b:
         st.button('Сбросить фильтры', on_click=reset, width='stretch')
     return filters, submit
 
@@ -242,42 +261,76 @@ def assistant_dialog(row):
 
 def details(row):
     status = row['status']
-    st.html(f'<div class="studio-detail-head"><span>Карточка события</span><span class="studio-badge {status}">{BADGES[status]}</span></div>')
-    st.subheader(row.get('company_name') or 'Компания не установлена')
-    st.caption('ИНН ' + (row.get('inn') or 'не установлен'))
-    region, okved, category = (row.get(k) for k in ('region', 'okved', 'category'))
-    if status == 'ok' and row.get('inn'):
-        if st.button('Сведения из реестра', key='studio_registry'):
-            try:
-                st.session_state['studio_registry_' + row['inn']] = load_company(row['inn'])
-            except DataUnavailable as exc:
-                st.error(str(exc))
-        registry = st.session_state.get('studio_registry_' + row['inn']) or {}
-        region, okved, category = registry.get('region') or region, registry.get('main_okved') or okved, registry.get('category') or category
-    st.caption(f'Территория: {region or "не указана"} · ОКВЭД: {okved or "не указан"} · МСП: {category or "не установлена"}')
-    st.markdown('**Что произошло**')
-    st.text(label(row.get('event_type')))
-    st.text(row.get('description') or 'Описание не предоставлено')
+    source, company = st.columns([1, 1.12], gap='medium')
+    evidence = row['evidence']
+    sources = row['sources']
+    quote = evidence[0]['quote'] if evidence else ''
+
+    with source:
+        if evidence:
+            st.html(
+                '<div class="event-document"><figure class="event-document-paper">'
+                '<figcaption>Цитата из источника</figcaption><blockquote>'
+                + escape(quote) + '</blockquote></figure></div>'
+            )
+            if st.button('Открыть цитату и источник', key='studio_open_source'):
+                document_dialog(row)
+        elif sources:
+            st.caption('Цитата из источника пока отсутствует.')
+        else:
+            st.caption('Источник не указан.')
+        for i, item in enumerate(sources):
+            st.link_button(item.get('name') or 'Первоисточник', item['url'], key=f'studio_source_{i}')
+
+    with company:
+        company_name = row.get('company_name') or 'Компания не установлена'
+        st.html(f'<div class="event-status {status}">{BADGES[status]}</div>'
+                f'<h3 class="event-company">{escape(company_name)}</h3>')
+        st.caption('ИНН ' + (row.get('inn') or 'не установлен'))
+        st.text(label(row.get('event_type')))
+        date_title = 'Дата публикации' if row.get('date_kind') == 'publication' else 'Дата события'
+        st.caption(f"{date_title} · {row.get('event_date') or 'не указана'}")
+
+        registry = {}
+        if status == 'ok' and row.get('inn'):
+            registry_key = 'studio_registry_' + row['inn']
+            if st.button('Сведения из реестра', key='studio_registry'):
+                try:
+                    st.session_state[registry_key] = load_company(row['inn'])
+                except DataUnavailable as exc:
+                    st.error(str(exc))
+            if registry_key in st.session_state and st.session_state[registry_key] is None:
+                st.caption('Компания не найдена в текущем снимке реестра.')
+            registry = st.session_state.get(registry_key) or {}
+
+        facts = [('Регион', registry.get('region') or row.get('region')),
+                 ('Категория МСП', registry.get('category') or row.get('category')),
+                 ('ОКВЭД', registry.get('main_okved') or row.get('okved'))]
+        facts_html = ''.join(f'<div><dt>{title}</dt><dd>{escape(str(value))}</dd></div>'
+                             for title, value in facts if value)
+        if facts_html:
+            st.html(f'<dl class="event-company-facts">{facts_html}</dl>')
+
+    description = (row.get('description') or '').strip()
+    if quote and description.endswith(quote):
+        description = description[:-len(quote)].rstrip()
+    if description:
+        st.html(f'<p class="event-description">{escape(description)}</p>')
     if row.get('reason') and row['reason'] != row.get('description'):
         st.text(row['reason'])
-    st.caption(('Дата публикации: ' if row.get('date_kind') == 'publication' else 'Дата события: ') + (row.get('event_date') or 'не указана'))
     if status == 'scenario':
         st.caption('Контрольная разметка новости' if row.get('kind') == 'news' else 'Опубликованная вакансия, не подтверждение роста найма')
-    if row['evidence']:
-        st.markdown('**Цитата из источника**')
-        for item in row['evidence']:
-            st.html('<blockquote class="studio-quote">' + escape(item['quote']) + '</blockquote>')
-    for i, source in enumerate(row['sources']):
-        st.link_button(source.get('name') or 'Первоисточник', source['url'], key=f'studio_source_{i}')
-    if row['evidence'] and st.button('Открыть цитату и источник'):
-        document_dialog(row)
+
     for trigger in row['triggers']:
-        st.html('<section class="studio-recommend"><small>Рекомендация</small><h4>' + escape(trigger.get('product') or 'Риск-сигнал') + '</h4><p>' + escape(trigger['reason']) + '</p></section>')
-    if not row['triggers']:
-        st.caption('Банковская рекомендация не сформирована.')
+        product = escape(trigger.get('product') or 'Риск-сигнал')
+        reason = escape(trigger['reason'])
+        st.html(f'<section class="event-offer"><small>Банковская рекомендация</small>'
+                f'<h4>{product}</h4><p>{reason}</p></section>')
+    if row['triggers']:
+        st.caption('Потребность в финансировании следует уточнить у компании.')
     else:
-        st.caption('Возможную потребность в финансировании следует уточнить у компании.')
-    if st.button('Объяснить карточку', width='stretch'):
+        st.caption('Банковская рекомендация не сформирована.')
+    if st.button('Объяснить карточку', key='studio_explain'):
         assistant_dialog(row)
 
 
@@ -321,7 +374,8 @@ def studio(archive_demo, registry_search):
     page = st.query_params.get('page', 'feed')
     page = page if page in PAGES else 'feed'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
-    css = Path(__file__).with_name('studio.css').read_text(encoding='utf-8')
+    css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
+                    for name in ('studio.css', 'detail.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     header(page, theme, archive_demo)
     with st.container(key='studio_section'):
@@ -362,7 +416,9 @@ def show_page(page, archive_demo, registry_search):
         if st.radio('Режим поиска', ['События и сведения', 'Реестр МСП'], horizontal=True) == 'Реестр МСП':
             registry_search()
             return
-    left, right = st.columns([1, 1.28], gap='large')
+    if page == 'feed':
+        st.header('Лента событий', anchor='events')
+    left, right = st.columns([1, 2.15], gap='large')
     with left:
         with st.container(key='studio_feed'):
             filters, submit = filter_panel(options)
@@ -382,7 +438,7 @@ def show_page(page, archive_demo, registry_search):
             counts['all'] = len(rows)
             status = st.segmented_control('Статус событий', statuses,
                                           format_func=lambda value: f'{STATUSES[value]} · {counts[value]}',
-                                          default='all', key='studio_status') or 'all'
+                                          default='all', key='studio_status', label_visibility='collapsed') or 'all'
             visible = [r for r in rows if status == 'all' or r['status'] == status]
             if not visible:
                 st.info('Подходящих событий нет. Измените фильтры.')

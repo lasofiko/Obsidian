@@ -144,6 +144,6 @@ docker compose run --rm import-companies
 - Юля — источники данных и реестр МСП.
 - Анджелла — бизнес-правила, QA и интерфейс.
 
-[Правила работы](AGENTS.md) · [Фирменный стиль ПСБ](https://www.psbank.ru/bank/style)
+[Правила работы](AGENTS.md) · [Фирменный стиль ПСБ](https://www.psbank.ru/bank/style) · [Презентация палитры ПСБ, ноябрь 2026](https://www.sostav.ru/publication/psb-obnovil-brendbuk-88428.html)
 
 Фото в ленте сделано Shixart1985. Для интерфейса снимок уменьшен, а насыщенность снижена. [Оригинал на Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Tower_crane_in_action_to_build_building.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)
