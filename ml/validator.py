@@ -58,7 +58,7 @@ RAD_COMPANY_AND_INN = re.compile(
     r'\s*(?:\(\s*(?:(?P<full_name>(?:общество с ограниченной ответственностью|'
     r'(?:публичное |открытое |закрытое )?акционерное общество)'
     r'\s*[«"][^»"\n]+[»"])\s*,\s*)?|,\s*|(?=ИНН\s*/\s*КПП))'
-    + INN_LABEL + INN_NUMBER,
+    + INN_LABEL + INN_NUMBER + r"(?:\s*/\s*[0-9]{9}(?![0-9])|(?!\s*/))",
     re.I,
 )
 MONTHS = (
@@ -81,6 +81,20 @@ CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предл
 DECISION_REQUEST = re.compile(
     r"\b(?:прос(?:ит\w*|ят|ил\w*|ьб\w*|им)|прошу|попрос\w*|ходатайств\w*|требовани\w*|требу\w*|рекоменд\w*)\b"
 )
+NON_FINAL_WINNER = re.compile(
+    r"\b(?:отказ\w*|предлож\w*|отклон\w*|рассмотр\w*\s+(?:возможность|вопрос)|"
+    r"проект\s+(?:(?:итогов\w*|закупочн\w*)\s+)?(?:решени\w*|протокол\w*)|черновик\w*)\b"
+)
+NON_FINAL_WINNER_HEADING = re.compile(
+    r"(?im)^\s*(?:проект\s+(?:(?:итогов\w*|закупочн\w*)\s+)?(?:решени\w*|протокол\w*)|черновик\w*)"
+    r"[^\n.!?;]*[.:]?\s*(?:\d+[.)]\s*)?\Z"
+)
+WINNER_AUTHORITY = re.compile(
+    r"\b(?:(?:комиссия|заказчик|организатор)\s+(?:единогласно\s+)?"
+    r"(?:решил[аи]?|постановил[аи]?|принял[аи]?\s+решение)|решено|постановлено|принято\s+решение|"
+    r"решение\s+(?:закупочной\s+)?комиссии|по\s+результатам\s+ранжировки\s+заявок)"
+    r"\s*[:–—-]?\s*(?:\d+[.)]\s*)?$"
+)
 CANCELLATION_CLAUSE_BREAK = re.compile(r"[,;](?!\s*(?:что|чтобы)\b)\s*")
 UNQUOTED_WINNER = re.compile(
     r"\b(?:ооо|пао|оао|зао|ао|ип)\s+\w[\w-]*"
@@ -94,6 +108,37 @@ class ProtocolValidation:
     revision: int = 1
     error: str | None = None
     cancellation: str | None = None
+
+
+@dataclass(frozen=True)
+class CancellationTarget:
+    """Published decision resolved by the caller independently of the raw document."""
+
+    purchase_number: str
+    lot: str
+    protocol_number: str
+    published_revision: int
+    cancellation_revision: int
+
+
+TARGET_PROTOCOL = re.compile(
+    r"\b(?:итогов\w*\s+протокол\w*|протокол\w*\s+подведения\s+итогов)"
+    r"\s+no\.?\s*([\w/-]+(?:\.[\w/-]+)*)"
+)
+CANCELLATION_SCOPE = (
+    r"(?:итоговый\s+протокол|протокол\s+подведения\s+итогов)\s+no\.?\s*[\w/-]+(?:\.[\w/-]+)*"
+    r"\s+закупки\s+(?:no\.?\s*)?\d+\s+по\s+лоту\s+(?:no\.?\s*)?[\w/-]+(?:\.[\w/-]+)*"
+)
+FINAL_CANCELLATION = re.compile(
+    r"(?:"
+    r"(?:(?:закупочная\s+)?комиссия\s+(?:решила|постановила|приняла решение)"
+    r"|решено|постановлено|принято решение|решение\s+(?:закупочной\s+)?комиссии:)"
+    rf"\s*(?:[:–—]\s*)?(?:отменить|аннулировать)\s+{CANCELLATION_SCOPE}"
+    rf"|{CANCELLATION_SCOPE}\s+(?:был\s+)?(?:отмен[её]н|аннулирован)"
+    rf"|(?:закупочная\s+)?комиссия\s+(?:отменила|аннулировала)\s+{CANCELLATION_SCOPE}"
+    r")(?:(?:,?\s+и\s+|,\s+)(?:(?:поручить|просить)\s+)?уведомить\s+участников)?"
+    r"[.!]?"
+)
 
 
 def confirms_construction_works(scope: str) -> bool:
@@ -198,6 +243,36 @@ def _lot_references(text: str) -> set[str]:
     return {marked or number for marked, number in LOT_REFERENCE.findall(text)}
 
 
+def validate_separate_cancellation(text: str, target: CancellationTarget) -> ProtocolValidation:
+    if not 1 <= target.published_revision < target.cancellation_revision:
+        return ProtocolValidation(error="Не подтверждена более высокая ревизия отмены")
+    normal = normalize_lot(text)
+    purchase = {target.purchase_number}
+    lot = {normalize_lot(target.lot)}
+    protocol = {normalize_lot(target.protocol_number)}
+    if (set(PURCHASE_REFERENCE.findall(normal)) != purchase or _lot_references(normal) != lot
+            or set(TARGET_PROTOCOL.findall(normal)) != protocol or OTHER_LOTS.search(normal)):
+        return ProtocolValidation(error="Отмена не указывает однозначно на опубликованный протокол закупки и лота")
+
+    evidence = []
+    for fragment in DECISION_BREAK.split(text):
+        clause = normalize_lot(fragment)
+        if (len(TARGET_PROTOCOL.findall(clause)) != 1 or set(PURCHASE_REFERENCE.findall(clause)) != purchase
+                or _lot_references(clause) != lot):
+            continue
+        # A request or draft may quote an operative clause without making it a decision.
+        if FINAL_CANCELLATION.fullmatch(clause) and not NON_FINAL_WINNER_HEADING.search(text[:text.index(fragment)]):
+            evidence.append(fragment.strip())
+    if len(evidence) != 1:
+        return ProtocolValidation(error="Нет однозначной дословной цитаты об отмене опубликованного решения")
+    return ProtocolValidation(revision=target.cancellation_revision, cancellation=evidence[0])
+
+
+def _non_final_winner_context(decision: str, marker: re.Match) -> bool:
+    prefix = QUOTED_COMPANY.sub("", decision[:marker.start()])
+    return bool(DECISION_REQUEST.search(prefix) or NON_FINAL_WINNER.search(prefix))
+
+
 def _named_winners(decision: str) -> set[tuple[str, str | None]]:
     decision = normalize_company(decision)
     markers = list(WINNER.finditer(decision))
@@ -208,6 +283,8 @@ def _named_winners(decision: str) -> set[tuple[str, str | None]]:
     )
     names = set()
     for index, marker in enumerate(markers):
+        if _non_final_winner_context(decision, marker):
+            continue
         previous = next((company for company in reversed(companies) if company.end() <= marker.start()), None)
         if (
             previous and marker[0].startswith(("признан", "выиграл"))
@@ -235,7 +312,7 @@ def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str) -> bool:
             lots = lot_refs
         if purchases != {facts.purchase_number} or lots != {lot} or OTHER_LOTS.search(decision):
             continue
-        if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision) or DECISION_REQUEST.search(decision):
+        if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision):
             continue
         if any(name not in expected or (facts.inn and inn and inn != facts.inn)
                for name, inn in _named_winners(decision)):
@@ -344,12 +421,14 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
     if not WINNER.search(decision) or NEGATED.search(decision) or CANCELLATION.search(decision):
         return ProtocolValidation(error="Цитата не подтверждает решение о победителе")
     context = _decision_context(text, evidence)
-    marker = WINNER.search(context)
-    if (not marker or NEGATED.search(context) or DECISION_REQUEST.search(context[:marker.start()])
-            or CONDITIONAL_CANCELLATION.search(context)):
+    evidence_offset = context.find(decision)
+    marker = WINNER.search(context, evidence_offset) if evidence_offset >= 0 else None
+    raw_prefix = text[:text.index(evidence)]
+    if (not marker or NEGATED.search(context) or _non_final_winner_context(context, marker)
+            or CONDITIONAL_CANCELLATION.search(context) or NON_FINAL_WINNER_HEADING.search(raw_prefix)):
         return ProtocolValidation(error="В контексте цитаты победа не подтверждена решением комиссии")
     # A model can quote the decision while omitting the preceding lot heading.
-    preceding = normalize_lot(text[:text.index(evidence)])
+    preceding = normalize_lot(raw_prefix)
     nearby_lots = _lot_references(context)
     lot_refs = LOT_REFERENCE.findall(preceding)
     if not nearby_lots and lot_refs:
@@ -386,6 +465,10 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
         return ProtocolValidation(revision=later_revision, cancellation=cancellation)
     if _has_conflicting_winner(text, facts, lot):
         return ProtocolValidation(error="В протоколе указаны разные победители одной закупки и лота")
+    if marker[0].startswith("признать") and not (
+        WINNER_AUTHORITY.search(context[:marker.start()]) or WINNER_AUTHORITY.search(preceding)
+    ):
+        return ProtocolValidation(error="Формулировка о победителе не входит в подтверждённое итоговое решение")
     if len(prior_versions) > 1 or facts.revision not in (None, revision):
         return ProtocolValidation(error="Ревизия не подтверждена однозначно в исходном документе")
 

@@ -1,12 +1,12 @@
 """Постоянная очередь worker и ручного запуска."""
 import logging
 
-from pydantic import JsonValue, ValidationError
+from pydantic import AwareDatetime, JsonValue, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from backend.database.events import save_result
-from backend.ml_integration import ModelRateLimited, ModelUnavailable
+from backend.ml_integration import ModelDeferred, ModelRateLimited, ModelUnavailable, registered_extractor_for_pass
 from backend.models.contracts import Candidate, RawDocument
 from backend.pipeline import build_event
 from backend.repositories.documents import pending_records, save_raw_record
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 class QueuedDocument(RawDocument):
     metadata: dict[str, JsonValue]
+    published_at: AwareDatetime | None = None
 
 
 class WaitingForRegistry(Exception):
@@ -28,7 +29,9 @@ class WaitingForRegistry(Exception):
 def legacy_document(record):
     fields = dict(document_id=record.source_record_id, text=record.text,
                   source={"name": record.source, "url": record.source_url})
-    return QueuedDocument(**fields, metadata=record.metadata) if record.metadata else RawDocument(**fields)
+    if record.metadata:
+        return QueuedDocument(**fields, metadata=record.metadata, published_at=record.published_at)
+    return RawDocument(**fields)
 
 
 def ingest(value):
@@ -106,20 +109,20 @@ def _run(collect, extract):
         except (ImportError, OSError) as exc:
             errors.append(str(exc))
         rules = load_rules()
+        default_extract = registered_extractor_for_pass() if extract is None else None
         for key, record in _pending():
             try:
-                if extract is None:
-                    from backend.ml_integration import extract_registered
-                    result = extract_registered(legacy_document(record))
-                else:
-                    result = extract(key, record)
+                result = default_extract(legacy_document(record)) if default_extract else extract(key, record)
                 published += store_candidate(key, record, result, rules)
                 processed += 1
             except OperationalError:
                 raise
             except ModelRateLimited as exc:
                 errors.append(str(exc))
-                break
+                if default_extract is None:
+                    break
+            except ModelDeferred:
+                continue
             except ModelUnavailable as exc:
                 errors.append(f"raw_record {key}: {exc}")
             except ImportError as exc:

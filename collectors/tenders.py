@@ -8,6 +8,7 @@ from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, TypeAdapter, ValidationError
@@ -119,6 +120,8 @@ def download(url: str) -> bytes:
     try:
         with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
             data = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except HTTPError as exc:
+        raise OSError(f"Ошибка загрузки документа (HTTP {exc.code})") from exc
     except (OSError, HTTPException) as exc:
         raise OSError(f"Ошибка загрузки документа ({type(exc).__name__})") from exc
     if len(data) > MAX_DOWNLOAD_BYTES:
