@@ -406,6 +406,43 @@ class ExtractorTest(unittest.TestCase):
 
 
 class RadProtocolTest(unittest.TestCase):
+    def test_worker_local_only_defers_model_dependent_documents(self):
+        from backend.ml_integration import ModelUnavailable, extract_registered
+
+        with patch.dict("os.environ", {"TENDER_LOCAL_ONLY": "1"}), patch(
+            "backend.ml_integration.classify_protocol", side_effect=AssertionError("Unexpected LLM call"),
+        ) as classify:
+            with self.assertRaises(ModelUnavailable):
+                extract_registered(document())
+        classify.assert_not_called()
+
+    def test_rad_docx_requires_source_lot_and_agreement_with_quoted_winner(self):
+        from backend.processing import QueuedDocument
+
+        text = RAD_TEXT.replace('по лоту: «строительство ВЛ»', '«строительство ВЛ»').replace(
+            'ООО «ТМ» (Общество с ограниченной ответственностью «Тестмонтаж», ИНН 7700000009, КПП 770001001)',
+            'ООО «Тестмонтаж» ИНН/КПП 7700000009/770001001',
+        )
+        protocol = {"kind": "final", "representation": "docx", "purchase_number": PURCHASE}
+        winner = {"role": "winner", "inn": INN, "lot_number": "1"}
+        cases = (
+            ([winner], "verified"),
+            ([{**winner, "inn": "7800000002"}], "unverified"),
+            ([winner, {"role": "participant", "lot_number": "2"}], "unverified"),
+            ([], "unverified"),
+        )
+        for participants, status in cases:
+            with self.subTest(participants=participants):
+                document = QueuedDocument(**self.rad_document(text).model_dump(),
+                                          metadata={"protocol": {**protocol, "participants": participants}})
+                no_model = Mock(side_effect=AssertionError("Unexpected LLM call"))
+                candidate = extract_candidate(document, classify=no_model, lookup_company=lambda _: COMPANY)
+                self.assertEqual(candidate.status, status)
+                no_model.assert_not_called()
+                if status == "verified":
+                    self.assertEqual(candidate.event_key, f"eis:{PURCHASE}:1")
+                    self.assertIn(candidate.evidence, text)
+
     @patch("backend.ml_integration.classify_protocol", side_effect=AssertionError("Unexpected LLM call"))
     def test_worker_recognizes_rad_with_short_or_full_postgres_name(self, classify):
         from backend.ml_integration import extract_registered

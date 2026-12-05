@@ -1,14 +1,16 @@
 """Загрузка публичных PDF-протоколов из списка TENDER_PROTOCOLS_FILE."""
 
+import hashlib
 import os
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.request import urlopen
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
@@ -25,6 +27,10 @@ MAX_PDF_PAGES = 500
 class ProtocolSource(BaseModel):
     document_id: Text
     source: Source
+    format: Literal["pdf", "docx"] = "pdf"
+    sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    published_at: AwareDatetime | None = None
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 PROTOCOLS = TypeAdapter(list[ProtocolSource])
@@ -33,6 +39,8 @@ PROTOCOLS = TypeAdapter(list[ProtocolSource])
 def collect_documents() -> Iterator[RawDocument | RawRecord]:
     """Загрузить протоколы и сохранить их исходные ID и URL для worker."""
     mode = os.environ.get("TENDER_SOURCE", "manifest")
+    configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
+    source_error = None
     if mode == "gosplan":
         from collectors.gosplan import collect_protocol_records
 
@@ -40,36 +48,71 @@ def collect_documents() -> Iterator[RawDocument | RawRecord]:
         if lookback < 1:
             raise ValueError("GOSPLAN_LOOKBACK_DAYS должен быть положительным")
         since = datetime.now(timezone.utc) - timedelta(days=lookback)
-        for record in collect_protocol_records(
-            since=since, limit=int(os.environ.get("GOSPLAN_LIMIT", "50")),
-            detail_budget=int(os.environ.get("GOSPLAN_DETAIL_BUDGET", "5")),
-        ):
-            yield record.as_queue_record()
-        return
-    if mode != "manifest":
+        try:
+            for record in collect_protocol_records(
+                since=since, limit=int(os.environ.get("GOSPLAN_LIMIT", "50")),
+                detail_budget=int(os.environ.get("GOSPLAN_DETAIL_BUDGET", "5")),
+            ):
+                yield record.as_queue_record()
+        except OSError as exc:
+            if not configured_file:
+                raise
+            source_error = exc
+        else:
+            return
+    elif mode != "manifest":
         raise ValueError("TENDER_SOURCE должен быть manifest или gosplan")
 
-    configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     path = Path(configured_file) if configured_file else DEFAULT_PROTOCOLS_FILE
+    try:
+        yield from _collect_manifest(path)
+    except OSError as exc:
+        if source_error:
+            raise OSError(f"ГосПлан недоступен. Ошибка резервного списка: {exc}") from source_error
+        raise
+    if source_error:
+        raise OSError(f"ГосПлан недоступен. Обработан резервный список протоколов. {source_error}") from source_error
+
+
+def _collect_manifest(path: Path) -> Iterator[RawDocument | RawRecord]:
     try:
         protocols = PROTOCOLS.validate_json(path.read_bytes())
     except ValidationError:
         raise OSError("Некорректный формат манифеста протоколов") from None
     failures = []
-    for protocol in protocols:
-        url = str(protocol.source.url)
+    for spec in protocols:
         try:
-            text = _download_text(url)
+            text = _manifest_text(spec)
         except OSError as exc:
-            failures.append(f"{protocol.document_id}: {exc}")
+            failures.append(f"{spec.document_id}: {exc}")
             continue
-        yield RawDocument(document_id=protocol.document_id, source=protocol.source, text=text)
+        if spec.metadata or spec.published_at:
+            yield RawRecord(source=spec.source.name, source_url=spec.source.url, source_record_id=spec.document_id,
+                            text=text, published_at=spec.published_at, metadata=spec.metadata)
+        else:
+            yield RawDocument(document_id=spec.document_id, source=spec.source, text=text)
     if failures:
         raise OSError("Не получены протоколы: " + "; ".join(failures[:5]))
 
 
 def _download_text(url: str) -> str:
     return _pdf_text(download(url), url)
+
+
+def _manifest_text(spec: ProtocolSource) -> str:
+    url = str(spec.source.url)
+    if "protocol" in spec.metadata and spec.sha256 is None:
+        raise OSError("Для протокола с метаданными укажите SHA-256 исходного файла")
+    if spec.format == "pdf" and spec.sha256 is None:
+        return _download_text(url)
+    payload = download(url)
+    if spec.sha256 and hashlib.sha256(payload).hexdigest() != spec.sha256:
+        raise OSError("SHA-256 протокола не совпадает с манифестом")
+    if spec.format == "docx":
+        from collectors.gosplan import _docx_text
+
+        return _docx_text(payload, url)
+    return _pdf_text(payload, url)
 
 
 def download(url: str) -> bytes:

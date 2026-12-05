@@ -1,4 +1,6 @@
 """Производственный вызов экстрактора из worker и ручного прохода."""
+import os
+
 from backend.repositories.ml_registry import PostgresRegistry
 from ml.classifier import ClassificationError, classify_protocol
 from ml.extractor import extract_candidate
@@ -14,6 +16,8 @@ class ModelUnavailable(RuntimeError):
 
 
 def _classify(text):
+    if os.getenv("TENDER_LOCAL_ONLY") == "1":
+        raise ModelUnavailable("Формат требует внешней модели. Документ сохранён в очереди.")
     try:
         return classify_protocol(text)
     except DocumentTooLong:

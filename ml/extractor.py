@@ -6,7 +6,7 @@ from backend.models.contracts import Candidate, RawDocument
 from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
 from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
-from ml.rad_protocol import extract_rad_protocol
+from ml.rad_protocol import extract_rad_protocol, rad_source_lot
 from ml.registry import FnsRegistry
 from ml.validator import validate_protocol, winner_registry_name
 
@@ -21,10 +21,14 @@ def extract_candidate(
     raise_on_dependency_error: bool = False,
 ) -> Candidate:
     """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
+    source_lot = None
     try:
         facts = None
         if document.source.url.host == "tender.lot-online.ru":
-            facts = extract_rad_protocol(document.text)
+            protocol = getattr(document, "metadata", {}).get("protocol")
+            facts = extract_rad_protocol(document.text, protocol=protocol)
+            if facts and facts.outcome == "won":
+                source_lot = rad_source_lot(protocol, facts.purchase_number, facts.inn)
         if facts is None:
             facts = (classify or classify_protocol)(document.text)
     except ClassificationError as exc:
@@ -37,7 +41,7 @@ def extract_candidate(
     if facts.outcome == "uncertain":
         return Candidate(status="unverified", reason="Результат закупки нельзя определить однозначно")
 
-    validation = validate_protocol(document.text, facts)
+    validation = validate_protocol(document.text, facts, source_lot=source_lot)
     if validation.error:
         return Candidate(status="unverified", reason=validation.error)
 

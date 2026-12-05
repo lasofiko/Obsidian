@@ -48,7 +48,7 @@ NEGATED = re.compile(
 )
 REVISION = re.compile(r"(?im)^\s*(?:редакция|версия|ревизия)\s*(?:№|:)?\s*([1-9][0-9]*)\s*$")
 INN_NUMBER = r"(?P<inn>[0-9]{12}|[0-9]{10})(?!\d)"
-INN_LABEL = r"\bИНН(?:ЮЛ|ФЛ)?\s*(?:№|:)?\s*"
+INN_LABEL = r"\bИНН(?:ЮЛ|ФЛ)?(?:\s*/\s*КПП)?\s*(?:№|:)?\s*"
 INN = re.compile(INN_LABEL + INN_NUMBER, re.IGNORECASE)
 QUOTED_COMPANY = re.compile(r'\b(ооо|пао|оао|зао|ао|ип)\s*[«"„“]([^»"“”]+)[»"“”]')
 RAD_SUBJECT = re.compile(r"^способ\s+и\s+предмет\s+закупки\s*:", re.I | re.M)
@@ -57,7 +57,7 @@ RAD_COMPANY_AND_INN = re.compile(
     r'(?P<name>(?:ООО|ПАО|ОАО|ЗАО|АО|ИП)\s*[«"][^»"\n]+[»"])'
     r'\s*(?:\(\s*(?:(?P<full_name>(?:общество с ограниченной ответственностью|'
     r'(?:публичное |открытое |закрытое )?акционерное общество)'
-    r'\s*[«"][^»"\n]+[»"])\s*,\s*)?|,\s*)'
+    r'\s*[«"][^»"\n]+[»"])\s*,\s*)?|,\s*|(?=ИНН\s*/\s*КПП))'
     + INN_LABEL + INN_NUMBER,
     re.I,
 )
@@ -293,7 +293,7 @@ def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[s
     return cancellation, cancellation_revisions, saw_cancellation
 
 
-def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
+def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None = None) -> ProtocolValidation:
     """Проверяет исходное решение и его отмену в следующей части протокола."""
     scope = facts.scope_evidence
     evidence = facts.evidence
@@ -307,7 +307,7 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
     lot = normalize_lot(facts.lot)
     lot_pattern = re.compile(rf"\bлот(?:а|у|е|ом)?\s*(?:no\.?\s*)?{re.escape(lot)}(?![\w/-]|\.\w)")
     numbered_lot = lot_pattern.search(normalize_lot(scope))
-    if not numbered_lot and not (lot == "1" and rad_single_lot(scope)):
+    if not numbered_lot and source_lot != lot and not (lot == "1" and rad_single_lot(scope)):
         return ProtocolValidation(error="Цитата не подтверждает номер лота")
     decision = normalize_lot(evidence)
     decision_purchases = set(PURCHASE_REFERENCE.findall(decision))

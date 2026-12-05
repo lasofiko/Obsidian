@@ -117,3 +117,43 @@ def test_manifest_delivers_remaining_protocols_after_one_failure(tmp_path, monke
     assert next(documents).document_id == "second"
     with pytest.raises(OSError, match="first"):
         next(documents)
+
+
+def test_gosplan_failure_delivers_verified_manifest_bytes_before_reporting_error(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    import pytest
+
+    from collectors import gosplan, tenders
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Итог закупки</w:t></w:r></w:p></w:body></w:document>')
+    payload = buffer.getvalue()
+    metadata = {"protocol": {"purchase_number": NUMBER}}
+    manifest = tmp_path / "source.json"
+    manifest.write_text(json.dumps([{"document_id": "rad-1", "source": {"name": "РАД", "url": "https://example.test/doc"},
+                                    "format": "docx", "sha256": hashlib.sha256(payload).hexdigest(),
+                                    "published_at": PUBLISHED + "+03:00", "metadata": metadata}]))
+
+    def unavailable(**_):
+        raise OSError("timeout")
+
+    monkeypatch.setenv("TENDER_SOURCE", "gosplan")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(gosplan, "collect_protocol_records", unavailable)
+    monkeypatch.setattr(tenders, "download", lambda _: payload)
+    documents = collect_documents()
+    record = next(documents)
+    assert (record.text, record.metadata, record.published_at.isoformat()) == (
+        "Итог закупки", metadata, PUBLISHED + "+03:00")
+    with pytest.raises(OSError, match="ГосПлан недоступен"):
+        next(documents)
+
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setattr(tenders, "download", lambda _: payload + b"mismatch")
+    with pytest.raises(OSError, match="SHA-256"):
+        list(collect_documents())
