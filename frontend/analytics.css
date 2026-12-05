@@ -11,20 +11,6 @@
     font: 610 clamp(20px, 2vw, 27px)/1.2 var(--ui-font);
 }
 
-.st-key-studio_analytics_group [role="radiogroup"] {
-    flex-wrap: wrap;
-    gap: 4px 20px;
-}
-.st-key-studio_analytics_group label:has(input[type="radio"]) {
-    min-height: 36px;
-    margin: 0;
-}
-.st-key-studio_analytics_group label:has(input:focus-visible) {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-    border-radius: 4px;
-}
-
 .st-key-studio_breakdown .studio-bar-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(3ch, max-content);
     padding-block: 9px;
@@ -35,6 +21,14 @@
 }
 
 @media (max-width: 640px) {
+    .st-key-studio_breakdown [data-testid="stHorizontalBlock"] {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .st-key-studio_breakdown [data-testid="stColumn"] {
+        width: 100% !important;
+        flex-basis: auto !important;
+    }
     .st-key-studio_breakdown .studio-bar-row {
         grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(3ch, max-content);
     }
