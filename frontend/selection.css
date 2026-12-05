@@ -9,13 +9,13 @@
     color: inherit;
 }
 :is(.st-key-studio_selection_mode, .st-key-studio_status) button[aria-checked="false"]:hover {
-    background: var(--blue-pale);
-    color: var(--ink);
+    background: var(--blue-pale) !important;
+    color: var(--ink) !important;
 }
 :is(.st-key-studio_selection_mode, .st-key-studio_status) button[aria-checked="true"] {
-    background: var(--blue-soft);
-    color: var(--ink);
-    border-color: var(--muted);
+    background: var(--blue-soft) !important;
+    color: var(--ink) !important;
+    border-color: var(--muted) !important;
     font-weight: 600;
 }
 :is(.st-key-studio_selection_mode, .st-key-studio_status) button[role="radio"]:focus-visible {
