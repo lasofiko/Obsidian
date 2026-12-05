@@ -124,7 +124,7 @@ def test_api_success(monkeypatch):
         page = AppTest.from_file("app.py")
         page.query_params["page"] = "feed"
         page.run()
-        next(b for b in page.button if b.label == "Сформировать выборку").click().run()
+        page.button(key="studio_apply").click().run()
         assert not page.exception and len(page.expander) == 1
         assert get.call_args.args[0].endswith("/api/selection")
         assert get.call_args.kwargs["params"] == {}
