@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import shlex
 from dataclasses import dataclass, field
+from html import unescape
 from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError
@@ -13,6 +15,47 @@ from urllib.request import Request, urlopen
 
 class ClassificationError(Exception):
     """Модель недоступна или не вернула ожидаемый результат."""
+
+
+class GatewayError(ClassificationError):
+    def __init__(self, status: int, detail: str):
+        self.status = status
+        super().__init__(f"API модели вернул HTTP {status}" + (f" — {detail}" if detail else ""))
+
+
+def _http_error_detail(error: HTTPError, api_key: str) -> str:
+    try:
+        raw = error.read(8192).decode("utf-8", errors="replace") if error.fp is not None else ""
+    except OSError:
+        raw = ""
+    finally:
+        error.close()
+
+    detail = ""
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        title = re.search(r"<title\b[^>]*>([^<]{0,250})</title\s*>", raw, re.I)
+        if title or "text/html" in (error.headers or {}).get("Content-Type", "").lower():
+            detail = "шлюз вернул HTML вместо ответа API"
+            if title:
+                detail += f": {unescape(title[1])}"
+    else:
+        value = payload.get("error", payload) if isinstance(payload, dict) else None
+        if isinstance(value, dict):
+            fields = (value.get(field) for field in ("code", "message", "detail"))
+            detail = ": ".join(field for field in fields if isinstance(field, str) and field)
+        elif isinstance(value, str):
+            detail = value
+
+    headers = error.headers or {}
+    request_id = headers.get("x-request-id") or headers.get("x-correlation-id") or headers.get("cf-ray") or ""
+    if re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", request_id):
+        detail = " · ".join(filter(None, (detail, f"request ID {request_id}")))
+    if api_key:
+        detail = detail.replace(api_key, "[ключ скрыт]")
+    detail = re.sub(r"""(?i)\bBearer\s+[^\s,;"']+|\bsk-[a-zA-Z0-9._-]{8,}""", "[ключ скрыт]", detail)
+    return " ".join("".join(c if c.isprintable() else " " for c in detail).split())[:400]
 
 
 class JsonModel(Protocol):
@@ -55,7 +98,7 @@ class ChatCompletionsAdapter:
             with urlopen(request, timeout=self.timeout) as response:
                 content = json.load(response)["choices"][0]["message"]["content"]
         except HTTPError as exc:
-            raise ClassificationError(f"API модели вернул HTTP {exc.code}") from None
+            raise GatewayError(exc.code, _http_error_detail(exc, self.api_key)) from None
         except OSError:
             raise ClassificationError("API модели временно недоступен") from None
         except (KeyError, IndexError, TypeError, ValueError):

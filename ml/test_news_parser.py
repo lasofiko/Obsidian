@@ -2,12 +2,12 @@ import io
 import json
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.models.contracts import RawDocument
 from ml.llm_adapter import ClassificationError
 from ml.news_filter import export_selection
-from ml.news_parser import NewsResult, parse_news, process_available
+from ml.news_parser import NewsResult, main, parse_news, process_available
 
 PLANNED = "Компания «Механика» планирует открыть новый цех в Перми."
 FUNDED = "Компания «Механика» получила заём на закупку оборудования."
@@ -27,6 +27,15 @@ def planned(**changes):
 
 
 class NewsParserTest(unittest.TestCase):
+    def test_gateway_check_uses_a_short_prompt_without_opening_article_files(self):
+        model = Mock(model="test-model")
+        model.complete_json.return_value = '{"ok": true}'
+        with patch("ml.news_parser.model_from_environment", return_value=model):
+            with tempfile.TemporaryDirectory() as directory:
+                missing = f"{directory}/missing-source.jsonl"
+                self.assertEqual(main(["--check-gateway", "--input", missing]), 0)
+        model.complete_json.assert_called_once_with("Ответь только JSON-объектом.", 'Верни {"ok": true}.')
+
     def parse(self, payload):
         model = Mock()
         model.complete_json.return_value = json.dumps(payload, ensure_ascii=False)

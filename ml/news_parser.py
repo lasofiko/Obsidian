@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from backend.models.contracts import Inn, RawDocument, Text
 from backend.models.event import Source
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_text
-from ml.llm_adapter import ClassificationError, JsonModel, model_from_environment
+from ml.llm_adapter import ClassificationError, GatewayError, JsonModel, model_from_environment
 from ml.news_filter import score_news
 from ml.validator import INN, date_is_named
 
@@ -209,7 +209,7 @@ def process_available(
             except ClassificationError as exc:
                 logger.error("%s: %s", document.document_id, exc)
                 failures += 1
-                if re.search(r"HTTP (401|402|403|404|429)\b", str(exc)):
+                if isinstance(exc, GatewayError) and exc.status in {401, 402, 403, 404, 429}:
                     break
                 continue
         output.write(result.model_dump_json() + "\n")
@@ -231,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=int, default=0, help="секунды между проходами, 0 — один проход")
     parser.add_argument("--min-score", type=int, default=2, help="порог экономического фильтра V4")
     parser.add_argument("--no-filter", action="store_true", help="передавать в модель все статьи")
+    parser.add_argument("--check-gateway", action="store_true", help="проверить шлюз одним коротким запросом без статей")
     args = parser.parse_args(argv)
     if (args.input.resolve() == args.output.resolve() or (args.limit is not None and args.limit < 1)
             or args.interval < 0 or args.min_score < 1):
@@ -239,6 +240,17 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         model = model_from_environment(env_file=ENV_FILE)
+        if args.check_gateway:
+            logger.info("Проверяю модель %s коротким запросом", model.model)
+            content = model.complete_json("Ответь только JSON-объектом.", 'Верни {"ok": true}.')
+            try:
+                payload = json.loads(content)
+            except ValueError:
+                raise ClassificationError("Шлюз ответил, но модель не вернула JSON") from None
+            if payload != {"ok": True} or payload["ok"] is not True:
+                raise ClassificationError("Шлюз ответил, но модель вернула неожиданный контрольный результат")
+            logger.info("Шлюз ответил, JSON получен")
+            return 0
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("a+", encoding="utf-8") as output:
             fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)

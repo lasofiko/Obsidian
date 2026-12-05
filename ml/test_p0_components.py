@@ -130,6 +130,37 @@ class AdapterTest(unittest.TestCase):
                 adapter.complete_json("Промпт", "Текст")
             self.assertEqual(request.call_args.args[0].full_url, "https://gateway.example/v1/chat/completions")
 
+    def test_gateway_error_preserves_reason_and_request_id_without_logging_credentials(self):
+        key = "test-key-not-for-logs"
+        adapter = ChatCompletionsAdapter("https://gateway.example/v1", key, "gateway")
+        denied = HTTPError(
+            "https://gateway.example/v1/chat/completions", 403, "Forbidden",
+            {"x-request-id": "req-42"},
+            io.BytesIO(json.dumps({
+                "error": {"code": "model_access_denied", "message": f"Key {key}, Bearer separate-token\nDenied"},
+            }).encode()),
+        )
+        with patch("ml.llm_adapter.urlopen", side_effect=denied):
+            with self.assertRaises(ClassificationError) as error:
+                adapter.complete_json("Промпт", "Текст")
+        message = str(error.exception)
+        self.assertIn("HTTP 403", message)
+        self.assertIn("model_access_denied", message)
+        self.assertIn("req-42", message)
+        self.assertNotIn(key, message)
+        self.assertNotIn("separate-token", message)
+        self.assertNotIn("\n", message)
+        self.assertTrue(denied.fp.closed)
+
+    def test_html_access_denied_reports_only_page_title(self):
+        adapter = ChatCompletionsAdapter("https://gateway.example/v1", "test-key", "gateway")
+        html = b"<!doctype html><title>Access denied</title><body>internal diagnostic</body>"
+        denied = HTTPError("https://gateway.example", 403, "Forbidden", {}, io.BytesIO(html))
+        with patch("ml.llm_adapter.urlopen", side_effect=denied):
+            with self.assertRaisesRegex(ClassificationError, "HTML.*Access denied") as error:
+                adapter.complete_json("Промпт", "Текст")
+        self.assertNotIn("internal diagnostic", str(error.exception))
+
     def test_validates_json_allowlist_outcome_fields_and_field_types(self):
         for body in (
             'not JSON',
