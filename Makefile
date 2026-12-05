@@ -14,7 +14,8 @@ logs:
 ps:
 	$(DC) ps -a
 migrate:
-	$(DC) run --rm migrate
+	$(DC) up -d --wait db
+	$(DC) run --rm --no-deps --build migrate
 test:
 	python3 scripts/check-stack.py test
 demo:

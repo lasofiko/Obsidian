@@ -5,12 +5,13 @@ from itertools import islice
 from unicodedata import normalize
 
 from psycopg.types.json import Jsonb
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
+from backend.database.connection import postgres_engine
 from ml.entity_resolver import company_name_key
 from shared.contracts import Company
 
-engine = create_engine("postgresql+psycopg://", pool_pre_ping=True, connect_args={"connect_timeout": 5})
+engine = postgres_engine(pool_pre_ping=True)
 logger = logging.getLogger(__name__)
 REGISTRY_WRITE_LOCK = text("SELECT pg_advisory_xact_lock(223, hashtext(current_schema()))")
 

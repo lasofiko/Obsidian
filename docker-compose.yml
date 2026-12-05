@@ -10,10 +10,12 @@ x-app: &app
 
 x-db-env: &db-env
   PGHOST: db
+  PGPORT: "5432"
   PGDATABASE: ${POSTGRES_DB:-obsidian}
   PGUSER: ${POSTGRES_USER:-obsidian}
   PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
   PGCONNECT_TIMEOUT: ${PGCONNECT_TIMEOUT:-5}
+  PGREQUIREAUTH: scram-sha-256,md5
 
 x-pipeline: &pipeline
   <<: *app
@@ -53,11 +55,18 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-obsidian}
       POSTGRES_USER: ${POSTGRES_USER:-obsidian}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       <<: *health
-      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      test:
+        - CMD-SHELL
+        - >-
+          LC_ALL=C PGCONNECT_TIMEOUT=3 PGREQUIREAUTH=scram-sha-256,md5
+          PGHOST=db PGPORT=5432 PGUSER="$$POSTGRES_USER"
+          PGDATABASE="$$POSTGRES_DB" PGPASSWORD="$$POSTGRES_PASSWORD"
+          psql -X -w -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null
     logging: *logging
     restart: unless-stopped
     stop_grace_period: 1m
@@ -67,7 +76,7 @@ services:
     environment: *db-env
     depends_on:
       db: {condition: service_healthy}
-    command: ["sh", "-ec", "alembic upgrade head && exec alembic current"]
+    command: ["python", "-m", "backend.database.migrate"]
   api:
     <<: *pipeline
     command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

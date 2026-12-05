@@ -20,23 +20,28 @@ def run_checks(mode, directory):
     manifest.chmod(0o644)
     failure = directory / "migration-failure.yml"
     failure.write_text("services:\n  migrate:\n    command: [alembic, upgrade, missing_test_revision]\n")
+    fast_health = directory / "fast-health.yml"
+    fast_health.write_text(
+        "services:\n  db:\n    healthcheck:\n      interval: 1s\n      retries: 3\n      start_period: 0s\n"
+    )
     # Ignore the operator's .env, database settings, LLM keys, and input mounts.
     env = {k: v for k, v in os.environ.items()
            if k in {"HOME", "PATH", "TMPDIR", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"}
            or k.startswith(("DOCKER_", "BUILDX_"))}
     env.update(POSTGRES_DB="factscope_test", POSTGRES_USER="factscope_test",
-               POSTGRES_PASSWORD=uuid4().hex, TENDER_PROTOCOLS_FILE="/app/tender-input/empty.json",
+               POSTGRES_PASSWORD=uuid4().hex + "$literal # ' \" \\ : ? @",
+               TENDER_PROTOCOLS_FILE="/app/tender-input/empty.json",
                TENDER_INPUT_DIR=str(directory), MSP_DATA_DIR=str(directory),
                FACTSCOPE_API_PORT="0", FACTSCOPE_UI_PORT="0")
 
-    def dc(*args, second=False, broken=False, capture=False, check=True):
+    def dc(*args, second=False, override=None, settings=None, capture=False, check=True):
         name = project + ("-second" if second else "")
         options = ["docker", "compose", "--env-file", os.devnull, "-p", name,
                    "-f", str(ROOT / "docker-compose.yml")]
-        if broken:
-            options.extend(["-f", str(failure)])
-        return subprocess.run(options + list(args), cwd=ROOT, env=env, check=check,
-                              stdout=subprocess.PIPE if capture else None, text=True)
+        if override is not None:
+            options.extend(["-f", str(override)])
+        return subprocess.run(options + list(args), cwd=ROOT, env={**env, **(settings or {})},
+                              check=check, capture_output=capture, text=True)
 
     def address(service, port, second=False):
         return "http://" + dc("port", service, str(port), second=second, capture=True).stdout.strip()
@@ -49,7 +54,7 @@ def run_checks(mode, directory):
     try:
         dc("build", "migrate")
         if mode == "test":
-            result = dc("up", "-d", "frontend", "worker", broken=True, check=False)
+            result = dc("up", "-d", "frontend", "worker", override=failure, check=False)
             assert result.returncode != 0, "Стенд запустился при ошибке миграции"
             failed = dc("ps", "-a", "--status", "exited", "--format", "{{.ExitCode}}",
                         "migrate", capture=True).stdout.strip()
@@ -57,6 +62,43 @@ def run_checks(mode, directory):
             assert not dc("ps", "--status", "running", "-q", "api", "worker", "frontend",
                           capture=True).stdout.strip(), "Сервисы обошли ошибку миграции"
         dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+        if mode == "test":
+            ids = dc("ps", "-a", "-q", "db", "migrate", "api", "worker", "frontend",
+                     capture=True).stdout.split()
+            containers = subprocess.run(["docker", "inspect", *ids], env=env,
+                                        check=True, capture_output=True, text=True)
+            services = {item["Config"]["Labels"]["com.docker.compose.service"]: item
+                        for item in json.loads(containers.stdout)}
+            db = services["db"]
+            assert db["State"]["Health"]["Status"] == "healthy"
+            assert services["migrate"]["State"]["Status"] == "exited"
+            assert services["migrate"]["State"]["ExitCode"] == 0
+            db_env = dict(item.split("=", 1) for item in db["Config"]["Env"])
+            assert db_env["POSTGRES_PASSWORD"] == env["POSTGRES_PASSWORD"], "Пароль искажён в db"
+            for service in ("migrate", "api", "worker"):
+                app_env = dict(item.split("=", 1) for item in services[service]["Config"]["Env"])
+                assert all(app_env[pg] == db_env[postgres] for pg, postgres in (
+                    ("PGUSER", "POSTGRES_USER"), ("PGPASSWORD", "POSTGRES_PASSWORD"), ("PGDATABASE", "POSTGRES_DB"),
+                )), f"Реквизиты {service} и db различаются"
+
+            missing = dc("config", "--quiet", settings={"POSTGRES_PASSWORD": ""}, check=False, capture=True)
+            assert missing.returncode and "POSTGRES_PASSWORD" in missing.stderr
+            dc("stop", "frontend", "api", "worker")
+            for key, value, variable, diagnostic in (
+                ("POSTGRES_PASSWORD", uuid4().hex, "PGPASSWORD", "Отказ парольной авторизации"),
+                ("POSTGRES_DB", "missing_test_db", "PGDATABASE", "Целевая БД отсутствует"),
+            ):
+                settings = {key: value}
+                result = dc("up", "-d", "--wait", "--wait-timeout", "25", "db",
+                            settings=settings, override=fast_health, check=False)
+                assert result.returncode, "PostgreSQL прошёл healthcheck с неверной конфигурацией"
+                health = dc("ps", "--format", "{{.Health}}", "db", settings=settings, capture=True)
+                assert health.stdout.strip() == "unhealthy", health.stdout
+                result = dc("run", "--rm", "--no-deps", "-T", "-e", variable, "migrate",
+                            settings={**settings, variable: value}, check=False, capture=True)
+                assert result.returncode and diagnostic in result.stderr, diagnostic
+            dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+            dc("run", "--rm", "--no-deps", "-T", "migrate")
         api = address("api", 8000)
         assert get(api + "/health") == {"status": "ok"}
         with urlopen(address("frontend", 8501) + "/_stcore/health", timeout=5) as response:
@@ -84,8 +126,11 @@ def run_checks(mode, directory):
             dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", second=True)
             assert get(address("api", 8000, True) + "/events") == []
             assert address("frontend", 8501, True) != address("frontend", 8501)
-            dc("down")
+            dc("restart", "db")
             dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
+            assert get(address("api", 8000) + "/events") == events
+            dc("down")
+            dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend")
             assert get(address("api", 8000) + "/events") == events
         print("DEV-01: одна карточка, один триггер, одно уведомление после двух проходов.")
     except (Exception, KeyboardInterrupt):

@@ -1,15 +1,26 @@
 from alembic import context
-from sqlalchemy import create_engine
 
-# libpq reads the same PG* variables as backend.database.events.
-url = "postgresql+psycopg://"
+from backend.database.connection import POSTGRES_DIALECT, postgres_engine
+
+
+def migrate(connection):
+    context.configure(connection=connection)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 if context.is_offline_mode():
-    context.configure(url=url, literal_binds=True)
+    context.configure(url=POSTGRES_DIALECT, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
 else:
-    engine = create_engine(url)
-    with engine.connect() as connection:
-        context.configure(connection=connection)
-        with context.begin_transaction():
-            context.run_migrations()
+    connection = context.config.attributes.get("connection")
+    if connection is not None:
+        migrate(connection)
+    else:
+        engine = postgres_engine()
+        try:
+            with engine.connect() as connection:
+                migrate(connection)
+        finally:
+            engine.dispose()
