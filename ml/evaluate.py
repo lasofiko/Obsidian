@@ -1,0 +1,69 @@
+"""Проверка ML на размеченных протоколах с выводом кандидатов и метрик."""
+
+import argparse
+import json
+from pathlib import Path
+
+from backend.models.contracts import RawDocument
+from ml.entity_resolver import company_name_key
+from ml.extractor import extract_candidate
+
+DEFAULT_FIXTURES = Path(__file__).resolve().parents[1] / "data/evaluation/development.json"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
+    parser.add_argument("--case", help="Проверить один случай по case_id")
+    parser.add_argument("--pdf", type=Path, help="Полный локальный PDF исходного документа для --case")
+    arguments = parser.parse_args()
+    if arguments.pdf and not arguments.case:
+        parser.error("--pdf требует --case")
+
+    fixtures = json.loads(arguments.fixtures.read_text(encoding="utf-8"))
+    cases = [case for case in fixtures if not arguments.case or case["case_id"] == arguments.case]
+    if not cases:
+        parser.error("В файле нет указанного случая")
+
+    status_correct = signal_tp = signal_fp = signal_fn = evidence_correct = 0
+    for case in cases:
+        raw = dict(case["raw_document"])
+        if arguments.pdf:
+            from collectors.tenders import _pdf_text
+
+            raw["text"] = _pdf_text(arguments.pdf.read_bytes(), raw["source"]["url"])
+        document = RawDocument.model_validate(raw)
+        candidate = extract_candidate(document)
+        expected = case["expected"]
+        expected_signal = expected["status"] == "verified"
+        actual_signal = candidate.status == "verified"
+        correct_signal = (
+            expected_signal and actual_signal
+            and candidate.event_type == expected.get("event_type")
+            and candidate.inn == expected.get("inn")
+            and company_name_key(candidate.company_name) == company_name_key(expected.get("company_name") or "")
+        )
+        exact_evidence = bool(candidate.evidence and candidate.evidence in document.text)
+        status_correct += candidate.status == expected["status"]
+        signal_tp += correct_signal
+        signal_fp += actual_signal and not correct_signal
+        signal_fn += expected_signal and not correct_signal
+        evidence_correct += exact_evidence
+        print(json.dumps({
+            "case_id": case["case_id"], "source": str(document.source.url),
+            "role": "winner" if actual_signal else None,
+            "candidate": candidate.model_dump(),
+            "expected_status": expected["status"], "exact_evidence": exact_evidence,
+        }, ensure_ascii=False))
+
+    print(json.dumps({
+        "cases": len(cases), "status_accuracy": status_correct / len(cases),
+        "signal_precision": signal_tp / (signal_tp + signal_fp) if signal_tp + signal_fp else None,
+        "signal_recall": signal_tp / (signal_tp + signal_fn) if signal_tp + signal_fn else None,
+        "exact_evidence_count": evidence_correct,
+    }, ensure_ascii=False))
+    return int(status_correct != len(cases) or bool(signal_fp or signal_fn))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

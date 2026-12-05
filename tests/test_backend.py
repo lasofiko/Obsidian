@@ -70,9 +70,23 @@ def test_upgrade_populated_database(isolated_db):
     from ml.entity_resolver import company_name_key
     assert registry.companies_by_match_key(company_name_key(company.name)) == [company]
     with registry.engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
         assert conn.scalar(text("SELECT payload FROM events WHERE event_id='migration-test'")) == payload
         assert conn.execute(text("SELECT rule_id FROM triggers WHERE event_id='migration-test'")).scalars().all() == ["tender_winner_credit"]
+
+
+@pytest.mark.parametrize("isolated_db", ["0006"], indirect=True)
+def test_upgrade_preserves_company_lookup_by_name(isolated_db):
+    from backend.repositories.ml_registry import PostgresRegistry
+    from ml.entity_resolver import company_name_key
+
+    company = Company(inn="6163219921", name="ООО «Регион – Юг»", as_of="2026-11-10")
+    registry.import_companies([company])
+    with registry.engine.begin() as conn:
+        conn.execute(text("UPDATE companies SET match_key='ооо регион – юг' WHERE inn=:inn"), {"inn": company.inn})
+    command.upgrade(Config("alembic.ini"), "head")
+    matched, = PostgresRegistry().by_name(company_name_key("ООО Регион-Юг"))
+    assert matched.inn == company.inn
 
 
 def test_registry_pipeline_api(isolated_db):
@@ -272,6 +286,32 @@ def test_database_unavailable_returns_503(monkeypatch):
     assert client.get("/health").status_code == 503
     assert client.get("/api/events").status_code == 503
     assert client.post("/api/pipeline/run").status_code == 503
+
+
+def test_worker_publishes_and_retracts_rad_protocol_without_model(isolated_db, monkeypatch):
+    from unittest.mock import Mock
+    from backend import ml_integration
+    from ml.test_extractor import RAD_TEXT, INN
+
+    classify = Mock(side_effect=AssertionError("Протокол РАД должен обрабатываться локально"))
+    monkeypatch.setattr(ml_integration, "classify_protocol", classify)
+    registry.import_companies([Company(inn=INN, name="ООО «ТМ»", as_of="2026-11-10")], control_dataset=True)
+    doc = {"document_id": "rad-worker", "source": {"name": "РАД", "url": "https://tender.lot-online.ru/test"},
+           "text": RAD_TEXT}
+    client = TestClient(app)
+    assert process_queue(lambda: [doc])["published"] == 1
+    assert process_queue(lambda: [doc])["processed"] == 0
+    card, = client.get("/events").json()
+    product, = client.get("/api/triggers").json()
+    assert card["inn"] == product["inn"] == INN
+    assert product["rule_id"] == "tender_winner_credit"
+
+    updated = {**doc, "text": RAD_TEXT + "\nРедакция №2\nИтоги закупки отменены."}
+    assert process_queue(lambda: [updated])["errors"] == []
+    assert client.get("/events").json() == client.get("/api/triggers").json() == []
+    assert [n["kind"] for n in client.get("/notifications").json()] == ["published", "cancelled"]
+    assert {c["outcome"] for c in client.get("/candidates").json()} == {"published", "cancelled"}
+    classify.assert_not_called()
 
 
 def test_manual_pipeline_reports_busy_while_lock_is_held(isolated_db):

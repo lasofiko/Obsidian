@@ -1,7 +1,9 @@
 import io
 import json
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, patch
 
@@ -72,6 +74,31 @@ class DuplicateTest(unittest.TestCase):
 
 
 class AdapterTest(unittest.TestCase):
+    def test_optional_empty_gateway_values_and_explicit_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text("LLM_BASE_URL=\nLLM_API_KEY=\nLLM_MODEL=\n")
+            with patch.dict("os.environ", {}, clear=True), self.assertRaisesRegex(ClassificationError, "DEEPSEEK_API_KEY"):
+                model_from_environment(env_file=env_file)
+            env_file.write_text("LLM_BASE_URL=https://local.example/v1\nLLM_API_KEY=file\nLLM_MODEL=file\n")
+            with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "env"}, clear=True):
+                self.assertEqual(model_from_environment(env_file=env_file).api_key, "env")
+
+    def test_reads_local_gateway_without_reusing_its_key_for_an_env_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text(
+                'LLM_BASE_URL=https://local.example/v1\nLLM_MODEL="model id"\nLLM_API_KEY=local-test\n'
+            )
+            with patch.dict("os.environ", {}, clear=True):
+                adapter = model_from_environment(env_file=env_file)
+                self.assertEqual(adapter.base_url, "https://local.example/v1")
+                self.assertEqual(adapter.model, "model id")
+                self.assertEqual(adapter.api_key, "local-test")
+            with patch.dict("os.environ", {"LLM_BASE_URL": "https://other.example/v1"}, clear=True):
+                with self.assertRaisesRegex(ClassificationError, "LLM_API_KEY"):
+                    model_from_environment(env_file=env_file)
+
     def test_gateway_uses_its_own_key_endpoint_and_model(self):
         env = {
             "LLM_BASE_URL": "https://gateway.example/v1/",
@@ -112,6 +139,37 @@ class AdapterTest(unittest.TestCase):
             with self.assertRaisesRegex(ClassificationError, "пустой"):
                 adapter.complete_json("Промпт", "Текст")
             self.assertEqual(request.call_args.args[0].full_url, "https://gateway.example/v1/chat/completions")
+
+    def test_gateway_error_preserves_reason_and_request_id_without_logging_credentials(self):
+        key = "test-key-not-for-logs"
+        adapter = ChatCompletionsAdapter("https://gateway.example/v1", key, "gateway")
+        denied = HTTPError(
+            "https://gateway.example/v1/chat/completions", 403, "Forbidden",
+            {"x-request-id": "req-42"},
+            io.BytesIO(json.dumps({
+                "error": {"code": "model_access_denied", "message": f"Key {key}, Bearer separate-token\nDenied"},
+            }).encode()),
+        )
+        with patch("ml.llm_adapter.urlopen", side_effect=denied):
+            with self.assertRaises(ClassificationError) as error:
+                adapter.complete_json("Промпт", "Текст")
+        message = str(error.exception)
+        self.assertIn("HTTP 403", message)
+        self.assertIn("model_access_denied", message)
+        self.assertIn("req-42", message)
+        self.assertNotIn(key, message)
+        self.assertNotIn("separate-token", message)
+        self.assertNotIn("\n", message)
+        self.assertTrue(denied.fp.closed)
+
+    def test_html_access_denied_reports_only_page_title(self):
+        adapter = ChatCompletionsAdapter("https://gateway.example/v1", "test-key", "gateway")
+        html = b"<!doctype html><title>Access denied</title><body>internal diagnostic</body>"
+        denied = HTTPError("https://gateway.example", 403, "Forbidden", {}, io.BytesIO(html))
+        with patch("ml.llm_adapter.urlopen", side_effect=denied):
+            with self.assertRaisesRegex(ClassificationError, "HTML.*Access denied") as error:
+                adapter.complete_json("Промпт", "Текст")
+        self.assertNotIn("internal diagnostic", str(error.exception))
 
     def test_validates_json_allowlist_outcome_fields_and_field_types(self):
         for body in (

@@ -6,7 +6,9 @@ from backend.models.contracts import Candidate, RawDocument
 from ml.classifier import EVENT_TYPE, ClassificationError, TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent, find_duplicate_keys, normalize_lot, tender_event_key
 from ml.entity_resolver import CompanyLookup, CompanyQuery, CompanyRegistry, resolve_company
-from ml.validator import validate_protocol
+from ml.rad_protocol import extract_rad_protocol
+from ml.registry import FnsRegistry
+from ml.validator import validate_protocol, winner_registry_name
 
 
 def extract_candidate(
@@ -17,9 +19,13 @@ def extract_candidate(
     known_events: Iterable[KnownEvent] = (),
     classify: Callable[[str], TenderFacts] | None = None,
 ) -> Candidate:
-    """Принимает локальный реестр и ранее подтверждённые события от вызывающего кода."""
+    """Обрабатывает протокол, используя локальный снимок МСП по умолчанию."""
     try:
-        facts = (classify or classify_protocol)(document.text)
+        facts = None
+        if document.source.url.host == "tender.lot-online.ru":
+            facts = extract_rad_protocol(document.text)
+        if facts is None:
+            facts = (classify or classify_protocol)(document.text)
     except ClassificationError as exc:
         return Candidate(status="unverified", reason=str(exc))
 
@@ -28,19 +34,23 @@ def extract_candidate(
     if facts.outcome == "uncertain":
         return Candidate(status="unverified", reason="Результат закупки нельзя определить однозначно")
 
-    revision, error = validate_protocol(document.text, facts)
-    if error:
-        return Candidate(status="unverified", reason=error)
+    validation = validate_protocol(document.text, facts)
+    if validation.error:
+        return Candidate(status="unverified", reason=validation.error)
 
     key = tender_event_key(facts.purchase_number, facts.lot)
-    if facts.outcome == "cancelled":
+    revision = validation.revision
+    if validation.cancellation:
         return Candidate(
             status="cancelled", reason="В документе подтверждена отмена итогов",
-            event_key=key, revision=revision, evidence=facts.evidence,
+            event_key=key, revision=revision, evidence=validation.cancellation,
         )
 
+    if registry is None and lookup_company is None:
+        registry = FnsRegistry()
     company, reason = resolve_company(
-        CompanyQuery(facts.company_name, facts.inn, facts.company_region, facts.company_okved),
+        CompanyQuery(facts.company_name, facts.inn, facts.company_region, facts.company_okved,
+                     registered_name=winner_registry_name(facts)),
         registry=registry, lookup=lookup_company,
     )
     if not company:

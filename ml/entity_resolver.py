@@ -47,7 +47,8 @@ def normalize_company(value: str) -> str:
 
 
 def company_name_key(value: str) -> str:
-    return " ".join(re.sub(r'[«»"„“”]', '', normalize_company(value)).split())
+    value = re.sub(r'[«»"„“”]', '', normalize_company(value))
+    return " ".join(re.sub(r"\s*[-–]\s*", "-", value).split())
 
 
 def region_key(value: str) -> str:
@@ -102,9 +103,13 @@ class CompanyQuery:
     inn: str | None = None
     region: str | None = None
     okved: str | None = None
+    registered_name: str | None = None
 
     def matches(self, company: RegistryCompany, *, require_metadata: bool) -> bool:
-        if company_name_key(self.name) not in {company_name_key(name) for name in company.names()}:
+        names = {company_name_key(self.name)}
+        if self.inn and self.registered_name:
+            names.add(company_name_key(self.registered_name))
+        if names.isdisjoint(company_name_key(name) for name in company.names()):
             return False
         regions = {region_key(value) for value in (company.region, company.region_code) if value}
         if self.region and (regions or require_metadata) and region_key(self.region) not in regions:

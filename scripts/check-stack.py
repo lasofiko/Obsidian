@@ -73,7 +73,7 @@ def run_checks(mode, directory):
         dc("stop", "worker")
         if mode == "test":
             dc("run", "--rm", "--no-deps", "-T", "-e", "FACTSCOPE_TEST_DB=1", "worker",
-               "python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests", "ml", "frontend")
+               "python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests", "ml", "frontend", "collectors")
         for _ in range(2):
             dc("run", "--rm", "--no-deps", "-T", "worker", "python", "-m", "backend.registry_demo")
             events = get(api + "/events")
