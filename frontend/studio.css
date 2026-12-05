@@ -245,7 +245,7 @@ html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
     gap: clamp(26px, 4vh, 52px);
     padding-block: 16px;
 }
-[data-testid="stMain"] :is(.studio-hero h1, .studio-story h2, .landing-example-heading h2) {
+[data-testid="stMain"] :is(.studio-hero h1, .studio-story h2, .landing-use-cases h3, .landing-example-heading h2) {
     margin: 0;
     padding: 0;
     font-family: "Cormorant Garamond", Georgia, serif;
@@ -259,7 +259,7 @@ html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
     font-size: clamp(51.2px, min(8.68vw, 17.54vh), 171.5px);
     line-height: .812;
 }
-html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h3, p, a) {
+html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, p, a) {
     font-family: var(--ui-font);
 }
 .landing-hero-foot {
@@ -356,7 +356,11 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h3, p, a
 .landing-use-cases article:last-child { background: var(--warm); }
 [data-testid="stMain"] :is(.landing-use-cases, .landing-protocol) h3 {
     color: var(--action); margin: 0; padding: 0; font-size: clamp(21px, 2.1vw, 34px);
-    font-weight: 550; letter-spacing: -.015em; line-height: 1.14;
+    line-height: 1.14;
+}
+.landing-use-cases h3 { text-wrap: balance; }
+[data-testid="stMain"] .landing-protocol h3 {
+    font-family: var(--ui-font); font-weight: 550; letter-spacing: -.015em;
 }
 [data-testid="stMain"] :is(.landing-use-cases, .landing-protocol) p {
     color: var(--muted); line-height: 1.55; margin: 12px 0 0; max-width: 46ch;
