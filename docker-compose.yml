@@ -35,6 +35,7 @@ x-pipeline: &pipeline
     TENDER_PROTOCOLS_FILE: ${TENDER_PROTOCOLS_FILE:-}
     NEWS_INPUT_FILE: ${NEWS_INPUT_FILE:-}
     NEWS_RESULTS_FILE: ${NEWS_RESULTS_FILE:-}
+    NEWS_ARCHIVE_AUTO: ${NEWS_ARCHIVE_AUTO:-1}
     OFFICIAL_SIGNALS_FILE: ${OFFICIAL_SIGNALS_FILE:-}
     GOSPLAN_CUSTOMER: ${GOSPLAN_CUSTOMER:-5260200603}
     GOSPLAN_CACHE_DIR: ${GOSPLAN_CACHE_DIR:-/app/tender-cache}
@@ -95,6 +96,32 @@ services:
   worker:
     <<: *pipeline
     command: ["python", "-m", "backend.worker"]
+    stop_grace_period: 2m
+  sources:
+    <<: *app
+    command: ["python", "-m", "backend.source_refresh"]
+    user: "${SOURCE_ARCHIVE_UID:-10001}:${SOURCE_ARCHIVE_GID:-10001}"
+    environment:
+      SIGNAL_INPUT_DIR: /app/signal-input
+      NEWS_INPUT_FILE: ${NEWS_INPUT_FILE:-}
+      NEWS_RESULTS_FILE: ${NEWS_RESULTS_FILE:-}
+      NEWS_COLLECTION_INTERVAL_SECONDS: ${NEWS_COLLECTION_INTERVAL_SECONDS:-0}
+      VACANCY_COLLECTION_INTERVAL_SECONDS: ${VACANCY_COLLECTION_INTERVAL_SECONDS:-0}
+      VACANCY_COLLECTION_LIMIT: ${VACANCY_COLLECTION_LIMIT:-100}
+      NEWS_PARSE_INTERVAL_SECONDS: ${NEWS_PARSE_INTERVAL_SECONDS:-0}
+      NEWS_PARSE_BATCH_SIZE: ${NEWS_PARSE_BATCH_SIZE:-10}
+      NEWS_VERIFY_INTERVAL_SECONDS: ${NEWS_VERIFY_INTERVAL_SECONDS:-0}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_CA_FILE: ${LLM_CA_FILE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${MSP_DATA_DIR:-./data/processed}:/app/signal-input
+      - ${TENDER_INPUT_DIR:-./data/raw}:/app/tender-input:ro
+    restart: unless-stopped
     stop_grace_period: 2m
   prepare-registry:
     <<: *app

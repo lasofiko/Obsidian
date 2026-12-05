@@ -235,6 +235,48 @@ def test_catalog_api_without_database():
     assert response.status_code == 200 and len(response.json()["rules"]) == 64
 
 
+def test_worker_discovers_existing_news_archive(tmp_path, monkeypatch):
+    from backend.signal_inputs import configured_inputs
+    from backend.models.contracts import RawDocument
+    from ml.news_parser import NewsResult
+
+    for key in ("NEWS_INPUT_FILE", "NEWS_RESULTS_FILE", "OFFICIAL_SIGNALS_FILE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NEWS_ARCHIVE_AUTO", "1")
+    monkeypatch.setenv("SIGNAL_INPUT_DIR", str(tmp_path))
+    assert list(configured_inputs()) == []
+    quote = "ООО Пример, ИНН 6163219921, 2026-01-15 расширила автопарк."
+    doc = RawDocument(document_id="existing", source={"name": "Новости", "url": "https://example.org/1"},
+                      text=quote)
+    parsed = NewsResult.model_validate_json(__import__("json").dumps({
+        "document_id": "existing", "source": doc.source.model_dump(mode="json"),
+        "status": "extracted", "diagnostics": [], "events": [{
+            "event_type": "production_expansion", "stage": "completed", "scope": "company",
+            "company_name": "ООО Пример", "company_role": "main_company", "inn": "6163219921",
+            "event_date": "2026-01-15", "description": quote, "evidence": quote
+        }]}))
+    raw = tmp_path / "news.jsonl"
+    result = tmp_path / "news-events.jsonl"
+    raw.write_text(doc.model_dump_json() + "\n")
+    assert list(configured_inputs()) == []
+    result.write_text(parsed.model_dump_json() + "\n")
+    source, = configured_inputs()
+    record, = source()
+    assert record.text == quote and record.metadata["document_type"] == "news_event"
+    assert record.source_record_id == next(iter(source())).source_record_id
+    # A scheduled parser may still be appending its next line.
+    with result.open("a", encoding="utf-8") as file:
+        file.write('{"document_id":')
+    assert next(iter(source())).source_record_id == record.source_record_id
+    assert len(list(source())) == 1
+    monkeypatch.setenv("NEWS_ARCHIVE_AUTO", "0")
+    assert list(configured_inputs()) == []
+    monkeypatch.setenv("NEWS_INPUT_FILE", str(raw))
+    monkeypatch.setenv("NEWS_RESULTS_FILE", str(result))
+    explicit, = configured_inputs()
+    assert next(iter(explicit())).source_record_id == record.source_record_id
+
+
 @pytest.mark.parametrize("role,expected", [("Должник", True), ("Кредитор", False)])
 def test_bankruptcy_requires_debtor_identity(role, expected):
     evidence = f"{role}: ООО Пример, ИНН 6163219921, 2026-01-15: подано заявление о банкротстве."

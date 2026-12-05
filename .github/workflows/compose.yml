@@ -22,6 +22,10 @@ jobs:
         run: POSTGRES_PASSWORD=ci-config docker compose --env-file .env.example --profile tools config --quiet
       - name: Validate public demo configuration
         run: POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_demo docker compose --env-file .env.example -f docker-compose.yml -f deploy/compose.demo.yml config --quiet
+      - name: Validate real-data configuration and startup guards
+        run: |
+          POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_live docker compose --env-file .env.example -f docker-compose.yml -f deploy/compose.live.yml config --quiet
+          python3 -m unittest discover -s scripts -p 'test_live_stack.py'
       - name: Build and test the stack
         run: make test
   deploy-demo:

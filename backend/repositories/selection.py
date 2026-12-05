@@ -65,9 +65,9 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
     for row in rows:
         event = row['payload']
         sources = list(event['sources'])
-        for source in row['sources']:
-            if source not in sources:
-                sources.append(source)
+        for linked_source in row['sources']:
+            if linked_source not in sources:
+                sources.append(linked_source)
         triggers = [t for t in event['triggers']
                     if (not rule_id or rule_id in [t['rule_id'], *t.get('matched_rule_ids', [])])
                     and (not product or t.get('product') == product or any(a.get('product') == product for a in t.get('additional', [])))

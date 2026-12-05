@@ -1,0 +1,96 @@
+"""Periodic acquisition into durable archives, independent of the DB worker."""
+import logging
+import os
+import signal
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Event
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+logger = logging.getLogger(__name__)
+
+
+def refresh_news(raw):
+    from collectors.news import main
+
+    if main(["--output", str(raw)]):
+        logger.warning("Часть новостных источников не обновилась; повтор по расписанию")
+
+
+def refresh_vacancies(output, limit):
+    from collectors.vacancies import main
+
+    if main(["--output", str(output), "--limit", str(limit)]):
+        logger.warning("Вакансии не обновились; повтор по расписанию")
+
+
+def parse_news(raw, output, limit):
+    from ml.news_parser import run_news_batch
+
+    if not raw.is_file():
+        return
+    result = run_news_batch(raw, output, limit=limit)
+    if result.errors:
+        logger.warning("Извлечение новостей: %s ошибок; исходные статьи сохранены", result.errors)
+
+
+def verify_news(data_dir):
+    from ml.news_verification import verify_pending_tenders
+
+    verify_pending_tenders(data_dir)
+
+
+def register_refresh_jobs(scheduler, env=None):
+    env = os.environ if env is None else env
+    archive = Path(env.get("SIGNAL_INPUT_DIR", "/app/signal-input"))
+    raw, result = env.get("NEWS_INPUT_FILE"), env.get("NEWS_RESULTS_FILE")
+    if bool(raw) != bool(result):
+        raise ValueError("NEWS_INPUT_FILE и NEWS_RESULTS_FILE задаются вместе")
+    raw = Path(raw) if raw else archive / "news.jsonl"
+    result = Path(result) if result else archive / "news-events.jsonl"
+    if raw.resolve() == result.resolve():
+        raise ValueError("Архив исходных статей и результатов должен различаться")
+    if int(env.get("NEWS_VERIFY_INTERVAL_SECONDS", "0")) and (
+        raw.name != "news.jsonl" or result.name != "news-events.jsonl"
+        or raw.parent.resolve() != result.parent.resolve()
+    ):
+        raise ValueError("Для перепроверки тендерных новостей нужны news.jsonl и news-events.jsonl в одной папке")
+    schedules = (
+        ("news-collection", "NEWS_COLLECTION_INTERVAL_SECONDS", refresh_news, {"raw": raw}),
+        ("vacancy-collection", "VACANCY_COLLECTION_INTERVAL_SECONDS", refresh_vacancies,
+         {"output": archive / "vacancies.jsonl", "limit": int(env.get("VACANCY_COLLECTION_LIMIT", "100"))}),
+        ("news-parse", "NEWS_PARSE_INTERVAL_SECONDS", parse_news,
+         {"raw": raw, "output": result, "limit": int(env.get("NEWS_PARSE_BATCH_SIZE", "10"))}),
+        ("news-verify", "NEWS_VERIFY_INTERVAL_SECONDS", verify_news, {"data_dir": raw.parent}),
+    )
+    intervals = [int(env.get(key, "0")) for _, key, _, _ in schedules]
+    if any(interval < 0 for interval in intervals):
+        raise ValueError("Интервалы источников должны быть >= 0")
+    if any(kwargs.get("limit", 1) < 1 for _, _, _, kwargs in schedules):
+        raise ValueError("Лимиты источников должны быть положительными")
+    now = datetime.now(timezone.utc)
+    for (job_id, _, func, kwargs), interval in zip(schedules, intervals):
+        if interval:
+            scheduler.add_job(func, "interval", id=job_id, seconds=interval, kwargs=kwargs,
+                              max_instances=1, coalesce=True, next_run_time=now)
+            logger.info("Источник %s: интервал %s с", job_id, interval)
+
+
+def main():
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    scheduler = BackgroundScheduler(timezone="UTC")
+    register_refresh_jobs(scheduler)
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    scheduler.start()
+    try:
+        stop.wait()
+    finally:
+        scheduler.shutdown(wait=True)
+
+
+if __name__ == "__main__":
+    main()

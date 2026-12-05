@@ -285,6 +285,8 @@ def test_multiple_sources_ambiguous_and_retry(isolated_db):
     sources = client.get("/api/events/" + published["event_id"]).json()["sources"]
     assert len(sources) == 2
     assert client.get("/api/selection").json()[0]["sources"] == sources
+    assert client.get("/api/selection", params={"source": "Тестовый источник"}).json()[0]["sources"] == sources
+    assert client.get("/api/selection", params={"source": "Неизвестный источник"}).json() == []
     assert len(client.get("/notifications").json()) == 1
 
     # Более новая ревизия с исходной карточкой сохраняет второе подтверждение.

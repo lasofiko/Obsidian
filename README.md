@@ -74,6 +74,8 @@ docker compose --env-file /dev/null -p factscope-stage run --rm --no-deps worker
 
 ## Запуск
 
+**Локальный стенд с уже загруженными 6,9 млн компаний.** Если сохранён проект `factscope-live`, используйте `make live` с отдельным `.env.live`. Команда проверяет существующий том, делает резервную копию и обновляет только приложение и схему. [Инструкция для live и сервера](docs/live-start.md).
+
 Нужны Docker Engine с Compose v2.24+ на Linux или Docker Desktop на macOS. Для команд `make test` и `make demo` также нужны Make и Python 3.9+. Приложение использует Python 3.12 в контейнере.
 
 ```sh

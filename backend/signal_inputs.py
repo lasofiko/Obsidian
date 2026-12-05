@@ -18,16 +18,22 @@ from ml.validator import date_is_named, INN, QUOTED_COMPANY
 from shared.contracts import RawRecord
 
 
-def _lines(path, model):
+def _lines(path, model, *, complete_only=False):
     with Path(path).open(encoding="utf-8") as file:
         for line in file:
+            if complete_only and not line.endswith("\n"):
+                # The collector/parser may still be appending this record.
+                break
             if line.strip():
                 yield model.model_validate_json(line)
 
 
 def news_records(raw_path, result_path):
-    documents = {doc.document_id: doc for doc in _lines(raw_path, RawDocument)}
-    for result in _lines(result_path, NewsResult):
+    # Read completed results before the raw archive: a concurrent parser may
+    # publish a result for an article appended after the first raw-file read.
+    results = list(_lines(result_path, NewsResult, complete_only=True))
+    documents = {doc.document_id: doc for doc in _lines(raw_path, RawDocument, complete_only=True)}
+    for result in results:
         doc = documents.get(result.document_id)
         if doc is None or doc.source != result.source:
             raise ValueError("Новостной результат не связан с исходным документом")
@@ -43,6 +49,11 @@ def configured_inputs():
     raw, result = os.getenv("NEWS_INPUT_FILE"), os.getenv("NEWS_RESULTS_FILE")
     if bool(raw) != bool(result):
         raise ValueError("NEWS_INPUT_FILE и NEWS_RESULTS_FILE задаются вместе")
+    if not raw and os.getenv("NEWS_ARCHIVE_AUTO", "1") == "1":
+        archive_dir = Path(os.getenv("SIGNAL_INPUT_DIR", "/app/signal-input"))
+        raw_file, result_file = archive_dir / "news.jsonl", archive_dir / "news-events.jsonl"
+        if raw_file.is_file() and result_file.is_file():
+            raw, result = raw_file, result_file
     if raw and result:
         yield lambda: news_records(raw, result)
     if path := os.getenv("OFFICIAL_SIGNALS_FILE"):
