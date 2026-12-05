@@ -107,6 +107,7 @@ html:has(.studio-theme-dark) {
 [data-testid="stText"] :is(pre, span) { color: var(--ink) !important; }
 
 html:has(:is(.studio-page-feed, .studio-page-selection, .studio-page-analytics)) {
+    --ui-font: var(--display-font);
     --page: #f7f7fa;
     --paper: #fff;
     --ink: #171d32;
@@ -135,12 +136,16 @@ html:has(:is(.studio-page-feed, .studio-page-selection, .studio-page-analytics))
     margin-inline: auto;
     --gutter: clamp(16px, 4vw, 64px);
 }
-:is(.st-key-studio_top, .st-key-studio_section, [data-testid="stDialog"]) {
-    font-family: var(--ui-font);
-}
-:is(.st-key-studio_top, .st-key-studio_section, [data-testid="stDialog"])
-    :where(h1, h2, h3, h4, p, a, button, input, label, small, pre, th, td) {
-    font-family: inherit;
+/* Streamlit renders dialogs, select menus and calendars outside stMain. */
+html:has(:is(.studio-page-feed, .studio-page-selection, .studio-page-analytics)) {
+    & :is([data-testid="stMain"], [role="dialog"], [data-testid="stSelectboxVirtualDropdown"],
+          [data-testid="stDateInputCalendar"], [data-baseweb="popover"], [role="listbox"]) {
+        font-family: var(--ui-font);
+        & :where(div, h1, h2, h3, h4, p, a, button, input, textarea, select, label, summary,
+                 small, pre, table, th, td, li, [role="option"]) {
+            font-family: var(--ui-font);
+        }
+    }
 }
 .st-key-studio_top {
     min-height: 68px;
@@ -503,6 +508,27 @@ html:has(.studio-theme-dark) {
 .st-key-studio_feed [data-testid="stExpander"] [data-testid="stColumn"] {
     min-width: min(100%, 135px);
 }
+.workspace-active-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.workspace-active-filters li {
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--blue-pale);
+    color: var(--ink);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
 .st-key-studio_section :is(input, td, dd, [data-testid="stCaptionContainer"]) {
     font-variant-numeric: tabular-nums;
 }
@@ -567,21 +593,6 @@ html:has(.studio-theme-dark) {
 button:disabled, button:disabled p { color: var(--muted) !important; opacity: .73; }
 [data-testid="stAlertContainer"] { background: var(--blue-soft) !important; border-radius: 12px; color: var(--ink); }
 
-.st-key-studio_status [role="radiogroup"] { flex-wrap: wrap; gap: 5px; }
-.st-key-studio_status [data-testid="stButtonGroup"] button {
-    min-height: 35px;
-    border-radius: 7px !important;
-    border: 1px solid transparent !important;
-    background: transparent !important;
-    color: var(--muted) !important;
-}
-.st-key-studio_status [data-testid="stButtonGroup"] button:hover { background: var(--blue-soft) !important; color: var(--ink) !important; }
-.st-key-studio_status [data-testid="stButtonGroup"] button[aria-checked="true"] {
-    background: var(--action) !important;
-    border-color: var(--action) !important;
-    color: var(--action-ink) !important;
-}
-.st-key-studio_status [data-testid="stButtonGroup"] button :is(p, span) { color: inherit !important; font-size: 13px; }
 .st-key-studio_event_list [role="radiogroup"] { width: 100%; align-items: stretch; gap: 5px; }
 .st-key-studio_event_list label:has(input[type="radio"]) {
     box-sizing: border-box;
@@ -616,9 +627,6 @@ button:disabled, button:disabled p { color: var(--muted) !important; opacity: .7
 .st-key-studio_event_list label:has(input[type="radio"]) p + p { margin-top: 3px; }
 .st-key-studio_event_list label:has(input[type="radio"]) strong { color: var(--action); font-size: 15px; font-weight: 650; }
 
-.studio-empty-detail { padding: clamp(15px, 3vw, 34px) 0; }
-.studio-empty-detail h3 { margin: 0 0 10px; padding: 0; }
-.studio-empty-detail p { max-width: 36ch; margin: 0; color: var(--muted) !important; }
 .studio-quote {
     margin: 0;
     padding: 13px 15px;
@@ -749,22 +757,6 @@ html:has(.studio-theme-dark) {
 }
 .workspace-metrics dd strong { font-weight: inherit; }
 .workspace-metrics small { display: block; margin-top: 5px; font-weight: 400; letter-spacing: normal; }
-.st-key-studio_charts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
-    gap: clamp(12px, 1.5vw, 24px);
-}
-.st-key-studio_charts > * { min-width: 0; }
-.st-key-studio_charts [data-testid="stVerticalBlock"]:has(.studio-bar-row) {
-    height: 100%;
-    background: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: clamp(16px, 2vw, 29px);
-    justify-content: start;
-    gap: 13px;
-}
-.st-key-studio_charts [data-testid="stHeading"] h3,
 .st-key-studio_selection_results .selection-summary h2 {
     margin: 0;
     padding: 0;
@@ -790,9 +782,23 @@ html:has(.studio-theme-dark) {
 .studio-bar-row i { display: block; height: 100%; background: var(--chart); border-radius: inherit; }
 .studio-bar-row b { text-align: right; font-weight: 640; font-variant-numeric: tabular-nums; }
 
+@media (width > 850px) {
+    .workspace-card-jump, [data-testid="stElementContainer"]:has(.workspace-card-jump) { display: none; }
+}
 @media (max-width: 850px) {
     [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-studio_feed) { flex-direction: column; gap: 20px; }
     [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-studio_feed) > [data-testid="stColumn"] { width: 100% !important; flex-basis: auto !important; }
+    .workspace-card-jump {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--action);
+        font-size: 14px;
+        font-weight: 580;
+        text-underline-offset: 3px;
+    }
+    .workspace-card-jump:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    #workspace-card { scroll-margin-block-start: 16px; }
 }
 @media (max-width: 650px) {
     .st-key-studio_top > [data-testid="stHorizontalBlock"] {

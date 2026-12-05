@@ -451,10 +451,14 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     page.run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
-    next(button for button in page.button if button.label == "Сформировать выборку").click().run()
+    page.segmented_control(key="studio_nav").set_value("selection").run()
+    page.text_input(key="studio_filter_search").set_value("6163219921").run()
+    event_id = client.get("/events").json()[0]["event_id"]
+    page.button(key=f"studio_open_result_event:{event_id}").click().run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
-    assert any("Победа в строительном тендере" in entry.value for entry in page.text)
+    assert any("Победа в строительном тендере" in entry.value for entry in page.html)
+    assert page.button(key="studio_open_source").label == "Цитаты и источники"
 
 
 def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monkeypatch):

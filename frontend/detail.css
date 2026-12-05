@@ -3,131 +3,67 @@
     background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 16px;
-    padding: clamp(18px, 2.7vw, 42px);
+    padding: clamp(18px, 2.7vw, 40px);
 }
-.st-key-studio_card { gap: 17px; }
-.st-key-studio_card [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-    min-width: 0;
-}
-.st-key-studio_card [data-testid="stColumn"] [data-testid="stVerticalBlock"] {
-    gap: 10px;
-}
+.st-key-studio_card { gap: 12px; font-family: var(--ui-font); }
+.st-key-studio_card :is(h3, h4, figcaption, blockquote, p, small),
+.event-company-facts { font-family: var(--ui-font); }
 .st-key-studio_card .event-company {
     margin: 0;
-    padding: 10px 0 0;
+    padding: 8px 0 0;
     color: var(--action);
     overflow-wrap: anywhere;
-    font-size: clamp(25px, 4.8cqi, 42px);
-    font-weight: 620;
-    line-height: 1.09;
-    letter-spacing: -.035em;
+    font-size: clamp(24px, 4.5cqi, 36px);
+    font-weight: 640;
+    line-height: 1.14;
+    letter-spacing: -.025em;
 }
 .event-status {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 600;
+    display: inline-flex; align-items: center; gap: 7px;
+    color: var(--muted); font-size: 13px; font-weight: 580;
 }
 .event-status::before {
     content: "";
-    width: 7px;
-    height: 7px;
+    width: 7px; height: 7px; border-radius: 50%;
     background: var(--positive);
-    border-radius: 50%;
 }
 .event-status.review::before { background: var(--psb-orange); }
 .event-status.archive::before, .event-status.scenario::before { background: var(--muted); }
-.st-key-studio_card [data-testid="stElementContainer"]:has(.event-company) + [data-testid="stElementContainer"] [data-testid="stCaptionContainer"] p {
-    display: inline-block;
-    margin: 0;
-    color: var(--ink) !important;
-    font-size: 14px;
-    font-weight: 600;
+.st-key-studio_card [data-testid="stCaptionContainer"] {
     font-variant-numeric: tabular-nums;
-    letter-spacing: .025em;
 }
-.st-key-studio_card [data-testid="stText"] {
-    margin: 4px 0 0;
-    font-family: var(--landing-display), sans-serif;
-    font-size: 15px;
-    font-weight: 570;
-    line-height: 1.4;
+.st-key-studio_card .event-type, .st-key-studio_card .event-reason h4 {
+    margin: 0; padding: 0;
+    font-size: 16px; font-weight: 620; color: var(--action);
 }
-.event-company-facts { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.st-key-studio_card .event-description,
+.st-key-studio_card :is(.event-offer, .event-reason) p {
+    max-width: 70ch; margin: 0; color: var(--ink);
+    font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere;
+}
+.event-offer, .event-reason {
+    margin-block: 4px; padding: 16px 18px; border-radius: 10px;
+    background: var(--blue-pale); overflow-wrap: anywhere;
+}
+.st-key-studio_card .event-offer small,
+.st-key-studio_card .event-evidence figcaption { color: var(--muted); font-size: 13px; }
+.st-key-studio_card .event-offer h4 {
+    margin: 3px 0 5px; padding: 0; color: var(--action);
+    font-size: clamp(19px, 3cqi, 24px); font-weight: 620; line-height: 1.22;
+}
+.st-key-studio_card .event-reason h4 { margin-bottom: 5px; }
+.event-evidence { margin: 4px 0; padding-inline-start: 14px; border-inline-start: 2px solid var(--line); }
+.st-key-studio_card .event-evidence blockquote {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    margin: 4px 0 0; padding: 0; border: 0; color: var(--ink);
+    font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line;
+}
+.st-key-studio_card_actions { margin-top: 4px; }
+.st-key-studio_card_actions :is(button, a) p { white-space: normal; overflow-wrap: anywhere; }
+.event-company-facts { margin: 0; font-size: 14px; line-height: 1.45; }
 .event-company-facts > div {
-    display: grid;
-    grid-template-columns: minmax(6em, .85fr) minmax(0, 1.5fr);
-    gap: 8px;
-    padding: 7px 0;
-    border-bottom: 1px solid var(--line);
+    display: grid; grid-template-columns: minmax(6em, .85fr) minmax(0, 1.5fr);
+    gap: 8px; padding: 6px 0;
 }
 .event-company-facts dt { color: var(--muted); }
 .event-company-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-.event-document {
-    display: grid;
-    align-items: center;
-    min-height: clamp(160px, 23cqi, 230px);
-    overflow: hidden;
-    border-inline-start: 3px solid var(--psb-orange);
-    border-radius: 0 8px 8px 0;
-    background: var(--blue-pale);
-}
-.event-document-paper {
-    margin: 0;
-    padding: clamp(16px, 2.7cqi, 26px);
-}
-.event-document figcaption { color: var(--muted); font-size: 13px; font-weight: 620; }
-.event-document blockquote {
-    display: -webkit-box;
-    -webkit-line-clamp: 6;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    margin: 12px 0 0;
-    padding: 0;
-    border: 0;
-    color: var(--ink);
-    font: 500 clamp(16px, 2.2cqi, 20px)/1.44 var(--landing-display), sans-serif;
-    white-space: pre-line;
-}
-.st-key-studio_card [data-testid="stLinkButton"] a p {
-    white-space: normal;
-    overflow-wrap: anywhere;
-}
-.st-key-studio_card .event-description {
-    max-width: 74ch;
-    margin: 2px 0;
-    color: var(--ink);
-    font-size: 16px;
-    line-height: 1.55;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-}
-.event-offer {
-    padding: 18px 0 0;
-    border-top: 1px solid var(--line);
-    overflow-wrap: anywhere;
-}
-.st-key-studio_card .event-offer small { color: var(--muted); }
-.st-key-studio_card .event-offer h4 {
-    margin: 7px 0;
-    padding: 0;
-    color: var(--action);
-    font-size: clamp(20px, 3.8cqi, 29px);
-    font-weight: 620;
-    line-height: 1.18;
-}
-.st-key-studio_card .event-offer p { max-width: 65ch; margin: 0; line-height: 1.5; }
-@container event-detail (max-width: 470px) {
-    .st-key-studio_card [data-testid="stHorizontalBlock"] {
-        flex-direction: column-reverse;
-        gap: 18px;
-    }
-    .st-key-studio_card [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-        flex: auto;
-        width: 100%;
-    }
-    .event-document { min-height: 0; }
-}
