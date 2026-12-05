@@ -1,5 +1,5 @@
 DC = docker compose
-.PHONY: up down build restart logs ps migrate test smoke demo backup
+.PHONY: lock up down build restart logs ps migrate test smoke demo backup
 up:
 	$(DC) up -d --build --wait
 down:
@@ -26,3 +26,14 @@ backup:
 	@umask 077; mkdir -p backups && tmp=$$(mktemp backups/postgres.XXXXXXXX) && \
 	(trap 'rm -f "$$tmp"' EXIT; $(DC) exec -T db sh -ec 'exec pg_dump -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -Fc' > "$$tmp" && \
 	$(DC) exec -T db pg_restore -l < "$$tmp" >/dev/null && mv "$$tmp" "$$tmp.dump" && echo "$$tmp.dump")
+
+# Generate a missing lock once. A stale lock is rejected by uv sync --locked.
+up build test demo: | uv.lock
+
+uv.lock:
+	$(MAKE) lock
+
+lock:
+	docker build --target tooling -t factscope-uv-tooling .
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -e UV_PYTHON_DOWNLOADS=never \
+		-v "$(CURDIR):/app" -w /app factscope-uv-tooling uv lock

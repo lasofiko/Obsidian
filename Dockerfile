@@ -1,8 +1,13 @@
-FROM python:3.12.12-slim-bookworm
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+FROM ghcr.io/astral-sh/uv:0.8.22 AS uv
+FROM python:3.12.12-slim-bookworm AS tooling
+COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+
+FROM tooling AS app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PATH="/app/.venv/bin:${PATH}" UV_LINK_MODE=copy
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --group dev
 
 RUN groupadd --gid 10001 factscope && useradd --uid 10001 --gid 10001 --create-home factscope \
     && install -d -o factscope -g factscope /app/tender-cache

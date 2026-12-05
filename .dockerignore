@@ -1,6 +1,7 @@
 **
 !Dockerfile
-!requirements.txt
+!pyproject.toml
+!uv.lock
 !alembic.ini
 !.env.example
 !backend/
