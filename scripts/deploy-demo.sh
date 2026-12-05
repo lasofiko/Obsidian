@@ -16,13 +16,19 @@ flock -n 9 || { echo "A FactScope deployment is already running." >&2; exit 1; }
 
 unset POSTGRES_PASSWORD POSTGRES_USER
 export POSTGRES_DB=factscope_demo TENDER_INPUT_DIR="$input_dir"
+export FACTSCOPE_PG_VOLUME=factscope-public_pgdata MSP_DATA_DIR="$root/data/processed"
+mkdir -p "$MSP_DATA_DIR"
 compose=(docker compose --env-file "$root/.env" -p factscope-public
     -f "$release/docker-compose.yml" -f "$release/deploy/compose.demo.yml")
 
 "${compose[@]}" config --quiet
 "${compose[@]}" build migrate
+"${compose[@]}" run --rm --no-deps -T proxy \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+"${compose[@]}" run --rm --no-deps -T worker python -c \
+    "from backend.demo_dataset import load_archive; load_archive('/app/tender-input/factscope-demo.zip')"
 
-if docker volume inspect factscope-public_pgdata >/dev/null 2>&1; then
+if docker volume inspect "$FACTSCOPE_PG_VOLUME" >/dev/null 2>&1; then
     "${compose[@]}" up -d --wait --wait-timeout 150 db
     mkdir -p "$root/backups"
     backup=$(mktemp "$root/backups/postgres.XXXXXXXX")
@@ -31,6 +37,9 @@ if docker volume inspect factscope-public_pgdata >/dev/null 2>&1; then
     "${compose[@]}" exec -T db pg_restore -l < "$backup" >/dev/null
     mv -- "$backup" "$backup.dump"
     trap - EXIT
+elif [[ -L "$root/current" || -e "$marker" ]]; then
+    echo "The existing demo volume $FACTSCOPE_PG_VOLUME is missing." >&2
+    exit 1
 fi
 
 "${compose[@]}" up -d --wait --wait-timeout 150 api frontend

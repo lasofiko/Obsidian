@@ -44,8 +44,18 @@ x-pipeline: &pipeline
     GOSPLAN_DETAIL_BUDGET: ${GOSPLAN_DETAIL_BUDGET:-5}
   volumes:
     - tender-cache:${GOSPLAN_CACHE_DIR:-/app/tender-cache}
-    - ${TENDER_INPUT_DIR:-./data/raw}:/app/tender-input:ro
-    - ${MSP_DATA_DIR:-./data/processed}:/app/signal-input:ro
+    - &tender-input
+      type: bind
+      source: ${TENDER_INPUT_DIR:-./data/raw}
+      target: /app/tender-input
+      read_only: true
+      bind: {create_host_path: false}
+    - &signal-input
+      type: bind
+      source: ${MSP_DATA_DIR:-./data/processed}
+      target: /app/signal-input
+      read_only: true
+      bind: {create_host_path: false}
   depends_on: &after-migration
     migrate: {condition: service_completed_successfully}
   restart: unless-stopped
@@ -97,6 +107,10 @@ services:
     <<: *pipeline
     command: ["python", "-m", "backend.worker"]
     stop_grace_period: 2m
+    healthcheck:
+      <<: *health
+      timeout: 8s
+      test: ["CMD", "python", "-m", "backend.service_health", "worker"]
   sources:
     <<: *app
     command: ["python", "-m", "backend.source_refresh"]
@@ -119,17 +133,24 @@ services:
       LLM_CA_FILE: ${LLM_CA_FILE:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
-      - ${MSP_DATA_DIR:-./data/processed}:/app/signal-input
-      - ${TENDER_INPUT_DIR:-./data/raw}:/app/tender-input:ro
+      - <<: *signal-input
+        read_only: false
+      - *tender-input
     restart: unless-stopped
     stop_grace_period: 2m
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-m", "backend.service_health", "sources"]
   prepare-registry:
     <<: *app
     profiles: [tools]
     entrypoint: ["python", "-m", "collectors.fns", "--db", "/app/import/msp.sqlite3", "import"]
     volumes:
-      - ${TENDER_INPUT_DIR:-./data/raw}:/app/input:ro
-      - ${MSP_DATA_DIR:-./data/processed}:/app/import
+      - <<: *tender-input
+        target: /app/input
+      - <<: *signal-input
+        target: /app/import
+        read_only: false
   import-companies:
     <<: *app
     environment: *db-env
@@ -137,7 +158,8 @@ services:
     depends_on: *after-migration
     command: python -m collectors.fns --db /app/import/msp.sqlite3 import-companies
     volumes:
-      - ${MSP_DATA_DIR:-./data/processed}:/app/import:ro
+      - <<: *signal-input
+        target: /app/import
   frontend:
     <<: *app
     command: streamlit run frontend/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true --browser.gatherUsageStats false
@@ -156,4 +178,5 @@ services:
 
 volumes:
   pgdata:
+    name: ${FACTSCOPE_PG_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}
   tender-cache:

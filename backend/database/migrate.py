@@ -47,9 +47,12 @@ def main():
         with engine.connect() as connection:
             config = Config("alembic.ini", attributes={"connection": connection})
             stage = "Применение миграций Alembic"
-            command.upgrade(config, "head")
-            stage = "Проверка ревизии после миграций"
-            command.current(config, check_heads=True)
+            with connection.begin():
+                # Serialize upgrades of the same PostgreSQL database.
+                connection.exec_driver_sql("SELECT pg_advisory_xact_lock(6247982)")
+                command.upgrade(config, "head")
+                stage = "Проверка ревизии после миграций"
+                command.current(config, check_heads=True)
     except Exception as error:
         if stage == "Подключение к PostgreSQL":
             print(connection_failure(error), file=sys.stderr)

@@ -1,4 +1,5 @@
 """Periodic acquisition into durable archives, independent of the DB worker."""
+import argparse
 import logging
 import os
 import signal
@@ -7,6 +8,7 @@ from pathlib import Path
 from threading import Event
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from backend.service_health import clear_ready, mark_ready
 
 logger = logging.getLogger(__name__)
 
@@ -77,18 +79,52 @@ def register_refresh_jobs(scheduler, env=None):
             logger.info("Источник %s: интервал %s с", job_id, interval)
 
 
-def main():
+def check_archive_access(scheduler):
+    """Fail before scheduling writes when a configured archive is inaccessible."""
+    for job in scheduler.get_jobs():
+        files = set()
+        for key in ("raw", "output"):
+            if path := job.kwargs.get(key):
+                files.add(path)
+        if job.id == "news-collection":
+            raw = job.kwargs["raw"]
+            files.update(raw.with_name(raw.name + suffix) for suffix in (".lock", ".state.json"))
+        elif job.id == "news-parse":
+            raw, result = job.kwargs["raw"], job.kwargs["output"]
+            files.update((raw.with_name(raw.name + ".lock"), raw.with_name(raw.name + ".processing.lock"),
+                          result.with_name(result.name + ".retry.json")))
+        elif job.id == "news-verify":
+            directory = job.kwargs["data_dir"]
+            files.update((directory / "news-verification.jsonl", directory / "news-verification.lock"))
+        for path in files:
+            if not path.parent.is_dir() or not os.access(path.parent, os.R_OK | os.W_OK | os.X_OK):
+                raise OSError(f"Недоступен каталог архива {path.parent}; проверьте SOURCE_ARCHIVE_UID/GID")
+            if path.exists() and (not path.is_file() or not os.access(path, os.R_OK | os.W_OK)):
+                raise OSError(f"Недоступен файл архива {path}; проверьте права доступа")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-archive", action="store_true", help="Validate schedules and access without network calls")
+    args = parser.parse_args(argv)
+    if not args.check_archive:
+        clear_ready("sources")
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     scheduler = BackgroundScheduler(timezone="UTC")
     register_refresh_jobs(scheduler)
+    check_archive_access(scheduler)
+    if args.check_archive:
+        return
     stop = Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     scheduler.start()
     try:
+        mark_ready("sources")
         stop.wait()
     finally:
+        clear_ready("sources")
         scheduler.shutdown(wait=True)
 
 
