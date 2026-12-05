@@ -1,20 +1,31 @@
-/* Графитовая палитра и спокойный розовый акцент. */
+/* Палитра ПСБ для автономного конструктора. */
 :root {
-    color-scheme: dark;
+    color-scheme: light;
+    --demo-navy: #003185;
+    --demo-orange: #ff7700;
+    --demo-background: #f4f7ff;
+    --demo-line: #d7e1f4;
+    --demo-muted: #4a5879;
 }
 [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
-    background: #39373d;
-    color: #f4f0f3;
+    background: var(--demo-background);
+    color: var(--demo-navy);
 }
 [data-testid="stMainBlockContainer"] {
-    max-width: 1400px;
-    padding: 2.5rem 3rem 3rem;
+    max-width: none;
+    padding: 2.5rem clamp(1rem, 3.2vw, 3.5rem) 3rem;
+}
+.demo-brand {
+    color: var(--demo-navy);
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin: 0;
 }
 [data-testid="stAppViewContainer"] h1,
 [data-testid="stAppViewContainer"] h2,
 [data-testid="stAppViewContainer"] h3,
 [data-testid="stWidgetLabel"] p {
-    color: #f4f0f3;
+    color: var(--demo-navy);
 }
 [data-testid="stAppViewContainer"] h1 {
     font-weight: 550;
@@ -29,46 +40,46 @@
     letter-spacing: -.01em;
 }
 [data-testid="stCaptionContainer"] {
-    color: #bdb5bf;
+    color: var(--demo-muted);
 }
 .st-key-company_panel,
 [data-testid="stVerticalBlockBorderWrapper"] {
-    background: #17151b;
-    border-color: #4b434e !important;
+    background: #fff;
+    border-color: var(--demo-line) !important;
     border-radius: 16px;
 }
 [data-testid="stAlertContainer"] {
-    background: #2b252e !important;
-    color: #e4c4d2 !important;
+    background: #e7effe !important;
+    color: var(--demo-navy) !important;
     border-radius: 10px;
 }
 [data-baseweb="select"] > div,
 [data-baseweb="input"] > div {
-    background: #211e25;
-    border-color: #504750;
-    color: #f4f0f3;
+    background: #fff;
+    border-color: var(--demo-line);
+    color: var(--demo-navy);
     border-radius: 10px;
 }
 [data-baseweb="select"] input,
 [data-baseweb="input"] input {
-    color: #f4f0f3;
+    color: var(--demo-navy);
 }
 [data-testid="stBaseButton-primary"] {
-    background: #d4a6ba;
-    color: #241820;
-    border: 1px solid #d4a6ba;
+    background: var(--demo-orange);
+    color: var(--demo-navy);
+    border: 1px solid var(--demo-orange);
     border-radius: 999px;
     font-weight: 650;
 }
 [data-testid="stBaseButton-primary"]:hover {
-    background: #e3bfd0;
-    color: #241820;
-    border-color: #e3bfd0;
+    background: #ff8035;
+    color: var(--demo-navy);
+    border-color: var(--demo-orange);
 }
 [data-testid="stBaseButton-secondary"] {
-    background: #211e25;
-    color: #f4f0f3;
-    border: 1px solid #62525f;
+    background: #fff;
+    color: var(--demo-navy);
+    border: 1px solid var(--demo-line);
     border-radius: 999px;
 }
 @media (max-width: 768px) {

@@ -2,9 +2,9 @@
 from collections import Counter
 import csv
 import io
+import re
 from html import escape
 from pathlib import Path
-from urllib.parse import urlencode
 
 import streamlit as st
 
@@ -18,6 +18,7 @@ STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые'
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
 PAGES = {'feed': 'Лента', 'selection': 'Выборки', 'analytics': 'Аналитика'}
+MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
 
 
 def label(value):
@@ -95,32 +96,81 @@ def csv_bytes(rows):
 
 
 def header(page, theme, archive_demo):
-    def href(**kw):
-        return '?' + urlencode({'page': page, 'theme': theme, **kw})
-    links = ''.join(f'<a class="{"active" if p == page else ""}" target="_self" href="{href(page=p)}">{name}</a>' for p, name in PAGES.items())
-    st.html(f'''<header class="studio-top"><a class="studio-brand" href="{href(page='feed')}" target="_self">FactScope</a>
-        <nav>{links}</nav><div class="studio-end"><span class="theme-switch"><a class="{'active' if theme=='light' else ''}" href="{href(theme='light')}" target="_self" aria-label="Светлая тема">☼</a><a class="{'active' if theme=='dark' else ''}" href="{href(theme='dark')}" target="_self" aria-label="Тёмная тема">☾</a></span>
-        <span class="studio-mode">● {'Контрольные данные' if archive_demo else 'Данные API'}</span></div></header>''')
+    def open_page(destination=None):
+        st.query_params['page'] = destination or st.session_state['studio_nav']
+        st.query_params.pop('assistant', None)
+
+    def change_theme():
+        st.query_params['theme'] = 'dark' if st.session_state['studio_dark'] else 'light'
+
+    if st.session_state.get('studio_nav') != page:
+        st.session_state['studio_nav'] = page
+    dark = theme == 'dark'
+    if st.session_state.get('studio_dark') != dark:
+        st.session_state['studio_dark'] = dark
+
+    with st.container(key='studio_top'):
+        brand, nav, end = st.columns([1, 1.5, 1], gap='small', vertical_alignment='center')
+        with brand:
+            st.button('FactScope', key='studio_brand', on_click=open_page, args=('feed',), type='tertiary')
+        with nav:
+            st.segmented_control('Раздел FactScope', PAGES, format_func=PAGES.__getitem__, required=True,
+                                 label_visibility='collapsed', key='studio_nav', on_change=open_page, width='stretch')
+        with end:
+            if archive_demo:
+                st.caption('Контрольные данные')
+            st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
 
 
-def hero():
-    st.html('''<section class="studio-hero"><div class="studio-hero-copy"><span class="studio-eyebrow">КЕЙС ПСБ · МОНИТОРИНГ МСП</span><h1>FactScope</h1><p>Рабочее место аналитика МСП. Выберите событие, проверьте документ и соберите выборку для банка.</p><a href="#event-workspace" class="studio-cta">Открыть ленту</a></div></section>''')
+def feed_header():
+    with st.container(key='studio_overview'):
+        intro, activity, visual = st.columns([1.5, 1.05, 0.9], gap='large', vertical_alignment='center')
+        with intro:
+            st.title('Лента событий')
+            st.markdown('Победы компаний МСП в строительных тендерах, цитаты из протоколов и банковские рекомендации.')
+        with activity:
+            with st.container(key='studio_pipeline'):
+                st.markdown('**Обработка документов**')
+                pipeline_summary()
+                st.button('Обновить данные', key='studio_refresh')
+        with visual:
+            st.html('<img class="studio-overview-art" src="app/static/construction-crane.webp" width="540" height="360" alt="">')
 
 
-def catalog(rows, statuses):
-    counts = Counter(row['status'] for row in rows)
-    st.html('<div class="studio-heading"><h2>События по статусу</h2><span>Выберите категорию, чтобы открыть ленту</span></div>')
-    with st.container(key='studio_catalog'):
-        for col, status, icon in zip(st.columns(len(statuses)), statuses, ('✓', '?', '↶', '≡')):
-            with col:
-                with st.container(key='category_' + status):
-                    count = counts[status]
-                    noun = 'событие' if count % 10 == 1 and count % 100 != 11 else 'события' if count % 10 in (2,3,4) and not 12 <= count % 100 <= 14 else 'событий'
-                    if st.button(f'{icon}\n\n{STATUSES[status]}\n\n{count} {noun}  ↗', key='status_' + status, width='stretch'):
-                        st.session_state['studio_status'] = status
-    signals = sum(len(r['triggers']) for r in rows if r['status'] == 'ok')
-    companies = len({r.get('inn') for r in rows if r['status'] == 'ok' and r.get('inn')})
-    st.html(f'<div class="studio-counters"><span><b>{signals}</b> активных сигналов</span><span><b>{companies}</b> компаний с сигналами</span><span><b>{counts["review"]+counts["archive"]}</b> документов на проверке и в архиве</span></div>')
+def event_picker(rows):
+    by_id = {row['id']: row for row in rows}
+    ids = list(by_id)
+    requested = st.session_state.get('studio_selected') or st.query_params.get('selected')
+    page_size = 6
+    group_key = hash(tuple(ids))
+
+    def option_label(row_id):
+        row = by_id[row_id]
+        name = ' '.join((row.get('company_name') or 'Компания не установлена').split())
+        event = ' '.join(label(row.get('event_type')).split())
+        context = ' · '.join(part for part in (event, BADGES[row['status']], row.get('event_date')) if part)
+        name = MARKDOWN_PUNCTUATION.sub(r'\\\1', name)
+        context = MARKDOWN_PUNCTUATION.sub(r'\\\1', context)
+        if row.get('inn'):
+            name += ' · ИНН ' + row['inn']
+        return f'**{name}**\n\n{context}'
+
+    page_count = (len(ids) + page_size - 1) // page_size
+    page = 1
+    if page_count > 1:
+        initial_page = ids.index(requested) // page_size + 1 if requested in by_id else 1
+        page = st.number_input('Страница', min_value=1, max_value=page_count,
+                               value=initial_page, step=1, key=f'studio_event_page_{group_key}',
+                               width=168)
+        st.caption(f'Страница {page} из {page_count}')
+
+    offset = (page - 1) * page_size
+    page_ids = ids[offset:offset + page_size]
+    index = page_ids.index(requested) if requested in page_ids else 0
+    selected = st.radio('Выберите событие', page_ids, index=index, format_func=option_label,
+                        key=f'studio_events_{group_key}_{page}', label_visibility='collapsed')
+    st.session_state['studio_selected'] = selected
+    return by_id[selected]
 
 
 def reset():
@@ -169,7 +219,7 @@ def document_dialog(row):
         st.info('Цитата отсутствует в ответе API.')
 
 
-@st.dialog('✧ Помощник аналитика', width='large')
+@st.dialog('Помощник аналитика', width='large')
 def assistant_dialog(row):
     if row is None:
         st.info('Сначала выберите событие в ленте.')
@@ -192,7 +242,7 @@ def assistant_dialog(row):
 
 def details(row):
     status = row['status']
-    st.html(f'<div class="studio-detail-head"><span>КАРТОЧКА СОБЫТИЯ</span><span class="studio-badge {status}">● {BADGES[status]}</span></div>')
+    st.html(f'<div class="studio-detail-head"><span>Карточка события</span><span class="studio-badge {status}">{BADGES[status]}</span></div>')
     st.subheader(row.get('company_name') or 'Компания не установлена')
     st.caption('ИНН ' + (row.get('inn') or 'не установлен'))
     region, okved, category = (row.get(k) for k in ('region', 'okved', 'category'))
@@ -213,20 +263,21 @@ def details(row):
     st.caption(('Дата публикации: ' if row.get('date_kind') == 'publication' else 'Дата события: ') + (row.get('event_date') or 'не указана'))
     if status == 'scenario':
         st.caption('Контрольная разметка новости' if row.get('kind') == 'news' else 'Опубликованная вакансия, не подтверждение роста найма')
-    st.markdown('**Цитата из источника**')
-    for item in row['evidence']:
-        st.html('<blockquote class="studio-quote">' + escape(item['quote']) + '</blockquote>')
+    if row['evidence']:
+        st.markdown('**Цитата из источника**')
+        for item in row['evidence']:
+            st.html('<blockquote class="studio-quote">' + escape(item['quote']) + '</blockquote>')
     for i, source in enumerate(row['sources']):
         st.link_button(source.get('name') or 'Первоисточник', source['url'], key=f'studio_source_{i}')
     if row['evidence'] and st.button('Открыть цитату и источник'):
         document_dialog(row)
     for trigger in row['triggers']:
-        st.html('<section class="studio-recommend"><small>РЕКОМЕНДАЦИЯ</small><h4>' + escape(trigger.get('product') or 'Риск-сигнал') + '</h4><p>' + escape(trigger['reason']) + '</p></section>')
+        st.html('<section class="studio-recommend"><small>Рекомендация</small><h4>' + escape(trigger.get('product') or 'Риск-сигнал') + '</h4><p>' + escape(trigger['reason']) + '</p></section>')
     if not row['triggers']:
         st.caption('Банковская рекомендация не сформирована.')
     else:
         st.caption('Возможную потребность в финансировании следует уточнить у компании.')
-    if st.button('✧ Объяснить карточку', width='stretch'):
+    if st.button('Объяснить карточку', width='stretch'):
         assistant_dialog(row)
 
 
@@ -270,16 +321,18 @@ def studio(archive_demo, registry_search):
     page = st.query_params.get('page', 'feed')
     page = page if page in PAGES else 'feed'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
-    st.html(f'<style>{Path(__file__).with_name("studio.css").read_text()} </style><span class="studio-theme-{theme}"></span>')
+    css = Path(__file__).with_name('studio.css').read_text(encoding='utf-8')
+    st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     header(page, theme, archive_demo)
+    with st.container(key='studio_section'):
+        show_page(page, archive_demo, registry_search)
+
+
+def show_page(page, archive_demo, registry_search):
     if page == 'feed':
-        hero()
-        if archive_demo:
-            st.caption('Архивный стенд. Тендер проверен по контрольной записи МСП. Новости и вакансии показаны отдельно.')
-        else:
-            st.caption('Worker автоматически загружает протоколы и сверяет победителей с реестром МСП.')
-        pipeline_summary()
-    st.button('Обновить данные', key='studio_refresh')
+        feed_header()
+    else:
+        st.button('Обновить данные', key='studio_refresh')
     options = {}
     try:
         options = load_filter_options()
@@ -299,23 +352,19 @@ def studio(archive_demo, registry_search):
     except DataUnavailable as exc:
         st.error(str(exc))
         return
-    if page == 'feed':
-        catalog(all_rows, ['ok', 'review', 'archive'] + (['scenario'] if archive_demo else []))
     if page == 'analytics':
         analytics(all_rows)
         if st.query_params.get('assistant') == '1':
             assistant_dialog(all_rows[0] if all_rows else None)
         return
-    st.html('<div id="event-workspace"></div>')
     if page == 'selection':
-        st.header('Конструктор целевой выборки')
+        st.title('Выборка событий')
         if st.radio('Режим поиска', ['События и сведения', 'Реестр МСП'], horizontal=True) == 'Реестр МСП':
             registry_search()
             return
-    left, right = st.columns([1.55, 1], gap='medium')
+    left, right = st.columns([1, 1.28], gap='large')
     with left:
-        with st.container(border=True, key='studio_feed'):
-            st.header('Лента событий' if page == 'feed' else 'Выборка событий')
+        with st.container(key='studio_feed'):
             filters, submit = filter_panel(options)
             if submit:
                 if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
@@ -329,32 +378,30 @@ def studio(archive_demo, registry_search):
                 st.error(str(exc))
                 return
             statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
-            status = st.segmented_control('Статус событий', statuses, format_func=lambda x: STATUSES[x],
+            counts = Counter(row['status'] for row in rows)
+            counts['all'] = len(rows)
+            status = st.segmented_control('Статус событий', statuses,
+                                          format_func=lambda value: f'{STATUSES[value]} · {counts[value]}',
                                           default='all', key='studio_status') or 'all'
             visible = [r for r in rows if status == 'all' or r['status'] == status]
-            st.download_button('Скачать CSV ↓', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv', disabled=not visible)
             if not visible:
                 st.info('Подходящих событий нет. Измените фильтры.')
                 selected = None
             else:
-                table = [{'КОМПАНИЯ': (r.get('company_name') or 'Не установлена') + '\nИНН ' + (r.get('inn') or '—'),
-                          'СОБЫТИЕ': label(r.get('event_type')), 'ДАТА': r.get('event_date') or '—', 'СТАТУС': BADGES[r['status']]} for r in visible]
-                selection = st.dataframe(table, hide_index=True, width='stretch', row_height=46,
-                                         on_select='rerun', selection_mode='single-row', key='studio_table_' + str(hash(tuple(r['id'] for r in visible))))
-                if selection.selection.rows:
-                    index = selection.selection.rows[0]
-                    selected = visible[index] if index < len(visible) else visible[0]
-                else:
-                    selected = next((r for r in visible if r['id'] == st.query_params.get('selected')), visible[0])
-                if st.session_state.get('studio_selected') != selected['id']:
-                    st.session_state['studio_selected'] = selected['id']
-                    st.rerun()
-                st.caption(f'Показано {len(visible)} из {len(rows)} · {len({r.get("inn") or r.get("company_name") for r in visible})} компаний / субъектов')
+                with st.container(key='studio_event_list'):
+                    selected = event_picker(visible)
+            st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv', disabled=not visible)
     with right:
-        with st.container(border=True, key='studio_detail'):
+        with st.container(key='studio_detail'):
             if selected:
-                details(selected)
+                if st.session_state.get('studio_last_card') != selected['id']:
+                    st.session_state['studio_last_card'] = selected['id']
+                    st.session_state['studio_card_motion'] = not st.session_state.get('studio_card_motion', False)
+                with st.container(key='studio_card'):
+                    if st.session_state.get('studio_card_motion'):
+                        st.html('<span class="studio-card-alternate"></span>')
+                    details(selected)
             else:
-                st.info('Выберите событие в ленте.')
+                st.html('<div class="studio-empty-detail"><h3>Карточка события</h3><p>Здесь появятся данные компании, цитата и ссылка на источник.</p></div>')
     if st.query_params.get('assistant') == '1':
         assistant_dialog(selected)

@@ -97,9 +97,46 @@ def test_api_success(monkeypatch):
         assert get.call_args.kwargs["params"] == {}
         assert not page.warning
         assert any("ИНН 9900000001" in c.value for c in page.caption)
-        page.query_params["page"] = "analytics"
-        page.run()
+        page.segmented_control(key="studio_nav").set_value("analytics").run()
         assert not page.exception
+        assert page.query_params["page"] == "analytics"
+        assert any(heading.value == "Аналитика" for heading in page.header)
+        page.toggle(key="studio_dark").set_value(True).run()
+        assert not page.exception
+        assert page.query_params["theme"] == "dark"
+        page.toggle(key="studio_dark").set_value(False).run()
+        assert not page.exception
+        assert page.query_params["theme"] == "light"
+
+
+def test_studio_event_picker_reaches_later_pages():
+    page = AppTest.from_string("""
+from frontend.studio import event_picker
+import streamlit as st
+
+rows = [
+    {"id": f"event:{index}", "company_name": f"Компания {index}",
+     "inn": "9900000001", "status": "ok", "event_type": "construction_tender_won"}
+    for index in range(1, 15)
+]
+st.text(event_picker(rows)["id"])
+""")
+    page.query_params["selected"] = "event:14"
+    page.run()
+    assert not page.exception
+    assert page.number_input[0].value == 3
+    assert len(page.radio[0].options) == 2
+    assert "ИНН 9900000001" in page.radio[0].options[0]
+    assert "Подтверждено" in page.radio[0].options[0]
+    assert page.text[0].value == "event:14"
+
+    page.number_input[0].set_value(2).run()
+    assert not page.exception
+    assert len(page.radio[0].options) == 6
+    assert page.text[0].value == "event:7"
+    page.radio[0].set_value("event:12").run()
+    assert not page.exception
+    assert page.text[0].value == "event:12"
 
 
 def test_demo_isolated():
