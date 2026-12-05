@@ -17,6 +17,18 @@ class DataUnavailable(Exception):
     pass
 
 
+def load_candidates():
+    try:
+        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/candidates", timeout=8)
+        response.raise_for_status()
+        rows = response.json()
+        if not isinstance(rows, list):
+            raise ValueError("Expected list")
+        return rows
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось получить результаты проверки документов.") from exc
+
+
 def load_demo_materials():
     try:
         response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/materials", timeout=8)

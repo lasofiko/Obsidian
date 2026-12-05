@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
@@ -70,7 +71,8 @@ def test_upgrade_populated_database(isolated_db):
     from ml.entity_resolver import company_name_key
     assert registry.companies_by_match_key(company_name_key(company.name)) == [company]
     with registry.engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == ScriptDirectory.from_config(config).get_current_head()
+        assert conn.scalar(text("SELECT to_regclass('demo_materials') IS NOT NULL"))
         assert conn.scalar(text("SELECT payload FROM events WHERE event_id='migration-test'")) == payload
         assert conn.execute(text("SELECT rule_id FROM triggers WHERE event_id='migration-test'")).scalars().all() == ["tender_winner_credit"]
 
@@ -347,17 +349,17 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
 
     def get(url, *, timeout, params=None):
-        assert url.startswith("http://testserver/api/selection")
+        assert url.startswith("http://testserver/api/selection") or url == "http://testserver/candidates"
         return client.get(url, params=params)
 
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")).run()
     assert not page.exception
-    assert not any("6163219921" in entry.value for entry in page.caption)
+    assert any("6163219921" in entry.value for entry in page.caption)
     next(button for button in page.button if button.label == "Сформировать выборку").click().run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
-    assert any("Победа в строительном тендере" in entry.value for entry in page.markdown)
+    assert any("Победа в строительном тендере" in entry.value for entry in page.text)
 
 
 def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monkeypatch):

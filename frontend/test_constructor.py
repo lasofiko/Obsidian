@@ -74,7 +74,6 @@ def test_api_error(monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
     with patch("frontend.data_provider.requests.get", side_effect=requests.ConnectionError):
         page = AppTest.from_file("app.py").run()
-        page.button[0].click().run()
         assert not page.exception and not page.expander
         assert page.error
 
@@ -85,15 +84,19 @@ def test_api_success(monkeypatch):
         def response(url, **kwargs):
             from unittest.mock import Mock
             result = Mock()
-            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [sample_event()]
+            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith("/candidates") else [sample_event()]
             return result
         get.side_effect = response
         page = AppTest.from_file("app.py").run()
-        page.button[0].click().run()
+        next(b for b in page.button if b.label == "Сформировать выборку").click().run()
         assert not page.exception and len(page.expander) == 1
         assert get.call_args.args[0].endswith("/api/selection")
         assert get.call_args.kwargs["params"] == {}
         assert not page.warning
+        assert any("ИНН 9900000001" in c.value for c in page.caption)
+        page.query_params["page"] = "analytics"
+        page.run()
+        assert not page.exception
 
 
 def test_demo_isolated():
