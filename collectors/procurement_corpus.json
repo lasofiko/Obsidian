@@ -1,0 +1,897 @@
+[
+  {
+    "document_id": "eis223:86335324-f144-4b95-9891-6c93f150f4cb:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44ajuiqutir4gk"
+    },
+    "format": "docx",
+    "sha256": "fce5a10c36b85c7a7b38cc390baff4427a55fccc4f0ffc6758b3bc8a4ebc65c1",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "published_at": "2026-11-25T09:12:46+03:00",
+    "required_text": [
+      "32616569644",
+      "по рассмотрению общих частей заявок и ценовых предложений участников"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "86335324-f144-4b95-9891-6c93f150f4cb",
+        "purchase_number": "32616569644",
+        "protocol_number": "32616569644-02",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "protocol",
+        "published_at": "2026-11-25T09:12:46+03:00",
+        "event_date": "2026-11-25",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "546949",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548396",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549324",
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44ajuiqutir4gk",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=D548C4AA52BF4AC6A93B18C12C2BA24F"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:bf90b386-58a6-454e-ae1e-4dc9060b3c60:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4elulveao1hubc"
+    },
+    "format": "docx",
+    "sha256": "0e44a761b1bd44459003b66fbe8c66ad1e49de855860dfe6bf52264286feedf0",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "published_at": "2026-12-03T10:19:13+03:00",
+    "required_text": [
+      "32616569644",
+      "По результатам ранжировки Заявок признать Победителем запроса цен:"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "bf90b386-58a6-454e-ae1e-4dc9060b3c60",
+        "purchase_number": "32616569644",
+        "protocol_number": "32616569644-03",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "final",
+        "published_at": "2026-12-03T10:19:13+03:00",
+        "event_date": "2026-12-03",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "546949",
+            "rank": "2"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548396",
+            "rank": "3"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549324",
+            "rank": "1"
+          },
+          {
+            "role": "winner",
+            "inn": "6163138013",
+            "name": "ООО «РОСТЭНЕРГОМОНТАЖ»",
+            "lot_number": "1",
+            "application_number": null,
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4elulveao1hubc",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=B44B47200AA242FD84F079A145D024EC"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:88cd6ac6-a677-4be8-9e85-f9a4ff01511d:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44amvlad31uu0k"
+    },
+    "format": "docx",
+    "sha256": "28cafdac02aa893209fa3d92c26a293e1febc6ea13f2f068f6c169d12e00d9b4",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "published_at": "2026-11-25T09:20:24+03:00",
+    "required_text": [
+      "32616569648",
+      "по рассмотрению общих частей заявок и ценовых предложений участников"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "88cd6ac6-a677-4be8-9e85-f9a4ff01511d",
+        "purchase_number": "32616569648",
+        "protocol_number": "32616569648-02",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "protocol",
+        "published_at": "2026-11-25T09:20:24+03:00",
+        "event_date": "2026-11-25",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547569",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548448",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549488",
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44amvlad31uu0k",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=3CC23E21EDA346BFAEADD0CEE4D5B53B"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:822d1041-3786-4126-858b-274044efe806:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4elvs9frif50mc"
+    },
+    "format": "docx",
+    "sha256": "a910c23ce3d9032f5bbd87eca0b03cd6f1d889b45ba8aa4370ad71ac9c5bca34",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "published_at": "2026-12-03T10:19:55+03:00",
+    "required_text": [
+      "32616569648",
+      "По результатам ранжировки Заявок признать Победителем запроса цен:"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "822d1041-3786-4126-858b-274044efe806",
+        "purchase_number": "32616569648",
+        "protocol_number": "32616569648-03",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "final",
+        "published_at": "2026-12-03T10:19:55+03:00",
+        "event_date": "2026-12-03",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547569",
+            "rank": "2"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548448",
+            "rank": "1"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549488",
+            "rank": "3"
+          },
+          {
+            "role": "winner",
+            "inn": "7103516368",
+            "name": "ООО «ЛЕГИОНЭНЕРГО»",
+            "lot_number": "1",
+            "application_number": null,
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4elvs9frif50mc",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=87420D0E483F4BDE94749A353ACA8893"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:b24a9655-0521-47d8-95ce-cd0b6628bf91:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44ap47m52fvf74"
+    },
+    "format": "docx",
+    "sha256": "c8deeffc74b5ce23d99fa2d2d7a67bdc17ebbbf8e6429f72b24e7f34e3d56b42",
+    "collected_at": "2026-12-05T08:21:11+00:00",
+    "published_at": "2026-11-25T09:20:55+03:00",
+    "required_text": [
+      "32616569653",
+      "по рассмотрению общих частей заявок и ценовых предложений участников"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "b24a9655-0521-47d8-95ce-cd0b6628bf91",
+        "purchase_number": "32616569653",
+        "protocol_number": "32616569653-02",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "protocol",
+        "published_at": "2026-11-25T09:20:55+03:00",
+        "event_date": "2026-11-25",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547646",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548602",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549323",
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44ap47m52fvf74",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=0B75DF63C8C44D93B758E5F7A424D2B9"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:57f5a45f-edc1-42af-9f8a-451abf6263cf:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em0p4flvbm1n8"
+    },
+    "format": "docx",
+    "sha256": "52aad1db9ccea15989cb95a2c3516e0389b7e9640b76eb4b1e0548bc175baa4c",
+    "collected_at": "2026-12-05T08:21:11+00:00",
+    "published_at": "2026-12-03T10:20:38+03:00",
+    "required_text": [
+      "32616569653",
+      "По результатам ранжировки Заявок признать Победителем запроса цен:"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "57f5a45f-edc1-42af-9f8a-451abf6263cf",
+        "purchase_number": "32616569653",
+        "protocol_number": "32616569653-03",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "final",
+        "published_at": "2026-12-03T10:20:38+03:00",
+        "event_date": "2026-12-03",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547646",
+            "rank": "2"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "548602",
+            "rank": "3"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549323",
+            "rank": "1"
+          },
+          {
+            "role": "winner",
+            "inn": "6163138013",
+            "name": "ООО «РОСТЭНЕРГОМОНТАЖ»",
+            "lot_number": "1",
+            "application_number": null,
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em0p4flvbm1n8",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=6287C4382C0643ADADAE3EA6863B7FA3"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:9c7e8808-ff2b-4a6a-bbdb-e053e00ac516:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44aq9g3vmqb92k"
+    },
+    "format": "docx",
+    "sha256": "27af4e653db99b7ef82a0f14f14067c4b644763fdc8308816ac1e97ce37cb916",
+    "collected_at": "2026-12-05T08:21:11+00:00",
+    "published_at": "2026-11-25T09:21:24+03:00",
+    "required_text": [
+      "32616569659",
+      "по рассмотрению общих частей заявок и ценовых предложений участников"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "9c7e8808-ff2b-4a6a-bbdb-e053e00ac516",
+        "purchase_number": "32616569659",
+        "protocol_number": "32616569659-02",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "protocol",
+        "published_at": "2026-11-25T09:21:24+03:00",
+        "event_date": "2026-11-25",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547104",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547708",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549325",
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44aq9g3vmqb92k",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=C25EF27C758548ACB9A6439F18036F5C"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:cd95c9b8-df77-4574-8ee5-1ca460a93449:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em1p652sait3c"
+    },
+    "format": "docx",
+    "sha256": "ecc20f075e5e0dd96abdd57c88b5c4ccf2009edb902e2d8da44f37cf6780d44a",
+    "collected_at": "2026-12-05T08:21:11+00:00",
+    "published_at": "2026-12-03T10:21:20+03:00",
+    "required_text": [
+      "32616569659",
+      "По результатам ранжировки Заявок признать Победителем запроса цен:"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "cd95c9b8-df77-4574-8ee5-1ca460a93449",
+        "purchase_number": "32616569659",
+        "protocol_number": "32616569659-03",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "final",
+        "published_at": "2026-12-03T10:21:20+03:00",
+        "event_date": "2026-12-03",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547104",
+            "rank": "2"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547708",
+            "rank": "3"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549325",
+            "rank": "1"
+          },
+          {
+            "role": "winner",
+            "inn": "6163138013",
+            "name": "ООО «РОСТЭНЕРГОМОНТАЖ»",
+            "lot_number": "1",
+            "application_number": null,
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em1p652sait3c",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=45C68B6011F841ADB869E794F11C7A68"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:f8a10de3-4823-4aa7-9cd4-9bd72a322c72:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44arsi3qmrd3gk"
+    },
+    "format": "docx",
+    "sha256": "3e4ddc9af91824b6f9daa0693f8531e2d2fdf9866c4909545dc2c622cbe4e920",
+    "collected_at": "2026-12-05T08:21:11+00:00",
+    "published_at": "2026-11-25T09:21:59+03:00",
+    "required_text": [
+      "32616569663",
+      "по рассмотрению общих частей заявок и ценовых предложений участников"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "f8a10de3-4823-4aa7-9cd4-9bd72a322c72",
+        "purchase_number": "32616569663",
+        "protocol_number": "32616569663-02",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "protocol",
+        "published_at": "2026-11-25T09:21:59+03:00",
+        "event_date": "2026-11-25",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547622",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549172",
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549328",
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q44arsi3qmrd3gk",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=6585509846164F129F14DBDDCD803689"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:9af2c949-a983-42f4-b7b5-0da09cc126bb:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em2ua0vk14jvs"
+    },
+    "format": "docx",
+    "sha256": "4e863fdbe005f5ea780c23f74fb1f9ee84abea5940af9eb45db2bcfcf85685e6",
+    "collected_at": "2026-12-05T08:21:12+00:00",
+    "published_at": "2026-12-03T10:22:16+03:00",
+    "required_text": [
+      "32616569663",
+      "По результатам ранжировки Заявок признать Победителем запроса цен:"
+    ],
+    "metadata": {
+      "protocol": {
+        "source_id": "9af2c949-a983-42f4-b7b5-0da09cc126bb",
+        "purchase_number": "32616569663",
+        "protocol_number": "32616569663-03",
+        "revision": "1",
+        "source_status": "P",
+        "kind": "final",
+        "published_at": "2026-12-03T10:22:16+03:00",
+        "event_date": "2026-12-03",
+        "participants": [
+          {
+            "role": "customer",
+            "inn": "5260200603",
+            "name": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+            "lot_number": null,
+            "application_number": null,
+            "rank": null
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "547622",
+            "rank": "2"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549172",
+            "rank": "3"
+          },
+          {
+            "role": "participant",
+            "inn": null,
+            "name": null,
+            "lot_number": "1",
+            "application_number": "549328",
+            "rank": "1"
+          },
+          {
+            "role": "winner",
+            "inn": "6163138013",
+            "name": "ООО «РОСТЭНЕРГОМОНТАЖ»",
+            "lot_number": "1",
+            "application_number": null,
+            "rank": null
+          }
+        ],
+        "attachment_urls": [
+          "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000q4em2ua0vk14jvs",
+          "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=D876179321D945969ED5E992480F4955"
+        ],
+        "representation": "docx"
+      }
+    }
+  },
+  {
+    "document_id": "rad-32615933893-0171-ka-26-2",
+    "source": {
+      "name": "Российский аукционный дом / Калугаэнерго",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000prutic6oqtod36o"
+    },
+    "format": "pdf",
+    "sha256": "3697c9092cc80ede71d868c7f40a2f597482f3b57651fa501024faec3c74a2d5",
+    "collected_at": "2026-12-05T08:21:09+00:00",
+    "required_text": [
+      "32615933893",
+      "признать Победителем запроса цен:",
+      "ИНН 6163219921"
+    ],
+    "metadata": {
+      "protocol": {
+        "purchase_number": "32615933893",
+        "protocol_number": "0171-КА-26-2",
+        "kind": "final",
+        "revision": "1",
+        "event_date": "2026-05-06",
+        "representation": "pdf"
+      }
+    }
+  },
+  {
+    "document_id": "kalugaenergo:0251-КА-26-2:2026-05-28",
+    "source": {
+      "name": "ЭТП «РАД», Калугаэнерго",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000psr8cmftnshi74g"
+    },
+    "format": "pdf",
+    "sha256": "f36443138eb6544988338d42b5070438c7e48904c7f06e253d2b850729d3cd26",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "required_text": [
+      "32616015095",
+      "признать Победителем запроса цен:",
+      "ИНН: 4028045591"
+    ],
+    "metadata": {
+      "protocol": {
+        "purchase_number": "32616015095",
+        "protocol_number": "0251-КА-26-2",
+        "kind": "final",
+        "event_date": "2026-05-28",
+        "representation": "pdf"
+      }
+    }
+  },
+  {
+    "document_id": "eis:32009335040:32009335040-И:2020-08-20",
+    "source": {
+      "name": "АО «Россети Янтарь»",
+      "url": "https://rosseti-yantar.ru/upload/iblock/150/32009335040-Itogovyy-protokol-lot-_1.pdf"
+    },
+    "format": "pdf",
+    "sha256": "0b0b64e2629db9c1dcec6b18a1b862e93098ef865706a125caeb502e6e888f2b",
+    "collected_at": "2026-12-05T08:23:53+00:00",
+    "required_text": [
+      "32009335040",
+      "признать Победителем/наилучшим"
+    ],
+    "metadata": {
+      "protocol": {
+        "purchase_number": "32009335040",
+        "protocol_number": "32009335040-И",
+        "kind": "final",
+        "event_date": "2020-08-20",
+        "representation": "pdf"
+      }
+    }
+  },
+  {
+    "document_id": "rad:32616667223:notice-card:2",
+    "source": {
+      "name": "ЭТП «РАД»",
+      "url": "https://tender.lot-online.ru/etp/app/OfferCard/page?OfferCard.offerUUID=Sgpmspc19718u80000q4g10sm6hsjk0d0"
+    },
+    "format": "html",
+    "sha256": "c1a669d4c637b84b780d2afb237e583033ab283a3af6631068ca15b57f9d0c43",
+    "collected_at": "2026-12-05T08:20:37+00:00",
+    "published_at": "2026-12-04T15:25:04+03:00",
+    "content_selector": "#content_table",
+    "required_text": [
+      "Извещение о проведении закупки",
+      "№2 (действующая)",
+      "№1 (недействующая)"
+    ],
+    "metadata": {
+      "notice": {
+        "purchase_number": "32616667223",
+        "revision": "2",
+        "editions": [
+          {
+            "guid": "3f40e2bc-41b9-48f5-9506-01e7fcc9d831",
+            "revision": "1",
+            "published_at": "2026-12-04T11:31:38+03:00"
+          },
+          {
+            "guid": "742fd68f-320e-43e1-899c-8db2f9b4d21b",
+            "revision": "2",
+            "published_at": "2026-12-04T15:25:04+03:00"
+          }
+        ],
+        "customer_inn": "5260200603"
+      }
+    }
+  },
+  {
+    "document_id": "murman-9701551-protocol",
+    "source": {
+      "name": "Закупки Мурманской области",
+      "url": "https://gz-murman.ru/site/GzwSP/Notice?noticeLink=9701551"
+    },
+    "format": "html",
+    "sha256": "d7993c0307609847ca3c675f7d0c9d14323416d167cb9414cb41e4a7a9c12100",
+    "collected_at": "2026-12-05T08:21:09+00:00",
+    "content_selector": "#body_content",
+    "required_text": [
+      "Протокол №П-ИМЗ-2024-009268-8935"
+    ],
+    "metadata": {
+      "card": {
+        "purchase_number": "ИМЗ-2024-009268"
+      }
+    }
+  },
+  {
+    "document_id": "rad-32616356410-cancel-notice",
+    "source": {
+      "name": "Российский аукционный дом",
+      "url": "https://tender.lot-online.ru/etp/app/OfferCard/page?OfferCard.offerUUID=Sgpmspc19718u80000q0uqniges6j3o8k"
+    },
+    "format": "html",
+    "sha256": "57540a767127f50b109a98638322d85bb0eda7340b5d8738ccc34ce4fabace90",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "content_selector": "#content_table",
+    "required_text": [
+      "Опубликовано извещение об отказе от проведения",
+      "ЗЭС-862"
+    ],
+    "metadata": {
+      "card": {
+        "purchase_number": "32616356410"
+      }
+    }
+  },
+  {
+    "document_id": "eis223:476cc6d9-b023-4269-9ad1-220f5bf72968:1",
+    "source": {
+      "name": "ЕИС 223-ФЗ",
+      "url": "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000pdm5et2lv0umvbs"
+    },
+    "format": "docx",
+    "sha256": "b3c336c39c29f760de6e17dc83955782793f85adc80918f446a2967bcfde776c",
+    "collected_at": "2026-12-05T08:21:52+00:00",
+    "published_at": "2025-05-16T13:50:31+03:00",
+    "required_text": [
+      "32514500507",
+      "принято решение об отказе от дальнейшего проведения закупочной процедуры"
+    ],
+    "metadata": {
+      "protocol": {
+        "purchase_number": "32514500507",
+        "protocol_number": "0040-ТУ-25-3",
+        "source_id": "476cc6d9-b023-4269-9ad1-220f5bf72968",
+        "revision": "1",
+        "kind": "final",
+        "representation": "docx"
+      },
+      "same_attachment_urls": [
+        "https://tender.lot-online.ru/etp/downloadppf?uuid=dbfile19718ug0000peh15foj3goichs"
+      ]
+    }
+  },
+  {
+    "document_id": "rad-32514500507-cancellation-57308",
+    "source": {
+      "name": "Российский аукционный дом",
+      "url": "https://tender.lot-online.ru/etp/app/OfferCard/page?OfferCard.offerUUID=Scorebo19718ug0000p9t4su01ts0ek2o"
+    },
+    "format": "html",
+    "sha256": "afecd1636e2e120c0c54adcb85446e193ed34eca4020b9a175b2140e4d173022",
+    "collected_at": "2026-12-05T08:21:10+00:00",
+    "content_selector": "#content_table",
+    "required_text": [
+      "Опубликовано извещение об отказе от проведения",
+      "Протокол отмены закупочной процедуры"
+    ],
+    "metadata": {
+      "card": {
+        "purchase_number": "32514500507"
+      }
+    }
+  }
+]
