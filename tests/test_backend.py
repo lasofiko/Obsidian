@@ -70,7 +70,7 @@ def test_upgrade_populated_database(isolated_db):
     from ml.entity_resolver import company_name_key
     assert registry.companies_by_match_key(company_name_key(company.name)) == [company]
     with registry.engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0005"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
         assert conn.scalar(text("SELECT payload FROM events WHERE event_id='migration-test'")) == payload
         assert conn.execute(text("SELECT rule_id FROM triggers WHERE event_id='migration-test'")).scalars().all() == ["tender_winner_credit"]
 
@@ -92,6 +92,59 @@ def test_registry_pipeline_api(isolated_db):
     assert trigger["rule_id"] == "tender_winner_credit"
     assert trigger["type"] == "sale"
     assert len(client.get("/notifications").json()) == 1
+
+
+@pytest.mark.parametrize("isolated_db", ["0005"], indirect=True)
+def test_upgrade_reconciles_previous_winner_decisions(isolated_db):
+    from backend.pipeline import build_event
+    from backend.models.contracts import RawDocument
+    from backend.database.events import save_result
+    from backend.rules import load_rules
+
+    doc = RawDocument(document_id="old", text="Решение комиссии",
+                      source={"name": "Протокол", "url": "https://example.org/old"})
+    a, b = "6163219921", "0800002254"
+    rules = load_rules()
+    # Two active cards on 0005. Only the first has a conflicting report on record.
+    with registry.engine.begin() as conn:
+        for key in ("disputed", "undisputed"):
+            candidate = Candidate(status="verified", event_key=key, inn=a, company_name="Компания А",
+                                  event_type="construction_tender_won", description=doc.text,
+                                  reason=doc.text, evidence=doc.text)
+            event = build_event(doc, candidate, rules)
+            conn.exec_driver_sql("INSERT INTO event_state VALUES (%s, 1)", (event.event_id,))
+            conn.exec_driver_sql("INSERT INTO events(event_id,payload) VALUES (%s,%s::jsonb)",
+                                 (event.event_id, event.model_dump_json()))
+            trigger, = event.triggers
+            conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s::jsonb)",
+                                 (event.event_id, trigger.rule_id, trigger.model_dump_json()))
+            conn.exec_driver_sql("INSERT INTO notifications(event_id,revision,kind,payload) "
+                                 "VALUES (%s,1,'published',%s::jsonb)", (event.event_id, event.model_dump_json()))
+            if key == "disputed":
+                second = candidate.model_copy(update={"inn": b, "company_name": "Компания Б"})
+                conn.exec_driver_sql("INSERT INTO candidate_results(source_name,document_id,document,candidate,outcome) "
+                                     "VALUES (%s,%s,%s::jsonb,%s::jsonb,'already_processed')",
+                                     (doc.source.name, doc.document_id, doc.model_dump_json(), second.model_dump_json()))
+
+    command.upgrade(Config("alembic.ini"), "head")
+    client = TestClient(app)
+    card, = client.get("/events").json()
+    product, = client.get("/api/triggers").json()
+    assert card["event_id"] == product["event_id"] == event.event_id
+    notices = client.get("/notifications").json()
+    assert [n["kind"] for n in notices] == ["published", "published", "winner_conflict"]
+    assert notices[-1]["event_id"] == notices[0]["event_id"]
+    row, = client.get("/candidates").json()
+    assert row["outcome"] == "winner_conflict"
+    assert row["candidate"]["inn"] == b
+
+    # A different winner arriving after upgrade must also retract the legacy card.
+    challenger = candidate.model_copy(update={"inn": b, "company_name": "Компания Б"})
+    new_doc = doc.model_copy(update={"document_id": "new"})
+    save_result(new_doc, challenger, build_event(new_doc, challenger, rules))
+    assert client.get("/events").json() == client.get("/api/triggers").json() == []
+    notice, = client.get("/notifications", params={"after": notices[-1]["id"]}).json()
+    assert (notice["kind"], notice["event_id"]) == ("winner_conflict", card["event_id"])
 
 
 def test_full_snapshot_uses_registry_search_and_rolls_back_an_incomplete_update(isolated_db):
@@ -184,6 +237,8 @@ def test_revision_keeps_trigger_date_and_cancellation_blocks_replay(isolated_db)
 
 
 def test_invalid_document_and_ml_error_do_not_block_queue(isolated_db):
+    registry.import_companies([Company(inn="6163219921", name="Контроль", as_of="2026-12-04")],
+                              control_dataset=True)
     record = RawRecord(source="Тест", source_record_id="retry", source_url="https://example.org/retry",
                        text="Документ для проверки повтора")
     next_record = record.model_copy(update={"source_record_id": "next"})
@@ -255,7 +310,7 @@ def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monk
     from ml.test_extractor import COMPANY, INN, document, facts
 
     registry.import_companies([Company(inn=INN, name=COMPANY, region="Москва",
-                                       as_of="2026-12-04", main_okved="41.20")])
+                                       as_of="2026-12-04", main_okved="41.20")], control_dataset=True)
     matched, = PostgresRegistry().by_name("ооо тестмонтаж")
     assert (matched.inn, matched.region, matched.okved) == (INN, "Москва", ("41.20",))
     raw = document().model_dump()
@@ -273,6 +328,113 @@ def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monk
     assert (event["inn"], event["triggers"][0]["rule_id"]) == (INN, "tender_winner_credit")
     assert process_queue(collect=lambda: [raw])["processed"] == 0
     assert len(client.get("/notifications").json()) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["A-then-B", "B-then-A"])
+def test_winner_conflict_and_resolution(isolated_db, reverse):
+    client = TestClient(app)
+    a, b = "6163219921", "0800002254"
+    if reverse:
+        a, b = b, a
+    registry.import_companies([Company(inn=i, name="Компания " + i, as_of="2026-11-10") for i in (a, b)],
+                              control_dataset=True)
+
+    def report(inn, source, revision=1):
+        raw = RawRecord(source=source, source_record_id="protocol", source_url=f"https://example.org/{source}",
+                        text=f"{source}: комиссия признала победителем компанию с ИНН {inn}.")
+        candidate = Candidate(status="verified", event_key="eis:32009302542:4", revision=revision,
+                              event_type="construction_tender_won", inn=inn, company_name="Компания " + inn,
+                              description=raw.text, evidence=raw.text, reason="Проверено по реестру")
+        run = process_queue(lambda: [raw], lambda *_: candidate)
+        assert run["errors"] == []
+        return run["processed"]
+
+    assert report(a, "first") == report(a, "mirror") == 1
+    card, = client.get("/events").json()
+    trigger, = client.get("/api/triggers").json()
+    notice, = client.get("/notifications").json()
+    assert card["inn"] == trigger["inn"] == a
+    assert notice["kind"] == "published"
+    assert {r["outcome"] for r in client.get("/candidates").json()} == {"published", "already_processed"}
+    assert report(b, "other") == 1
+    assert report(a, "first") == report(b, "other") == 0
+    # Even if a source replaces the file at the same URL and ID, keep both decisions.
+    assert report(b, "first") == 1
+    assert client.get("/events").json() == client.get("/api/triggers").json() == []
+    conflict, = client.get("/notifications", params={"after": notice["id"]}).json()
+    assert (conflict["kind"], conflict["event_id"], conflict["revision"]) == ("winner_conflict", card["event_id"], 1)
+    assert conflict["payload"]["inns"] == sorted((a, b))
+    rows = client.get("/candidates").json()
+    assert len(rows) == 4
+    assert {r["candidate"]["inn"] for r in rows if r["source"]["name"] == "first"} == {a, b}
+    assert all(r["outcome"] == "winner_conflict" and "разные ИНН" in r["candidate"]["reason"] for r in rows)
+
+    assert report(b, "resolution", revision=2) == report(a, "late-old") == 1
+    card, = client.get("/events").json()
+    trigger, = client.get("/api/triggers").json()
+    assert card["inn"] == trigger["inn"] == b
+    restored, = client.get("/notifications", params={"after": conflict["id"]}).json()
+    assert (restored["kind"], restored["revision"]) == ("published", 2)
+    late, = [r for r in client.get("/candidates").json() if r["source"]["name"] == "late-old"]
+    assert late["outcome"] == "stale"
+
+
+@pytest.mark.parametrize("mode", ["snapshot", "control"])
+@pytest.mark.parametrize("known", [True, False], ids=["known-inn", "unknown-inn"])
+def test_registry_arrives_after_protocol(isolated_db, monkeypatch, mode, known):
+    from unittest.mock import Mock
+    from backend import ml_integration
+    from ml.test_extractor import COMPANY, INN, document, facts
+
+    classify = Mock(return_value=facts())
+    monkeypatch.setattr(ml_integration, "classify_protocol", classify)
+    client = TestClient(app)
+    raw = document()
+    other = Company(inn="0800002254", name="Другая компания", as_of="2026-11-10")
+    assert not registry.registry_ready()
+    assert process_queue(lambda: [raw])["processed"] == 0
+    registry.import_companies([other])  # An incremental row does not establish completeness.
+    assert not registry.registry_ready()
+    assert process_queue(collect=tuple)["processed"] == 0
+    assert client.get("/api/stats").json()["pending"] == 1
+    assert client.get("/candidates").json() == client.get("/notifications").json() == []
+    classify.assert_not_called()
+    company = Company(inn=INN, name=COMPANY, as_of=other.as_of) if known else other
+    if mode == "snapshot":
+        registry.import_companies([company], snapshot={"version": "2026-11-10", "sha256": "test", "saved": 1})
+    else:
+        registry.import_companies([company], control_dataset=True)
+    assert registry.registry_ready()
+    result = process_queue(collect=tuple)
+    assert (result["processed"], result["published"], result["errors"]) == (1, int(known), [])
+    assert process_queue(collect=tuple)["processed"] == 0
+    assert client.get("/api/stats").json()["pending"] == 0
+    classify.assert_called_once()
+    row, = client.get("/candidates").json()
+    assert row["document_id"] == raw.document_id
+    assert row["outcome"] == ("published" if known else "unverified")
+    assert row["candidate"]["status"] == ("verified" if known else "unverified")
+    if not known:
+        assert "отсутствует" in row["candidate"]["reason"]
+    assert [e["inn"] for e in client.get("/events").json()] == ([INN] if known else [])
+    assert [t["inn"] for t in client.get("/api/triggers").json()] == ([INN] if known else [])
+    assert [n["kind"] for n in client.get("/notifications").json()] == (["published"] if known else [])
+
+
+@pytest.mark.parametrize("mode", ["snapshot", "control"])
+def test_failed_first_import_does_not_mark_registry_ready(isolated_db, mode):
+    company = Company(inn="6163219921", name="Контроль", as_of="2026-11-10")
+
+    def incomplete():
+        yield company
+        raise OSError("Потерян источник реестра")
+
+    options = ({"snapshot": {"version": "2026-11-10", "sha256": "test", "saved": 2}}
+               if mode == "snapshot" else {"control_dataset": True})
+    with pytest.raises(OSError, match="Потерян источник"):
+        registry.import_companies(incomplete(), batch_size=1, **options)
+    assert not registry.registry_ready()
+    assert registry.get_company_by_inn(company.inn) is None
 
 
 def test_scheduler_runs_twice_in_separate_process(isolated_db):

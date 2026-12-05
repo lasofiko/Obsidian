@@ -19,15 +19,25 @@ def normalized(name):
     return " ".join(normalize("NFKC", name).casefold().split())
 
 
-def import_companies(records, batch_size=1000, *, snapshot=None):
+def registry_ready():
+    with engine.connect() as conn:
+        return conn.scalar(text("""
+            SELECT EXISTS (SELECT FROM company_registry_snapshot)
+                OR EXISTS (SELECT FROM control_registry_import)
+        """))
+
+
+def import_companies(records, batch_size=1000, *, snapshot=None, control_dataset=False):
     if batch_size < 1:
         raise ValueError("batch_size должен быть положительным")
     if snapshot is not None:
         return _replace_snapshot(records, snapshot)
     records = iter(records)
-    while batch := list(islice(records, batch_size)):
-        with engine.begin() as conn:
-            conn.execute(REGISTRY_WRITE_LOCK)
+    with engine.begin() as conn:
+        conn.execute(REGISTRY_WRITE_LOCK)
+        loaded = False
+        while batch := list(islice(records, batch_size)):
+            loaded = True
             for record in batch:
                 company = Company.model_validate(record)
                 company.normalized_name = normalized(company.normalized_name or company.name)
@@ -48,6 +58,8 @@ def import_companies(records, batch_size=1000, *, snapshot=None):
                 if codes:
                     conn.execute(text("INSERT INTO company_okveds VALUES (:inn,:code,:main)"),
                                  [dict(inn=company.inn, code=c, main=c == company.main_okved) for c in codes])
+        if control_dataset and loaded:
+            conn.execute(text("INSERT INTO control_registry_import DEFAULT VALUES ON CONFLICT DO NOTHING"))
 
 
 def _replace_snapshot(records, report):

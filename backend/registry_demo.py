@@ -15,7 +15,7 @@ def run_demo():
     expected = case["expected"]
     import_companies([Company(inn=registry["query"], name=expected["company_name"],
                               ogrn=registry["ogrn"], region=registry["region"],
-                              category=registry["category"], as_of=registry["checked_on"])])
+                              category=registry["category"], as_of=registry["checked_on"])], control_dataset=True)
     doc = case["raw_document"]
 
     def extract(key, record):

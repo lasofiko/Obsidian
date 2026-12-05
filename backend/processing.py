@@ -9,7 +9,7 @@ from backend.database.events import save_result
 from backend.models.contracts import Candidate, RawDocument
 from backend.pipeline import build_event
 from backend.repositories.documents import pending_records, save_raw_record
-from backend.repositories.registry import engine, get_company_by_inn
+from backend.repositories.registry import engine, get_company_by_inn, registry_ready
 from backend.rules import load_rules
 from shared.contracts import EventCandidate, RawRecord
 
@@ -64,6 +64,9 @@ def store_candidate(key, record, result, rules):
 def _pending():
     after = 0
     while batch := pending_records(after=after):
+        if after == 0 and not registry_ready():
+            logger.info("Документы остаются в очереди до загрузки реестра МСП")
+            return
         yield from batch
         after = batch[-1][0]
 
