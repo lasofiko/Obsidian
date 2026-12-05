@@ -20,5 +20,65 @@ jobs:
         run: git ls-files --error-unmatch uv.lock
       - name: Validate Compose
         run: POSTGRES_PASSWORD=ci-config docker compose --env-file .env.example --profile tools config --quiet
+      - name: Validate public demo configuration
+        run: POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_demo docker compose --env-file .env.example -f docker-compose.yml -f deploy/compose.demo.yml config --quiet
       - name: Build and test the stack
         run: make test
+  deploy-demo:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: integration
+    environment: public-demo
+    concurrency:
+      group: factscope-public-demo
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check the current main revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head_sha" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping an older revision of main."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.revision.outputs.deploy == 'true'
+        with:
+          persist-credentials: false
+      - name: Deploy the tested commit
+        if: steps.revision.outputs.deploy == 'true'
+        env:
+          SSH_HOST: ${{ vars.DEMO_SSH_HOST }}
+          SSH_USER: ${{ vars.DEMO_SSH_USER }}
+          SSH_KNOWN_HOSTS: ${{ vars.DEMO_SSH_KNOWN_HOSTS }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEMO_SSH_PRIVATE_KEY }}
+          PUBLIC_URL: ${{ vars.DEMO_PUBLIC_URL }}
+        shell: bash
+        run: |
+          : "${SSH_HOST:?Configure DEMO_SSH_HOST}"
+          : "${SSH_USER:?Configure DEMO_SSH_USER}"
+          : "${SSH_KNOWN_HOSTS:?Configure DEMO_SSH_KNOWN_HOSTS}"
+          : "${SSH_PRIVATE_KEY:?Configure DEMO_SSH_PRIVATE_KEY}"
+          : "${PUBLIC_URL:?Configure DEMO_PUBLIC_URL}"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset SSH_PRIVATE_KEY
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git archive "$GITHUB_SHA" | ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" -- "$SSH_USER@$SSH_HOST" \
+            "set -eu; release=\$HOME/factscope/releases/$GITHUB_SHA; mkdir -p \"\$release\"; tar -xf - -C \"\$release\"; exec bash \"\$release/scripts/deploy-demo.sh\" \"\$release\""
+      - name: Check public Streamlit endpoint
+        if: steps.revision.outputs.deploy == 'true'
+        env:
+          PUBLIC_URL: ${{ vars.DEMO_PUBLIC_URL }}
+        run: |
+          test "$(curl --proto '=https,http' --retry 8 --retry-delay 3 --retry-connrefused \
+            --max-time 10 -fsS "${PUBLIC_URL%/}/_stcore/health")" = ok

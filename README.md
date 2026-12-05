@@ -148,6 +148,10 @@ docker compose -p factscope-restore exec -T db sh -ec 'exec pg_restore --single-
 
 Сохраняйте архив ФНС и его SQLite-снимок отдельно от дампа PostgreSQL.
 
+## Публичный демостенд
+
+Для отдельного VPS с демонстрационным набором см. [выкладку из main](docs/deploy-demo.md).
+
 ## Тесты и контрольный сценарий
 
 ```sh
