@@ -9,16 +9,29 @@ from ml.deduplicator import normalize_lot
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_company, normalize_text
 
 CONSTRUCTION = re.compile(r"строительств|строительно[\s-]*монтаж|капитальн\w+\s+ремонт|реконструкци")
+WINNER_SCOPE = r"(?:по\s+)?(?:лот\w*|закупк\w*|аукцион\w*|конкурс\w*|торг\w*)(?:\s+no\.?\s*\d[\w./-]*)?"
 WINNER = re.compile(
     r"\bпризна(?:ть|л\w*|н\w*)\s+победител\w*"
-    r"|\bпобедителем(?:\s+(?:по\s+)?(?:лот\w*|закупк\w*)(?:\s+no\.?\s*\d[\w./-]*)?)?\s+призна\w*"
-    r"|\bпобедитель\s*[:–—]|\bвыиграл\w*\b"
+    rf"|\bпобедителем(?:\s+{WINNER_SCOPE})?\s+призна\w*"
+    rf"|\bпобедитель(?:\s+{WINNER_SCOPE})?\s*[:–—]|\bвыиграл\w*\b"
 )
 CANCELLATION = re.compile(r"\b(?:отмен[её]н\w*|отменить|отменил\w*|аннулирован\w*|аннулировать|аннулировал\w*)\b")
-CANCELLATION_EFFECT = re.compile(r"\b(?:отмен[её]н|аннулирован|отменил|аннулировал)[аоиы]?\b")
-CANCELLATION_ORDER = re.compile(
+CANCELLATION_EFFECT = r"\b(?:отмен[её]н|аннулирован|отменил|аннулировал)[аоиы]?\b"
+CANCELLATION_AUTHORITY = re.compile(
     r"\b(?:(?:реш(?:ено|ил[аи]?)|постанов(?:лено|ил[аи]?)|приня(?:то|л[аи]?)\s+решение)\s*[:–—-]?"
-    r"|решение\s+(?:(?:закупочной\s+)?комиссии|заказчика|суда|фас)\s*:)\s*(?:отменить|аннулировать)\b"
+    r"|решение\s+(?:(?:закупочной\s+)?комиссии|заказчика|суда|фас)\s*:)\s*$"
+)
+RESULT_OBJECT = (
+    r"\b(?:итоги|результаты|итоговый\s+протокол|протокол\s+подведения\s+итогов"
+    r"|решение\s+(?:о\s+(?:победителе|результатах|подведении\s+итогов|признании\s+победител\w*|выборе\s+победителя)"
+    r"|об\s+определении\s+победителя))"
+    r"(?:\s+(?:(?:по|в)\s+)?(?:закупк[иеу]|лот[ауе]?|аукциона|конкурса|торгов|запроса\s+цен)"
+    r"(?:\s+(?:no\.?\s*)?\d[\w./-]*)?){0,3}"
+)
+CANCELLED_RESULT = re.compile(
+    rf"{RESULT_OBJECT}\s+(?:был[аои]?\s+)?{CANCELLATION_EFFECT}"
+    rf"|(?:{CANCELLATION_EFFECT}|(?P<order>\b(?:отменить|аннулировать)\b))\s+{RESULT_OBJECT}"
+    r"(?=\s*(?:$|[,;:.!?)]|(?:и|а|но)\b))"
 )
 NEGATED = re.compile(
     r"\bне\s+(?:(?:был\w*|решено|планируется)\s+)?"
@@ -60,6 +73,7 @@ CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предл
 DECISION_REQUEST = re.compile(
     r"\b(?:прос(?:ит\w*|ят|ил\w*|ьб\w*|им)|попрос\w*|ходатайств\w*|требовани\w*|требу\w*|рекоменд\w*)\b"
 )
+CANCELLATION_CLAUSE_BREAK = re.compile(r"[,;](?!\s*(?:что|чтобы)\b)\s*")
 UNQUOTED_WINNER = re.compile(
     r"\b(?:ооо|пао|оао|зао|ао|ип)\s+\w[\w-]*"
     r"(?:\s+(?!(?:в|по|на|с|за|и|инн|кпп|призна\w*|выиграл\w*)\b)\w[\w-]*)*"
@@ -141,12 +155,16 @@ def rad_single_lot(scope: str) -> bool:
     )
 
 
-def _is_cancellation(decision: str) -> bool:
-    return bool(
-        (CANCELLATION_EFFECT.search(decision) or CANCELLATION_ORDER.search(decision))
-        and RESULT_REFERENCE.search(decision) and not NEGATED.search(decision)
-        and not CONDITIONAL_CANCELLATION.search(decision) and not DECISION_REQUEST.search(decision)
-    )
+def _is_cancellation(decision: str, *, evidence: str | None = None) -> bool:
+    if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision):
+        return False
+    for match in CANCELLED_RESULT.finditer(decision):
+        if evidence is not None and match[0] not in evidence:
+            continue
+        before = CANCELLATION_CLAUSE_BREAK.split(decision[:match.start()])[-1]
+        if not DECISION_REQUEST.search(before) and (not match["order"] or CANCELLATION_AUTHORITY.search(before)):
+            return True
+    return False
 
 
 def _decision_context(text: str, evidence: str) -> str:
@@ -303,7 +321,7 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
         revision = next(iter(versions), 1)
         if (
             len(versions) != 1 or revision == 1 or facts.revision not in (None, revision)
-            or not CANCELLATION.search(decision) or not _is_cancellation(_decision_context(text, evidence))
+            or not _is_cancellation(_decision_context(text, evidence), evidence=decision)
         ):
             return ProtocolValidation(error="Отмена итогов или её ревизия не подтверждены")
         return ProtocolValidation(revision=revision, cancellation=evidence)

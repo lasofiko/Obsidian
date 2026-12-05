@@ -238,6 +238,45 @@ class ExtractorTest(unittest.TestCase):
         doc = document(f"{TEXT}\nРедакция №2\n{decision}")
         self.assertEqual(extract_candidate(doc, classify=lambda _: facts()).status, "cancelled")
 
+    def test_cancellation_remains_valid_with_request_to_notify_participants(self):
+        decision = "Комиссия решила отменить итоги закупки по лоту №4 и просит уведомить участников."
+        doc = document(f"{TEXT}\nРедакция №2\n{decision}")
+        for parsed in (facts(), facts(outcome="cancelled", revision=2, evidence=decision)):
+            with self.subTest(outcome=parsed.outcome):
+                result = extract_candidate(doc, classify=lambda _: parsed, lookup_company=self.lookup)
+                self.assertEqual((result.status, result.revision, result.evidence), ("cancelled", 2, decision))
+        self.lookup.assert_not_called()
+
+    def test_cancellation_of_a_commission_meeting_does_not_cancel_results(self):
+        decision = "Заседание комиссии по подведению итогов закупки по лоту №4 отменено."
+        doc = document(f"{TEXT}\nРедакция №2\n{decision}")
+        result = extract_candidate(doc, classify=lambda _: facts(), lookup_company=self.lookup)
+        self.assertEqual((result.status, result.revision), ("verified", 1))
+
+        for text in (doc.text, doc.text[:-1] + ", итоги закупки отменены."):
+            with self.subTest(text=text):
+                parsed = facts(outcome="cancelled", revision=2, evidence=decision[:-1])
+                result = extract_candidate(document(text), classify=lambda _: parsed)
+                self.assertEqual(result.status, "unverified")
+
+    def test_conflicting_winner_in_purchase_winner_heading(self):
+        decision = "Победитель закупки: ООО «Другая компания»."
+        result = extract_candidate(
+            document(f"{TEXT}\n{decision}"), classify=lambda _: facts(), lookup_company=self.lookup,
+        )
+        self.assertEqual(result.status, "unverified")
+        self.assertIn("разные победители", result.reason)
+        self.lookup.assert_not_called()
+
+    def test_conflicting_winner_in_auction_award_decision(self):
+        decision = "Победителем аукциона признано ООО «Другая компания»."
+        result = extract_candidate(
+            document(f"{TEXT}\n{decision}"), classify=lambda _: facts(), lookup_company=self.lookup,
+        )
+        self.assertEqual(result.status, "unverified")
+        self.assertIn("разные победители", result.reason)
+        self.lookup.assert_not_called()
+
     def test_different_final_winners_in_one_protocol_are_unverified(self):
         other_company = "ООО «Другая компания»"
         statements = (
