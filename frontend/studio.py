@@ -308,20 +308,49 @@ def details(row):
 
 
 def analytics(rows):
-    st.header('Аналитика')
-    st.caption('Статистика по загруженной выборке событий и доступных результатов проверки.')
-    for title, counter in [('Статусы', Counter(STATUSES[r['status']] for r in rows)),
-                           ('Типы событий', Counter(label(r.get('event_type')) for r in rows)),
-                           ('Регионы', Counter(r['region'] for r in rows if r.get('region'))),
-                           ('ОКВЭД', Counter(r['okved'] for r in rows if r.get('okved'))),
-                           ('Банковские продукты', Counter(t['product'] for r in rows for t in r['triggers'] if t.get('product')))]:
-        if not counter:
-            continue
-        with st.container(border=True):
-            st.subheader(title)
-            peak = max(counter.values())
-            for key, value in counter.most_common():
-                st.html(f'<div class="studio-bar-row"><span>{escape(key)}</span><div><i style="width:{value/peak*100:.1f}%"></i></div><b>{value}</b></div>')
+    if not rows:
+        st.info('В ленте пока нет записей. Распределения появятся, когда будут загружены события или результаты проверки.')
+        return
+
+    status_counts = Counter(row['status'] for row in rows)
+    metrics = [
+        ('Записи в ленте', len(rows), 'События и результаты проверки'),
+        ('Подтверждённые события', status_counts['ok'], 'Опубликованы после проверки'),
+        ('Компании с ИНН', len({r['inn'] for r in rows if r.get('inn')}), 'Разные ИНН в загруженных записях'),
+        ('Карточки с рекомендацией', sum(bool(r['triggers']) for r in rows), 'Есть хотя бы одно сработавшее правило'),
+    ]
+    with st.container(key='studio_metrics'):
+        st.html('<dl class="workspace-metrics">' + ''.join(
+            f'<div><dt>{title}</dt><dd><strong>{count}</strong><small>{definition}</small></dd></div>'
+            for title, count, definition in metrics) + '</dl>')
+
+    charts = [
+        ('Статусы', 'Записи по текущему статусу',
+         Counter({STATUSES[key]: value for key, value in status_counts.items()})),
+        ('Типы событий', 'Записи по типу события', Counter(label(r.get('event_type')) for r in rows)),
+        ('Регионы', 'Записи, в которых указан регион компании', Counter(r['region'] for r in rows if r.get('region'))),
+        ('ОКВЭД', 'Записи с известным кодом деятельности', Counter(r['okved'] for r in rows if r.get('okved'))),
+        ('Банковские продукты', 'Число карточек с рекомендацией по каждому продукту',
+         Counter(product for r in rows for product in {t['product'] for t in r['triggers'] if t.get('product')})),
+    ]
+    with st.container(key='studio_charts'):
+        for title, caption, counter in charts:
+            if not counter:
+                continue
+            with st.container(border=True):
+                st.subheader(title)
+                st.caption(caption)
+                peak = max(counter.values())
+                bars = [
+                    f'<div class="studio-bar-row"><span>{escape(str(key))}</span>'
+                    f'<div aria-hidden="true"><i style="width:{value / peak * 100:.2f}%"></i></div>'
+                    f'<b>{value}</b></div>'
+                    for key, value in sorted(counter.items(), key=lambda item: (-item[1], str(item[0])))
+                ]
+                st.html(''.join(bars[:8]))
+                if len(bars) > 8:
+                    with st.expander(f'Остальные категории · {len(bars) - 8}'):
+                        st.html(''.join(bars[8:]))
 
 
 def pipeline_summary():
@@ -357,6 +386,7 @@ def studio(archive_demo, registry_search):
         dark = theme == 'dark'
         other_theme = 'light' if dark else 'dark'
         st.html(landing.format(
+            theme=theme,
             feed_url=f'?page=feed&amp;theme={theme}',
             theme_url=f'?page=home&amp;theme={other_theme}',
             theme_label='Включить светлую тему' if dark else 'Включить тёмную тему',
@@ -370,10 +400,19 @@ def studio(archive_demo, registry_search):
 
 
 def show_page(page, archive_demo, registry_search):
-    if page == 'feed':
-        st.title('Лента событий')
-        pipeline_summary()
-    st.button('Обновить данные', key='studio_refresh')
+    with st.container(key='studio_page_head'):
+        heading, actions = st.columns([4, 1], vertical_alignment='center')
+        with heading:
+            if page == 'analytics':
+                st.header('Аналитика')
+                st.caption('Статистика по загруженным записям ленты.')
+            elif page == 'selection':
+                st.title('Выборка событий')
+            else:
+                st.title('Лента событий')
+                pipeline_summary()
+        with actions:
+            st.button('Обновить данные', key='studio_refresh')
     options = {}
     try:
         options = load_filter_options()
@@ -399,41 +438,47 @@ def show_page(page, archive_demo, registry_search):
             assistant_dialog(all_rows[0] if all_rows else None)
         return
     if page == 'selection':
-        st.title('Выборка событий')
         if st.radio('Режим поиска', ['События и сведения', 'Реестр МСП'], horizontal=True) == 'Реестр МСП':
             registry_search()
             return
     left, right = st.columns([1, 2.15], gap='large')
-    with left:
-        with st.container(key='studio_feed'):
-            filters, submit = filter_panel(options)
-            if submit:
-                if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
-                    st.error('Дата начала должна предшествовать окончанию периода или совпадать с ним.')
-                    return
-                st.session_state['studio_applied_filters'] = {k: v for k, v in filters.items() if v}
-            applied = st.session_state.get('studio_applied_filters')
-            try:
-                rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
-            except DataUnavailable as exc:
-                st.error(str(exc))
+    feed = left.container(key='studio_feed')
+    with feed:
+        filters, submit = filter_panel(options)
+        if submit:
+            if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
+                st.error('Дата начала должна предшествовать окончанию периода или совпадать с ним.')
                 return
-            statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
-            counts = Counter(row['status'] for row in rows)
-            counts['all'] = len(rows)
-            status = st.segmented_control('Статус событий', statuses,
-                                          format_func=lambda value: f'{STATUSES[value]} · {counts[value]}',
-                                          default='all', key='studio_status', label_visibility='collapsed') or 'all'
-            visible = [r for r in rows if status == 'all' or r['status'] == status]
-            if not visible:
-                st.info('Подходящих событий нет. Измените фильтры.')
-                selected = None
-            else:
-                with st.container(key='studio_event_list'):
-                    selected = event_picker(visible)
-            st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv', disabled=not visible)
-    with right:
-        with st.container(key='studio_detail'):
+            st.session_state['studio_applied_filters'] = {k: v for k, v in filters.items() if v}
+        applied = st.session_state.get('studio_applied_filters')
+        try:
+            rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            return
+        statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
+        counts = Counter(row['status'] for row in rows)
+        counts['all'] = len(rows)
+        status = st.segmented_control('Статус событий', statuses,
+                                      format_func=lambda value: f'{STATUSES[value]} · {counts[value]}',
+                                      default='all', key='studio_status', label_visibility='collapsed') or 'all'
+        visible = [r for r in rows if status == 'all' or r['status'] == status]
+    results = right.container(key='studio_selection_results') if page == 'selection' else feed
+    with results:
+        if page == 'selection':
+            companies = len({row['inn'] for row in visible if row.get('inn')})
+            st.html(f'<div class="selection-summary"><h2>Результат выборки</h2>'
+                    f'<p>Записей: {len(visible)} · Компаний с ИНН: {companies}</p></div>')
+        if visible:
+            with st.container(key='studio_event_list'):
+                selected = event_picker(visible)
+        else:
+            st.info('Подходящих событий нет. Измените фильтры.')
+            selected = None
+    with feed:
+        st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv', disabled=not visible)
+    if selected or page == 'feed':
+        with right.container(key='studio_detail'):
             if selected:
                 if st.session_state.get('studio_last_card') != selected['id']:
                     st.session_state['studio_last_card'] = selected['id']

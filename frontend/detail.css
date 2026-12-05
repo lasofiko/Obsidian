@@ -1,11 +1,11 @@
 .st-key-studio_detail {
     container: event-detail / inline-size;
-    background: var(--blue-pale);
-    border: 0;
-    border-radius: clamp(20px, 2.4vw, 36px);
-    padding: clamp(18px, 2.4vw, 38px);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: clamp(18px, 2.7vw, 42px);
 }
-.st-key-studio_card { gap: 16px; }
+.st-key-studio_card { gap: 17px; }
 .st-key-studio_card [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
     min-width: 0;
 }
@@ -14,13 +14,13 @@
 }
 .st-key-studio_card .event-company {
     margin: 0;
-    padding: 8px 0 0;
+    padding: 10px 0 0;
     color: var(--action);
     overflow-wrap: anywhere;
-    font-size: clamp(24px, 4.8cqi, 42px);
-    font-weight: 570;
-    line-height: 1.12;
-    letter-spacing: -.025em;
+    font-size: clamp(25px, 4.8cqi, 42px);
+    font-weight: 620;
+    line-height: 1.09;
+    letter-spacing: -.035em;
 }
 .event-status {
     display: flex;
@@ -28,28 +28,39 @@
     gap: 7px;
     color: var(--muted);
     font-size: 13px;
+    font-weight: 600;
 }
 .event-status::before {
     content: "";
     width: 7px;
     height: 7px;
-    background: var(--action);
+    background: var(--positive);
     border-radius: 50%;
 }
 .event-status.review::before { background: var(--psb-orange); }
 .event-status.archive::before, .event-status.scenario::before { background: var(--muted); }
+.st-key-studio_card [data-testid="stElementContainer"]:has(.event-company) + [data-testid="stElementContainer"] [data-testid="stCaptionContainer"] p {
+    display: inline-block;
+    margin: 0;
+    color: var(--ink) !important;
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .025em;
+}
 .st-key-studio_card [data-testid="stText"] {
     margin: 4px 0 0;
-    font-size: 16px;
+    font-family: var(--landing-display), sans-serif;
+    font-size: 15px;
     font-weight: 570;
     line-height: 1.4;
 }
-.event-company-facts { margin: 0; font-size: 13px; line-height: 1.5; }
+.event-company-facts { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
 .event-company-facts > div {
     display: grid;
     grid-template-columns: minmax(6em, .85fr) minmax(0, 1.5fr);
     gap: 8px;
-    padding: 5px 0;
+    padding: 7px 0;
     border-bottom: 1px solid var(--line);
 }
 .event-company-facts dt { color: var(--muted); }
@@ -57,24 +68,20 @@
 .event-document {
     display: grid;
     align-items: center;
-    min-height: 210px;
+    min-height: clamp(160px, 23cqi, 230px);
     overflow: hidden;
-    padding: 20px 10px 20px 14px;
-    border-radius: 18px;
-    background: var(--blue-soft);
+    border-inline-start: 3px solid var(--psb-orange);
+    border-radius: 0 8px 8px 0;
+    background: var(--blue-pale);
 }
 .event-document-paper {
-    margin: 0 -7px 0 0;
-    padding: 22px 18px;
-    border-inline-start: 3px solid var(--psb-orange);
-    border-radius: 3px;
-    background: var(--paper);
-    transform: rotate(-1.5deg);
+    margin: 0;
+    padding: clamp(16px, 2.7cqi, 26px);
 }
-.event-document figcaption { color: var(--muted); font-size: 12px; }
+.event-document figcaption { color: var(--muted); font-size: 13px; font-weight: 620; }
 .event-document blockquote {
     display: -webkit-box;
-    -webkit-line-clamp: 5;
+    -webkit-line-clamp: 6;
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
@@ -82,7 +89,7 @@
     padding: 0;
     border: 0;
     color: var(--ink);
-    font: 16px/1.48 Georgia, serif;
+    font: 500 clamp(16px, 2.2cqi, 20px)/1.44 var(--landing-display), sans-serif;
     white-space: pre-line;
 }
 .st-key-studio_card [data-testid="stLinkButton"] a p {
@@ -99,9 +106,8 @@
     overflow-wrap: anywhere;
 }
 .event-offer {
-    padding: 18px clamp(16px, 3cqi, 28px);
-    border-radius: 16px;
-    background: var(--paper);
+    padding: 18px 0 0;
+    border-top: 1px solid var(--line);
     overflow-wrap: anywhere;
 }
 .st-key-studio_card .event-offer small { color: var(--muted); }
@@ -110,7 +116,7 @@
     padding: 0;
     color: var(--action);
     font-size: clamp(20px, 3.8cqi, 29px);
-    font-weight: 570;
+    font-weight: 620;
     line-height: 1.18;
 }
 .st-key-studio_card .event-offer p { max-width: 65ch; margin: 0; line-height: 1.5; }
@@ -123,6 +129,5 @@
         flex: auto;
         width: 100%;
     }
-    .event-document { min-height: 0; padding: 14px; }
-    .event-document-paper { margin: 0; transform: none; }
+    .event-document { min-height: 0; }
 }

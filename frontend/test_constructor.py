@@ -90,7 +90,9 @@ def test_default_landing_opens_without_api(monkeypatch, theme, other_theme, imag
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
         assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
             f"business-district-mobile{image_suffix}.webp")
-        for image in markup.select("img[src], source[srcset]"):
+        assert markup.select_one('.landing-sponsor img')["src"] == f"app/static/psb-{theme}.svg"
+        assert markup.select_one('.landing-brand')["aria-label"] == "Команда Obsidian"
+        for image in markup.select(".landing-scene img, .landing-scene source, .studio-story img, .landing-protocol img"):
             src = (image.get("src") or image["srcset"]).removeprefix("app/")
             assert src.endswith(image_suffix + ".webp")
             assert (Path(__file__).parent / src).is_file()
