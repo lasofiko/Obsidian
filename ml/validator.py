@@ -9,8 +9,17 @@ from ml.deduplicator import normalize_lot
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_company, normalize_text
 
 CONSTRUCTION = re.compile(r"строительств|строительно[\s-]*монтаж|капитальн\w+\s+ремонт|реконструкци")
-WINNER = re.compile(r"призна(?:ть|н\w*)\s+победител|победителем\s+призна|победитель\s*[:–—]|\bвыиграл\w*\b")
-CANCELLATION = re.compile(r"\b(?:отмен[её]н\w*|отменить|аннулирован\w*|аннулировать)\b")
+WINNER = re.compile(
+    r"\bпризна(?:ть|л\w*|н\w*)\s+победител\w*"
+    r"|\bпобедителем(?:\s+(?:по\s+)?(?:лот\w*|закупк\w*)(?:\s+no\.?\s*\d[\w./-]*)?)?\s+призна\w*"
+    r"|\bпобедитель\s*[:–—]|\bвыиграл\w*\b"
+)
+CANCELLATION = re.compile(r"\b(?:отмен[её]н\w*|отменить|отменил\w*|аннулирован\w*|аннулировать|аннулировал\w*)\b")
+CANCELLATION_EFFECT = re.compile(r"\b(?:отмен[её]н|аннулирован|отменил|аннулировал)[аоиы]?\b")
+CANCELLATION_ORDER = re.compile(
+    r"\b(?:(?:реш(?:ено|ил[аи]?)|постанов(?:лено|ил[аи]?)|приня(?:то|л[аи]?)\s+решение)\s*[:–—-]?"
+    r"|решение\s+(?:(?:закупочной\s+)?комиссии|заказчика|суда|фас)\s*:)\s*(?:отменить|аннулировать)\b"
+)
 NEGATED = re.compile(
     r"\bне\s+(?:(?:был\w*|решено|планируется)\s+)?"
     r"(?:отмен\w*|аннулирован\w*|призн\w*|выиграл\w*)"
@@ -48,6 +57,14 @@ LOT_REFERENCE = re.compile(
 )
 DECISION_BREAK = re.compile(r"(?<=[.!?;])\s+|\n[ \t]*\n")
 CONDITIONAL_CANCELLATION = re.compile(r"\b(?:если|в случае|предлага\w*|планиру\w*)\b")
+DECISION_REQUEST = re.compile(
+    r"\b(?:прос(?:ит\w*|ят|ил\w*|ьб\w*|им)|попрос\w*|ходатайств\w*|требовани\w*|требу\w*|рекоменд\w*)\b"
+)
+UNQUOTED_WINNER = re.compile(
+    r"\b(?:ооо|пао|оао|зао|ао|ип)\s+\w[\w-]*"
+    r"(?:\s+(?!(?:в|по|на|с|за|и|инн|кпп|призна\w*|выиграл\w*)\b)\w[\w-]*)*"
+)
+WINNER_INN = re.compile(r"\s*[,(:–—-]?\s*" + INN_LABEL + INN_NUMBER, re.I)
 
 
 @dataclass(frozen=True)
@@ -126,9 +143,20 @@ def rad_single_lot(scope: str) -> bool:
 
 def _is_cancellation(decision: str) -> bool:
     return bool(
-        CANCELLATION.search(decision) and RESULT_REFERENCE.search(decision)
-        and not NEGATED.search(decision) and not CONDITIONAL_CANCELLATION.search(decision)
+        (CANCELLATION_EFFECT.search(decision) or CANCELLATION_ORDER.search(decision))
+        and RESULT_REFERENCE.search(decision) and not NEGATED.search(decision)
+        and not CONDITIONAL_CANCELLATION.search(decision) and not DECISION_REQUEST.search(decision)
     )
+
+
+def _decision_context(text: str, evidence: str) -> str:
+    start = text.index(evidence)
+    end = start + len(evidence)
+    before = list(DECISION_BREAK.finditer(text, 0, start))
+    after = DECISION_BREAK.search(text, end)
+    left = before[-1].end() if before else 0
+    right = after.start() if after else len(text)
+    return normalize_lot(text[left:right])
 
 
 def _revisions(text: str) -> set[int]:
@@ -137,6 +165,51 @@ def _revisions(text: str) -> set[int]:
 
 def _lot_references(text: str) -> set[str]:
     return {marked or number for marked, number in LOT_REFERENCE.findall(text)}
+
+
+def _named_winners(decision: str) -> set[tuple[str, str | None]]:
+    decision = normalize_company(decision)
+    markers = list(WINNER.finditer(decision))
+    if not markers:
+        return set()
+    companies = sorted(
+        [*QUOTED_COMPANY.finditer(decision), *UNQUOTED_WINNER.finditer(decision)], key=lambda m: m.start(),
+    )
+    names = set()
+    for index, marker in enumerate(markers):
+        previous = next((company for company in reversed(companies) if company.end() <= marker.start()), None)
+        if (
+            previous and marker[0].startswith(("признан", "выиграл"))
+            and not decision[previous.end():marker.start()].strip(" ,")
+        ):
+            winner = previous
+        else:
+            end = markers[index + 1].start() if index + 1 < len(markers) else len(decision)
+            winner = next((company for company in companies if marker.end() <= company.start() < end), None)
+        if winner:
+            inn = WINNER_INN.match(decision, winner.end())
+            names.add((company_name_key(winner[0]), inn["inn"] if inn else None))
+    return names
+
+
+def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str) -> bool:
+    expected = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
+    purchases, lots = {facts.purchase_number}, {lot}
+    for fragment in DECISION_BREAK.split(text):
+        decision = normalize_lot(fragment)
+        purchase_refs = set(PURCHASE_REFERENCE.findall(decision))
+        if purchase_refs and purchase_refs != purchases:
+            purchases, lots = purchase_refs, set()
+        if lot_refs := _lot_references(decision):
+            lots = lot_refs
+        if purchases != {facts.purchase_number} or lots != {lot} or OTHER_LOTS.search(decision):
+            continue
+        if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision) or DECISION_REQUEST.search(decision):
+            continue
+        if any(name not in expected or (facts.inn and inn and inn != facts.inn)
+               for name, inn in _named_winners(decision)):
+            return True
+    return False
 
 
 def _later_decisions(before: str, tail: str, purchase: str, lot: str) -> tuple[str | None, set[int], bool]:
@@ -228,7 +301,10 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
             return ProtocolValidation(error="Цитата об отмене не определяет закупку однозначно")
         versions = _revisions(text)
         revision = next(iter(versions), 1)
-        if len(versions) != 1 or revision == 1 or facts.revision not in (None, revision) or not _is_cancellation(decision):
+        if (
+            len(versions) != 1 or revision == 1 or facts.revision not in (None, revision)
+            or not CANCELLATION.search(decision) or not _is_cancellation(_decision_context(text, evidence))
+        ):
             return ProtocolValidation(error="Отмена итогов или её ревизия не подтверждены")
         return ProtocolValidation(revision=revision, cancellation=evidence)
 
@@ -258,6 +334,8 @@ def validate_protocol(text: str, facts: TenderFacts) -> ProtocolValidation:
         if len(prior_versions) > 1 or len(later_versions) != 1 or later_revision <= revision:
             return ProtocolValidation(error="Победа противоречит позднейшей отмене итогов, более высокая ревизия не подтверждена")
         return ProtocolValidation(revision=later_revision, cancellation=cancellation)
+    if _has_conflicting_winner(text, facts, lot):
+        return ProtocolValidation(error="В протоколе указаны разные победители одной закупки и лота")
     if len(prior_versions) > 1 or facts.revision not in (None, revision):
         return ProtocolValidation(error="Ревизия не подтверждена однозначно в исходном документе")
 
