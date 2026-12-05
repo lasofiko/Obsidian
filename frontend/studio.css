@@ -16,8 +16,26 @@
     unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 
+@font-face {
+    font-family: Geist;
+    src: url("app/static/fonts/geist-latin.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+@font-face {
+    font-family: Geist;
+    src: url("app/static/fonts/geist-cyrillic.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
 :root {
-    --landing-display: Overpass, system-ui, sans-serif;
+    --ui-font: Overpass, system-ui, sans-serif;
+    --display-font: Geist, system-ui, sans-serif;
     --psb-blue: #000F3C;
     --psb-orange: #ff6200;
     --page: #fff;
@@ -110,7 +128,7 @@ html:has(:is(.studio-page-feed, .studio-page-selection, .studio-page-analytics))
     --gutter: clamp(16px, 4vw, 64px);
 }
 :is(.st-key-studio_top, .st-key-studio_section, [data-testid="stDialog"]) {
-    font-family: var(--landing-display), sans-serif;
+    font-family: var(--ui-font);
 }
 :is(.st-key-studio_top, .st-key-studio_section, [data-testid="stDialog"])
     :where(h1, h2, h3, h4, p, a, button, input, label, small, pre, th, td) {
@@ -131,7 +149,7 @@ html:has(.studio-page-analytics) .st-key-studio_section h2 {
     margin: 0;
     padding: 0;
     color: var(--action);
-    font-family: var(--landing-display), sans-serif;
+    font-family: var(--display-font);
     font-size: clamp(32px, 3.2vw, 52px);
     font-weight: 580;
     letter-spacing: -.042em;
@@ -153,6 +171,7 @@ html:has(.studio-page-analytics) .st-key-studio_section h2 {
     mask: url("app/static/obsidian-mark.svg") center / contain no-repeat;
 }
 .st-key-studio_brand button p {
+    font-family: var(--display-font);
     font-size: 24px;
     font-weight: 780;
     letter-spacing: -.045em;
@@ -217,14 +236,14 @@ html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
     margin: 0;
     padding: 0;
     color: var(--landing-heading, var(--psb-blue));
-    font-family: var(--landing-display);
-    font-size: clamp(58px, min(7.7vw, 14vh), 135px);
-    font-weight: 450;
+    font-family: var(--display-font);
+    font-size: clamp(58px, min(7.6vw, 14vh), 135px);
+    font-weight: 550;
     line-height: .98;
-    letter-spacing: -.056em;
+    letter-spacing: -.035em;
 }
-html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, p, a) {
-    font-family: var(--landing-display);
+html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h3, p, a) {
+    font-family: var(--ui-font);
 }
 .landing-hero-foot {
     display: flex;
@@ -251,7 +270,7 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, 
     color: var(--landing-heading, var(--psb-blue)) !important;
     border: 1px solid var(--landing-button-line, transparent);
     text-decoration: none !important;
-    font: 580 15px/1.2 var(--landing-display);
+    font: 580 15px/1.2 var(--ui-font);
 }
 .studio-jump span {
     display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
@@ -272,7 +291,7 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, 
 .landing-brand {
     display: block;
     width: clamp(105px, 10.4vw, 142px);
-    aspect-ratio: 261 / 56;
+    aspect-ratio: 268 / 56;
     flex: none;
     background: var(--landing-heading, var(--psb-blue));
     mask: url("app/static/obsidian.svg") center / contain no-repeat;
@@ -345,7 +364,7 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, 
 .landing-section-next:hover { text-decoration: underline !important; text-underline-offset: 4px; }
 .landing-section-next:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 [data-testid="stMain"] .landing-example h2 {
-    color: var(--action); padding: 0; margin: 0; font-family: var(--landing-display); font-weight: 500;
+    color: var(--action); padding: 0; margin: 0; font-family: var(--display-font); font-weight: 540;
     font-size: clamp(32px, 3.6vw, 62px); line-height: 1.08; letter-spacing: -.02em;
 }
 .landing-example-heading > p { color: var(--muted) !important; margin-top: 16px; }
@@ -382,10 +401,10 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, 
     margin: 0;
     padding: 0;
     color: var(--landing-heading, var(--psb-blue));
-    font-family: var(--landing-display);
+    font-family: var(--display-font);
     font-size: clamp(32px, 3.65vw, 64px);
-    font-weight: 500;
-    letter-spacing: .005em;
+    font-weight: 540;
+    letter-spacing: -.035em;
     line-height: 1.06;
 }
 [data-testid="stMain"] .studio-story p {
@@ -398,7 +417,11 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, h2, h3, 
 @media (max-aspect-ratio: 1/1) {
     .landing-scene img { object-position: center bottom; }
     .studio-hero-copy { align-self: start; padding-top: clamp(12px, 5vh, 70px); gap: clamp(14px, 3vh, 32px); }
-    [data-testid="stMain"] .studio-hero h1 { font-size: clamp(56px, min(14.5vw, 12vh), 116px); }
+    [data-testid="stMain"] .studio-hero h1 {
+        font-size: clamp(50px, min(15.5vw, 12vh), 116px);
+        font-weight: 520;
+        letter-spacing: -.025em;
+    }
     .landing-hero-foot { align-items: center; }
     .landing-hero-foot::before {
         content: ""; position: absolute; z-index: -1; inset: auto 0 0;
@@ -713,7 +736,7 @@ html:has(.studio-theme-dark) {
     margin: 0;
     padding: 0;
     color: var(--action);
-    font: 610 clamp(21px, 2vw, 29px)/1.14 var(--landing-display), sans-serif;
+    font: 610 clamp(21px, 2vw, 29px)/1.14 var(--ui-font);
     letter-spacing: -.025em;
 }
 .st-key-studio_selection_results .selection-summary p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
