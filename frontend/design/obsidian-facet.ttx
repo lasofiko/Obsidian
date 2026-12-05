@@ -1,0 +1,422 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Editable outlines for the landing title and its Cyrillic ne ligature. -->
+<ttFont sfntVersion="OTTO" ttLibVersion="4.59">
+
+  <GlyphOrder>
+    <!-- The 'id' attribute is only for humans; it is ignored when parsed. -->
+    <GlyphID id="0" name=".notdef"/>
+    <GlyphID id="1" name="space"/>
+    <GlyphID id="2" name="uni0410"/>
+    <GlyphID id="3" name="uni043D"/>
+    <GlyphID id="4" name="uni0430"/>
+    <GlyphID id="5" name="uni043B"/>
+    <GlyphID id="6" name="uni0438"/>
+    <GlyphID id="7" name="uni0437"/>
+    <GlyphID id="8" name="uni0431"/>
+    <GlyphID id="9" name="uni0435"/>
+    <GlyphID id="10" name="uni0441"/>
+    <GlyphID id="11" name="en_ie"/>
+  </GlyphOrder>
+
+  <head>
+    <!-- Most of this table will be recalculated by the compiler -->
+    <tableVersion value="1.0"/>
+    <fontRevision value="1.0"/>
+    <checkSumAdjustment value="0x3cfadd3c"/>
+    <magicNumber value="0x5f0f3cf5"/>
+    <flags value="00000000 00000011"/>
+    <unitsPerEm value="1000"/>
+    <created value="Sat Dec  5 16:13:04 2026"/>
+    <modified value="Sat Dec  5 16:13:04 2026"/>
+    <xMin value="0"/>
+    <yMin value="-14"/>
+    <xMax value="1414"/>
+    <yMax value="945"/>
+    <macStyle value="00000000 00000000"/>
+    <lowestRecPPEM value="3"/>
+    <fontDirectionHint value="2"/>
+    <indexToLocFormat value="0"/>
+    <glyphDataFormat value="0"/>
+  </head>
+
+  <hhea>
+    <tableVersion value="0x00010000"/>
+    <ascent value="950"/>
+    <descent value="-100"/>
+    <lineGap value="0"/>
+    <advanceWidthMax value="1470"/>
+    <minLeftSideBearing value="0"/>
+    <minRightSideBearing value="35"/>
+    <xMaxExtent value="1393"/>
+    <caretSlopeRise value="1"/>
+    <caretSlopeRun value="0"/>
+    <caretOffset value="0"/>
+    <reserved0 value="0"/>
+    <reserved1 value="0"/>
+    <reserved2 value="0"/>
+    <reserved3 value="0"/>
+    <metricDataFormat value="0"/>
+    <numberOfHMetrics value="12"/>
+  </hhea>
+
+  <maxp>
+    <tableVersion value="0x5000"/>
+    <numGlyphs value="12"/>
+  </maxp>
+
+  <OS_2>
+    <!-- The fields 'usFirstCharIndex' and 'usLastCharIndex'
+         will be recalculated by the compiler -->
+    <version value="3"/>
+    <xAvgCharWidth value="746"/>
+    <usWeightClass value="550"/>
+    <usWidthClass value="5"/>
+    <fsType value="00000000 00000100"/>
+    <ySubscriptXSize value="0"/>
+    <ySubscriptYSize value="0"/>
+    <ySubscriptXOffset value="0"/>
+    <ySubscriptYOffset value="0"/>
+    <ySuperscriptXSize value="0"/>
+    <ySuperscriptYSize value="0"/>
+    <ySuperscriptXOffset value="0"/>
+    <ySuperscriptYOffset value="0"/>
+    <yStrikeoutSize value="0"/>
+    <yStrikeoutPosition value="0"/>
+    <sFamilyClass value="0"/>
+    <panose>
+      <bFamilyType value="0"/>
+      <bSerifStyle value="0"/>
+      <bWeight value="0"/>
+      <bProportion value="0"/>
+      <bContrast value="0"/>
+      <bStrokeVariation value="0"/>
+      <bArmStyle value="0"/>
+      <bLetterForm value="0"/>
+      <bMidline value="0"/>
+      <bXHeight value="0"/>
+    </panose>
+    <ulUnicodeRange1 value="00000000 00000000 00000010 00000001"/>
+    <ulUnicodeRange2 value="00000000 00000000 00000000 00000000"/>
+    <ulUnicodeRange3 value="00000000 00000000 00000000 00000000"/>
+    <ulUnicodeRange4 value="00000000 00000000 00000000 00000000"/>
+    <achVendID value="????"/>
+    <fsSelection value="00000000 00000000"/>
+    <usFirstCharIndex value="32"/>
+    <usLastCharIndex value="1089"/>
+    <sTypoAscender value="950"/>
+    <sTypoDescender value="-100"/>
+    <sTypoLineGap value="0"/>
+    <usWinAscent value="960"/>
+    <usWinDescent value="100"/>
+    <ulCodePageRange1 value="00000000 00000000 00000000 00000000"/>
+    <ulCodePageRange2 value="00000000 00000000 00000000 00000000"/>
+    <sxHeight value="700"/>
+    <sCapHeight value="924"/>
+    <usDefaultChar value="0"/>
+    <usBreakChar value="32"/>
+    <usMaxContext value="2"/>
+  </OS_2>
+
+  <name>
+    <namerecord nameID="1" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Obsidian Facet
+    </namerecord>
+    <namerecord nameID="2" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Display
+    </namerecord>
+    <namerecord nameID="3" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Obsidian Facet Display 1.0
+    </namerecord>
+    <namerecord nameID="4" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Obsidian Facet Display
+    </namerecord>
+    <namerecord nameID="5" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Version 1.0
+    </namerecord>
+    <namerecord nameID="6" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      ObsidianFacet-Display
+    </namerecord>
+    <namerecord nameID="1" platformID="3" platEncID="1" langID="0x409">
+      Obsidian Facet
+    </namerecord>
+    <namerecord nameID="2" platformID="3" platEncID="1" langID="0x409">
+      Display
+    </namerecord>
+    <namerecord nameID="3" platformID="3" platEncID="1" langID="0x409">
+      Obsidian Facet Display 1.0
+    </namerecord>
+    <namerecord nameID="4" platformID="3" platEncID="1" langID="0x409">
+      Obsidian Facet Display
+    </namerecord>
+    <namerecord nameID="5" platformID="3" platEncID="1" langID="0x409">
+      Version 1.0
+    </namerecord>
+    <namerecord nameID="6" platformID="3" platEncID="1" langID="0x409">
+      ObsidianFacet-Display
+    </namerecord>
+  </name>
+
+  <cmap>
+    <tableVersion version="0"/>
+    <cmap_format_4 platformID="0" platEncID="3" language="0">
+      <map code="0x20" name="space"/><!-- SPACE -->
+      <map code="0x410" name="uni0410"/><!-- CYRILLIC CAPITAL LETTER A -->
+      <map code="0x430" name="uni0430"/><!-- CYRILLIC SMALL LETTER A -->
+      <map code="0x431" name="uni0431"/><!-- CYRILLIC SMALL LETTER BE -->
+      <map code="0x435" name="uni0435"/><!-- CYRILLIC SMALL LETTER IE -->
+      <map code="0x437" name="uni0437"/><!-- CYRILLIC SMALL LETTER ZE -->
+      <map code="0x438" name="uni0438"/><!-- CYRILLIC SMALL LETTER I -->
+      <map code="0x43b" name="uni043B"/><!-- CYRILLIC SMALL LETTER EL -->
+      <map code="0x43d" name="uni043D"/><!-- CYRILLIC SMALL LETTER EN -->
+      <map code="0x441" name="uni0441"/><!-- CYRILLIC SMALL LETTER ES -->
+    </cmap_format_4>
+    <cmap_format_4 platformID="3" platEncID="1" language="0">
+      <map code="0x20" name="space"/><!-- SPACE -->
+      <map code="0x410" name="uni0410"/><!-- CYRILLIC CAPITAL LETTER A -->
+      <map code="0x430" name="uni0430"/><!-- CYRILLIC SMALL LETTER A -->
+      <map code="0x431" name="uni0431"/><!-- CYRILLIC SMALL LETTER BE -->
+      <map code="0x435" name="uni0435"/><!-- CYRILLIC SMALL LETTER IE -->
+      <map code="0x437" name="uni0437"/><!-- CYRILLIC SMALL LETTER ZE -->
+      <map code="0x438" name="uni0438"/><!-- CYRILLIC SMALL LETTER I -->
+      <map code="0x43b" name="uni043B"/><!-- CYRILLIC SMALL LETTER EL -->
+      <map code="0x43d" name="uni043D"/><!-- CYRILLIC SMALL LETTER EN -->
+      <map code="0x441" name="uni0441"/><!-- CYRILLIC SMALL LETTER ES -->
+    </cmap_format_4>
+  </cmap>
+
+  <post>
+    <formatType value="3.0"/>
+    <italicAngle value="0.0"/>
+    <underlinePosition value="0"/>
+    <underlineThickness value="0"/>
+    <isFixedPitch value="0"/>
+    <minMemType42 value="0"/>
+    <maxMemType42 value="0"/>
+    <minMemType1 value="0"/>
+    <maxMemType1 value="0"/>
+  </post>
+
+  <CFF>
+    <major value="1"/>
+    <minor value="0"/>
+    <CFFFont name="ObsidianFacet-Display">
+      <FullName value="Obsidian Facet Display"/>
+      <FamilyName value="Obsidian Facet"/>
+      <Weight value="Medium"/>
+      <isFixedPitch value="0"/>
+      <ItalicAngle value="0"/>
+      <UnderlinePosition value="-100"/>
+      <UnderlineThickness value="50"/>
+      <PaintType value="0"/>
+      <CharstringType value="2"/>
+      <FontMatrix value="0.001 0 0 0.001 0 0"/>
+      <FontBBox value="0 -14 1414 945"/>
+      <StrokeWidth value="0"/>
+      <!-- charset is dumped separately as the 'GlyphOrder' element -->
+      <Encoding name="StandardEncoding"/>
+      <Private>
+        <BlueScale value="0.039625"/>
+        <BlueShift value="7"/>
+        <BlueFuzz value="1"/>
+        <ForceBold value="0"/>
+        <LanguageGroup value="0"/>
+        <ExpansionFactor value="0.06"/>
+        <initialRandomSeed value="0"/>
+        <defaultWidthX value="0"/>
+        <nominalWidthX value="0"/>
+      </Private>
+      <CharStrings>
+        <CharString name=".notdef">
+          448 endchar
+        </CharString>
+        <CharString name="en_ie">
+          1470 21 700 rmoveto
+          133 -287 350 287 133 -287 70 hlineto
+          182 28 140 119 189 hhcurveto
+          217 133 -154 -210 hvcurveto
+          -7 -56 rlineto
+          -560 hlineto
+          -119 21 77 -77 126 hhcurveto
+          98 63 42 77 49 hvcurveto
+          112 -63 rlineto
+          -112 -63 -105 -56 -154 hhcurveto
+          -189 -147 119 182 -28 hvcurveto
+          -70 -287 -133 287 -350 -287 -133 700 hlineto
+          826 -294 rmoveto
+          427 hlineto
+          119 -14 -77 77 -119 hhcurveto
+          -112 -84 -77 -119 -21 hvcurveto
+          endchar
+        </CharString>
+        <CharString name="space">
+          245 endchar
+        </CharString>
+        <CharString name="uni0410">
+          840 7 hmoveto
+          294 924 203 0 301 -924 -147 0 -63 203 -378 0 -63 -203 rlineto
+          -147 hlineto
+          252 329 rmoveto
+          294 hlineto
+          -140 455 -14 0 -140 -455 rlineto
+          endchar
+        </CharString>
+        <CharString name="uni0430">
+          784 574 700 rmoveto
+          133 -700 -133 98 hlineto
+          -70 -49 -84 -42 -98 hhcurveto
+          -189 -140 154 210 210 140 154 189 98 84 -42 -70 49 hvcurveto
+          98 vlineto
+          -420 -350 rmoveto
+          -140 91 -98 126 126 84 98 140 140 -84 98 -126 -126 -91 -98 -140 vhcurveto
+          endchar
+        </CharString>
+        <CharString name="uni0431">
+          805 693 945 rmoveto
+          -126 -252 vlineto
+          -175 -112 -70 -168 -14 hvcurveto
+          77 56 84 42 119 hhcurveto
+          203 140 -147 -210 -210 -147 -147 -210 -224 -140 147 245 hvcurveto
+          140 vlineto
+          280 133 147 280 vhcurveto
+          259 hlineto
+          -532 -602 rmoveto
+          -140 91 -91 133 133 84 91 140 140 -84 91 -133 -133 -91 -91 -140 vhcurveto
+          endchar
+        </CharString>
+        <CharString name="uni0435">
+          777 714 294 rmoveto
+          -560 hlineto
+          -119 21 77 -77 126 hhcurveto
+          98 63 42 77 49 hvcurveto
+          112 -63 rlineto
+          -112 -63 -105 -56 -154 hhcurveto
+          -217 -147 147 217 210 147 154 210 217 133 -154 -210 hvcurveto
+          -7 -56 rlineto
+          -560 112 rmoveto
+          427 hlineto
+          119 -14 -77 77 -119 hhcurveto
+          -112 -84 -77 -119 -21 hvcurveto
+          endchar
+        </CharString>
+        <CharString name="uni0437">
+          658 14 525 rmoveto
+          119 49 112 70 147 hhcurveto
+          161 112 -77 -119 -77 -49 -49 -63 -28 hvcurveto
+          91 -28 49 -56 -91 vvcurveto
+          -126 -126 -77 -175 -154 -119 70 112 -49 vhcurveto
+          119 56 rlineto
+          -77 35 70 -49 98 hhcurveto
+          105 63 35 63 70 -63 35 -112 hvcurveto
+          -98 112 98 hlineto
+          91 56 35 63 56 -56 35 -84 -84 -77 -42 -84 -35 hvcurveto
+          -112 49 rlineto
+          endchar
+        </CharString>
+        <CharString name="uni0438">
+          735 21 700 rmoveto
+          133 -497 hlineto
+          385 497 rlineto
+          126 -700 -133 497 hlineto
+          -385 -497 rlineto
+          -126 700 hlineto
+          endchar
+        </CharString>
+        <CharString name="uni043B">
+          756 0 hmoveto
+          245 700 rlineto
+          441 -700 -133 574 -210 hlineto
+          -203 -574 rlineto
+          -140 hlineto
+          endchar
+        </CharString>
+        <CharString name="uni043D">
+          693 21 700 rmoveto
+          133 -287 350 287 133 -700 -133 287 -350 -287 -133 700 hlineto
+          endchar
+        </CharString>
+        <CharString name="uni0441">
+          735 700 532 rmoveto
+          -112 -70 rlineto
+          84 -49 -63 42 -98 hhcurveto
+          -133 -91 -91 -147 -140 91 -98 133 98 70 42 84 42 hvcurveto
+          112 -70 rlineto
+          -119 -70 -105 -63 -154 hhcurveto
+          -217 -140 154 210 210 147 154 210 147 119 -63 -119 63 hvcurveto
+          endchar
+        </CharString>
+      </CharStrings>
+    </CFFFont>
+
+    <GlobalSubrs>
+      <!-- The 'index' attribute is only for humans; it is ignored when parsed. -->
+    </GlobalSubrs>
+  </CFF>
+
+  <GSUB>
+    <Version value="0x00010000"/>
+    <ScriptList>
+      <!-- ScriptCount=2 -->
+      <ScriptRecord index="0">
+        <ScriptTag value="DFLT"/>
+        <Script>
+          <DefaultLangSys>
+            <ReqFeatureIndex value="65535"/>
+            <!-- FeatureCount=1 -->
+            <FeatureIndex index="0" value="0"/>
+          </DefaultLangSys>
+          <!-- LangSysCount=0 -->
+        </Script>
+      </ScriptRecord>
+      <ScriptRecord index="1">
+        <ScriptTag value="cyrl"/>
+        <Script>
+          <DefaultLangSys>
+            <ReqFeatureIndex value="65535"/>
+            <!-- FeatureCount=1 -->
+            <FeatureIndex index="0" value="0"/>
+          </DefaultLangSys>
+          <!-- LangSysCount=0 -->
+        </Script>
+      </ScriptRecord>
+    </ScriptList>
+    <FeatureList>
+      <!-- FeatureCount=1 -->
+      <FeatureRecord index="0">
+        <FeatureTag value="liga"/>
+        <Feature>
+          <!-- LookupCount=1 -->
+          <LookupListIndex index="0" value="0"/>
+        </Feature>
+      </FeatureRecord>
+    </FeatureList>
+    <LookupList>
+      <!-- LookupCount=1 -->
+      <Lookup index="0">
+        <LookupType value="4"/>
+        <LookupFlag value="0"/>
+        <!-- SubTableCount=1 -->
+        <LigatureSubst index="0">
+          <LigatureSet glyph="uni043D">
+            <Ligature components="uni0435" glyph="en_ie"/>
+          </LigatureSet>
+        </LigatureSubst>
+      </Lookup>
+    </LookupList>
+  </GSUB>
+
+  <hmtx>
+    <mtx name=".notdef" width="448" lsb="0"/>
+    <mtx name="en_ie" width="1470" lsb="0"/>
+    <mtx name="space" width="245" lsb="0"/>
+    <mtx name="uni0410" width="840" lsb="0"/>
+    <mtx name="uni0430" width="784" lsb="0"/>
+    <mtx name="uni0431" width="805" lsb="0"/>
+    <mtx name="uni0435" width="777" lsb="0"/>
+    <mtx name="uni0437" width="658" lsb="0"/>
+    <mtx name="uni0438" width="735" lsb="0"/>
+    <mtx name="uni043B" width="756" lsb="0"/>
+    <mtx name="uni043D" width="693" lsb="0"/>
+    <mtx name="uni0441" width="735" lsb="0"/>
+  </hmtx>
+
+</ttFont>
