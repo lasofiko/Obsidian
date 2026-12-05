@@ -88,8 +88,10 @@ def test_default_landing_opens_without_api(monkeypatch, theme, other_theme, imag
         assert markup.h1.get_text(" ", strip=True) == "Анализ бизнеса"
         assert markup.select_one(".studio-jump")["href"] == f"?page=feed&theme={theme}"
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
-        for image in markup.select("img"):
-            src = image["src"].removeprefix("app/")
+        assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
+            f"business-district-mobile{image_suffix}.webp")
+        for image in markup.select("img[src], source[srcset]"):
+            src = (image.get("src") or image["srcset"]).removeprefix("app/")
             assert src.endswith(image_suffix + ".webp")
             assert (Path(__file__).parent / src).is_file()
         request.assert_not_called()
