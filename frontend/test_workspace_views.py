@@ -50,10 +50,14 @@ def test_selection_summary_tracks_status_and_empty_results(monkeypatch):
                "event_type": "production_launch", "sources": [], "triggers": []}
     pending = {"document_id": "d1", "candidate": {"status": "unverified", "reason": "Нет ИНН"}}
     monkeypatch.setattr(studio, "load_filter_options", lambda: {})
-    monkeypatch.setattr(studio, "load_candidates", lambda: [pending])
+    candidates = [pending]
+    monkeypatch.setattr(studio, "load_candidates", lambda: candidates)
     monkeypatch.setattr(studio, "load_events", lambda *_: [matched])
     page = AppTest.from_string("from frontend.studio import show_page\nshow_page('selection', False, None)").run()
     assert not page.exception
+    status = page.pills(key="studio_status")
+    assert status.value == "all" and status.proto.required
+    assert "Все события · 2" in status.options
     assert rendered(page).select_one(".selection-summary p").text == "Записей: 2 · Компаний с ИНН: 1"
     assert len(rendered(page).select(".selection-entry")) == 2
     assert "ИНН 9900000001" in rendered(page).select_one(".selection-entry").text
@@ -63,9 +67,14 @@ def test_selection_summary_tracks_status_and_empty_results(monkeypatch):
     page.button(key="studio_selection_back").click().run()
     assert len(rendered(page).select(".selection-entry")) == 2
     assert not rendered(page).select_one(".event-company")
-    page.selectbox(key="studio_status").set_value("review").run()
+    page.pills(key="studio_status").set_value("review").run()
     assert rendered(page).select_one(".selection-summary p").text == "Записей: 1 · Компаний с ИНН: 0"
-    page.selectbox(key="studio_status").set_value("archive").run()
+    candidates.clear()
+    page.run()
+    status = page.pills(key="studio_status")
+    assert status.value == "review" and "На проверке · 0" in status.options
+    assert "Записей: 0" in rendered(page).select_one(".selection-summary p").text
+    page.pills(key="studio_status").set_value("archive").run()
     assert not page.exception and page.info
     assert rendered(page).select_one(".selection-summary p").text == "Записей: 0 · Компаний с ИНН: 0"
     assert page.get("download_button")[0].disabled
@@ -118,12 +127,12 @@ studio(False, lambda: st.text("Поиск в реестре"))
 """)
     page.query_params["page"] = "feed"
     page.run()
-    page.selectbox(key="studio_status").set_value("archive").run()
+    page.pills(key="studio_status").set_value("archive").run()
     page.segmented_control(key="studio_nav").set_value("analytics").run()
     page.segmented_control(key="studio_nav").set_value("feed").run()
-    assert page.selectbox(key="studio_status").value == "archive" and page.info
+    assert page.pills(key="studio_status").value == "archive" and page.info
     page.button(key="studio_clear_filters").click().run()
-    assert page.selectbox(key="studio_status").value == "all"
+    assert page.pills(key="studio_status").value == "all"
     page.segmented_control(key="studio_nav").set_value("selection").run()
 
     def unexpected_call(*args):

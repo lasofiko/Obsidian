@@ -591,11 +591,10 @@ def show_page(page, archive_demo, registry_search):
         statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
         counts = Counter(row['status'] for row in rows)
         counts['all'] = len(rows)
-        if 'studio_status' not in st.session_state:
-            saved = st.session_state.get('studio_status_value')
-            st.session_state['studio_status'] = saved if saved in statuses else 'all'
-        status = st.selectbox('Статус', statuses, key='studio_status',
-                              format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
+        saved_status = st.session_state.get('studio_status_value', 'all')
+        status = st.pills('Статус', statuses, key='studio_status', required=True, wrap=True,
+                          default=saved_status if saved_status in statuses else 'all',
+                          format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
         st.session_state['studio_status_value'] = status
         visible = rows if status == 'all' else [r for r in rows if r['status'] == status]
         if page == 'feed':
