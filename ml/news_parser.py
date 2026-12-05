@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from backend.models.contracts import Inn, RawDocument, Text
 from backend.models.event import Source
+from collectors.news_storage import RawNews, news_lock, update_news_statuses
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_text
 from ml.llm_adapter import ClassificationError, GatewayError, JsonModel, model_from_environment
 from ml.news_filter import score_news
@@ -189,8 +190,8 @@ def process_available(
         # Сборщик может параллельно дописывать последнюю строку.
         if not line.endswith("\n"):
             break
-        document = RawDocument.model_validate_json(line)
-        if document.document_id in seen:
+        document = RawNews.model_validate_json(line)
+        if document.status == "parsed" or document.document_id in seen:
             continue
         if limit is not None and attempted >= limit:
             break
@@ -252,13 +253,16 @@ def main(argv: list[str] | None = None) -> int:
             logger.info("Шлюз ответил, JSON получен")
             return 0
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.open("a+", encoding="utf-8") as output:
+        input_path = args.input.resolve()
+        processing_lock = input_path.with_name(input_path.name + ".processing.lock")
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        with news_lock(processing_lock), args.output.open("a+", encoding="utf-8") as output:
             fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
             output.seek(0)
             seen = {NewsResult.model_validate_json(line).document_id for line in output}
             while True:
                 try:
-                    with args.input.open(encoding="utf-8") as source:
+                    with input_path.open(encoding="utf-8") as source:
                         failures = process_available(
                             source, output, seen, model, args.limit,
                             min_score=None if args.no_filter else args.min_score,
@@ -268,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
                         raise
                     logger.info("Ожидаю файл со статьями: %s", args.input)
                     failures = 0
+                else:
+                    update_news_statuses(input_path, seen)
                 if not args.interval:
                     return int(bool(failures))
                 time.sleep(args.interval)

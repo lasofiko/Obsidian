@@ -1,7 +1,6 @@
 """Поток новой корпоративной прессы. Запуск: python -m collectors.news --help."""
 
 import argparse
-import fcntl
 import hashlib
 import json
 import logging
@@ -19,6 +18,7 @@ from backend.models.contracts import RawDocument
 from backend.models.event import Source
 from collectors.news_html import Page, article_text
 from collectors import news_sources as reference
+from collectors.news_storage import RawNews, news_lock
 from collectors.public_http import AccessDenied, PublicFetcher
 
 logger = logging.getLogger(__name__)
@@ -200,7 +200,7 @@ def discover(
     return tuple(reversed(discovered)), newest
 
 
-def read_article(source: NewsSource, url: str, fetch: Fetch) -> RawDocument:
+def read_article(source: NewsSource, url: str, fetch: Fetch) -> RawNews:
     canonical = source.article_url(url)
     if not canonical:
         raise OSError(f"{source.name}: недопустимый адрес статьи")
@@ -222,7 +222,7 @@ def read_article(source: NewsSource, url: str, fetch: Fetch) -> RawDocument:
             if alternate:
                 canonical = alternate
                 break
-    return RawDocument(document_id=source.document_id(canonical), source=Source(name=source.name, url=canonical), text=text)
+    return RawNews(document_id=source.document_id(canonical), source=Source(name=source.name, url=canonical), text=text)
 
 
 def collect_documents(source: NewsSource, *, pages: int = 1, fetch: Fetch | None = None) -> Iterator[RawDocument]:
@@ -338,13 +338,12 @@ def main(argv: list[str] | None = None) -> int:
     state_path = output_path.with_name(output_path.name + ".state.json")
     lock_path = output_path.with_name(output_path.name + ".lock")
     try:
-        with lock_path.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            state = read_state(state_path)
-            with output_path.open("a+", encoding="utf-8") as output:
-                output.seek(0)
-                seen = {RawDocument.model_validate_json(line).document_id for line in output}
-                while True:
+        while True:
+            with news_lock(lock_path):
+                state = read_state(state_path)
+                with output_path.open("a+", encoding="utf-8") as output:
+                    output.seek(0)
+                    seen = {RawNews.model_validate_json(line).document_id for line in output}
                     errors = 0
                     for key in dict.fromkeys(args.source or SOURCES):
                         source = SOURCES[key]
@@ -353,9 +352,9 @@ def main(argv: list[str] | None = None) -> int:
                                 source, client.get, state, lambda: save_state(state_path, state), seen, output,
                                 initial_pages=args.initial_pages, max_pages=args.max_pages,
                             )
-                    if not args.interval:
-                        return int(bool(errors))
-                    time.sleep(args.interval)
+            if not args.interval:
+                return int(bool(errors))
+            time.sleep(args.interval)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError) as exc:

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,7 +88,9 @@ class CollectorTest(unittest.TestCase):
             attempt[0] += 1
             self.assertEqual(poll(), 0)
             self.assertEqual(poll(), 0)
-            self.assertEqual(len(outpath.read_text().splitlines()), 2)
+            rows = [json.loads(line) for line in outpath.read_text().splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(row["status"] == "new" for row in rows))
             self.assertEqual(read_state(path)[MSP.key].pending, ())
 
     def test_rejects_cross_site_and_normalizes_tracking(self):

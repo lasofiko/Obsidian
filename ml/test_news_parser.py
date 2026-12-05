@@ -2,9 +2,11 @@ import io
 import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from backend.models.contracts import RawDocument
+from collectors.news_storage import RawNews
 from ml.llm_adapter import ClassificationError
 from ml.news_filter import export_selection
 from ml.news_parser import NewsResult, main, parse_news, process_available
@@ -27,6 +29,47 @@ def planned(**changes):
 
 
 class NewsParserTest(unittest.TestCase):
+    def test_persists_raw_news_status_after_save_and_retries_errors(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        article = RawNews.model_validate(DOCUMENT.model_dump())
+        sports = article.model_copy(update={"document_id": "sports", "text": "Матч\n\nКоманды сыграли в футбол."})
+        source.write_text(article.model_dump_json() + "\n" + sports.model_dump_json() + "\n", encoding="utf-8")
+        model = Mock()
+        model.complete_json.side_effect = [
+            ClassificationError("временная ошибка модели"),
+            json.dumps({"events": [planned()]}, ensure_ascii=False),
+        ]
+        args = ["--input", str(source), "--output", str(output)]
+        with patch("ml.news_parser.model_from_environment", return_value=model):
+            self.assertEqual(main(args), 1)
+            self.assertEqual([json.loads(line)["status"] for line in source.read_text().splitlines()], ["new", "parsed"])
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(args), 0)
+        rows = [json.loads(line) for line in source.read_text().splitlines()]
+        self.assertEqual([row["status"] for row in rows], ["parsed", "parsed"])
+        self.assertEqual(rows[0]["text"], DOCUMENT.text)
+        self.assertEqual(len(output.read_text().splitlines()), 2)
+        self.assertEqual(model.complete_json.call_count, 2)
+
+    def test_reconciles_legacy_raw_rows_with_saved_results_on_restart(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source, output = root / "news.jsonl", root / "news-events.jsonl"
+        article = DOCUMENT.model_dump_json()
+        source.write_text(article + "\n", encoding="utf-8")
+        model = Mock()
+        model.complete_json.return_value = '{"events":[]}'
+        args = ["--input", str(source), "--output", str(output)]
+        with patch("ml.news_parser.model_from_environment", return_value=model):
+            self.assertEqual(main(args), 0)
+            # Имитируем остановку после записи результата, до обновления старой строки.
+            source.write_text(article + "\n", encoding="utf-8")
+            self.assertEqual(main(args), 0)
+            self.assertEqual(json.loads(source.read_text())["status"], "parsed")
+            self.assertEqual(main(["--input", str(source), "--output", str(root / "another.jsonl")]), 0)
+        self.assertEqual(model.complete_json.call_count, 1)
+        self.assertEqual(len(output.read_text().splitlines()), 1)
+
     def test_gateway_check_uses_a_short_prompt_without_opening_article_files(self):
         model = Mock(model="test-model")
         model.complete_json.return_value = '{"ok": true}'
