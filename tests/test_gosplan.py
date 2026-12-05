@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records
+from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records, protocol_records_for_purchase
 from collectors.tenders import collect_documents
 
 
@@ -31,6 +31,24 @@ def purchase(*docs):
 
 def index_item(data):
     return {**data, "docs": [{"doc_type": d["doc_type"], "published_at": d["published_at"]} for d in data["docs"]]}
+
+
+def test_direct_lookup_checks_the_purchase_and_returns_final_and_cancellation():
+    cancellation = document(guid="cancellation-id", published="2026-05-06T09:00:00",
+                            kind="purchaseRejection", typeName="Протокол отмены")
+    with patch("collectors.gosplan._get_json", return_value=purchase(document(), cancellation)) as get:
+        records = protocol_records_for_purchase(NUMBER)
+    get.assert_called_once_with(f"{API}/{NUMBER}")
+    assert [record.kind for record in records] == ["final", "cancellation"]
+
+    with patch("collectors.gosplan._get_json", return_value={"purchase_number": NUMBER + "0"}):
+        with pytest.raises(OSError, match="карточка"):
+            protocol_records_for_purchase(NUMBER)
+
+    with patch("collectors.gosplan._get_json") as get:
+        with pytest.raises(ValueError, match="11 цифр"):
+            protocol_records_for_purchase("32615933894/other")
+    get.assert_not_called()
 
 
 class GosplanTest(unittest.TestCase):

@@ -101,6 +101,15 @@ def _get_json(url: str):
         raise OSError(f"Некорректный JSON от {url}") from exc
 
 
+def _purchase_details(number: str) -> dict:
+    if not re.fullmatch(r"[0-9]{11}", number):
+        raise ValueError("Номер закупки 223-ФЗ должен содержать 11 цифр")
+    purchase = _get_json(f"{API}/{number}")
+    if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
+        raise OSError("Неверная карточка закупки")
+    return purchase
+
+
 def _objects(value) -> list[dict]:
     if isinstance(value, dict):
         return [value]
@@ -244,6 +253,14 @@ def _protocols(purchase: dict, received_at: datetime) -> list[ProtocolRecord]:
     return sorted(unique.values(), key=lambda record: (record.published_at, record.raw_document.document_id))
 
 
+def protocol_records_for_purchase(number: str) -> list[ProtocolRecord]:
+    """Получить протоколы по номеру закупки, включая опубликованные отмены."""
+    purchase = _purchase_details(number)
+    if not isinstance(purchase.get("docs"), (list, dict)):
+        raise OSError(f"ГосПлан не вернул документы закупки {number}")
+    return _protocols(purchase, datetime.now(timezone.utc))
+
+
 def _cache_write(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
@@ -301,15 +318,12 @@ def collect_protocol_records(
                 sleep(delay)
             last_request = monotonic()
             try:
-                purchase = _get_json(f"{API}/{number}")
+                purchase = _purchase_details(number)
             except OSError as exc:
                 failures.append(f"{number}: {exc}")
                 if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 429:
                     # The remaining cached purchases can still be emitted without API requests.
                     used = detail_budget
-                continue
-            if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
-                failures.append(f"{number}: неверная карточка закупки")
                 continue
             if purchase.get("updated_at") != item.get("updated_at"):
                 continue  # Список и карточка обновились в разные моменты. Повторить на следующем проходе.

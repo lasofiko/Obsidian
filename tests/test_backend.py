@@ -452,10 +452,9 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     page.run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
-    page.segmented_control(key="studio_nav").set_value("selection").run()
+    page.text_input(key="studio_filter_search").set_value("0000000000").run()
+    assert any("Подходящих событий нет" in entry.value for entry in page.info)
     page.text_input(key="studio_filter_search").set_value("6163219921").run()
-    event_id = client.get("/events").json()[0]["event_id"]
-    page.button(key=f"studio_open_result_event:{event_id}").click().run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)
     assert any("Победа в строительном тендере" in entry.value for entry in page.html)

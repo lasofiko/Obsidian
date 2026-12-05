@@ -15,7 +15,6 @@ from frontend.data_provider import (DataUnavailable, load_candidates, load_compa
                                     load_demo_observations, load_events, load_filter_options)
 from frontend.notifications import notification_panel
 from frontend.sector_radar import show_sector_radar
-from frontend.selection_results import selection_results
 
 
 LABELS = {'construction_tender_won': 'Победа в строительном тендере',
@@ -25,7 +24,7 @@ LABELS = {'construction_tender_won': 'Победа в строительном �
 STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
-PAGES = {'feed': 'Лента', 'selection': 'Выборки', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
+PAGES = {'feed': 'Лента', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
 MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
 
 
@@ -222,7 +221,7 @@ def apply_search():
     st.session_state['studio_applied_filters'] = applied
 
 
-def filter_panel(options, page='feed'):
+def filter_panel(options):
     applied = st.session_state.get('studio_applied_filters', {})
     # Streamlit discards a widget's value on a page where the widget is absent.
     for field, value in applied.items():
@@ -261,20 +260,13 @@ def filter_panel(options, page='feed'):
             if value:
                 filters[field] = value
 
-    selection = page == 'selection'
-    primary = {'event_type', 'region'} if selection else set()
-    select_fields([(k, t) for k, t in fields if k in primary])
-    extra = [(k, t) for k, t in fields if k not in primary]
     submit = False
-    if extra or has_period:
-        with st.expander('Ещё фильтры' if selection else 'Фильтры'):
-            select_fields(extra)
+    if fields or has_period:
+        with st.expander('Фильтры'):
+            select_fields(fields)
             if has_period:
                 period_fields()
-            if not selection:
-                submit = st.button('Применить', key='studio_apply', width='stretch')
-    if selection and (fields or has_period):
-        submit = st.button('Показать результаты', key='studio_apply', type='primary')
+            submit = st.button('Применить', key='studio_apply', width='stretch')
     if submit:
         if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
             st.error('Дата окончания периода должна быть не раньше даты начала.')
@@ -504,11 +496,13 @@ def pipeline_summary():
 def studio(archive_demo, registry_search):
     deep_link = 'selected' in st.query_params or st.query_params.get('assistant') == '1'
     page = st.query_params.get('page', 'feed' if deep_link else 'home')
+    if page == 'selection':
+        st.query_params['page'] = page = 'feed'
     if page not in PAGES:
         page = 'home'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
-                    for name in ('studio.css', 'detail.css', 'analytics.css', 'selection.css', 'selectors.css'))
+                    for name in ('studio.css', 'detail.css', 'analytics.css', 'studio-controls.css', 'selectors.css'))
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')
@@ -539,19 +533,14 @@ def show_page(page, archive_demo, registry_search):
             if page == 'analytics':
                 st.header('Аналитика')
                 st.caption('Статистика по загруженным записям ленты.')
-            elif page == 'selection':
-                st.title('Выборка событий')
             else:
                 st.title('Лента событий')
                 pipeline_summary()
         with actions:
             st.button('Обновить данные', key='studio_refresh')
-    if page == 'selection':
-        mode = st.segmented_control('Источник выборки', ['События', 'Реестр МСП'], default='События',
-                                    required=True, key='studio_selection_mode', label_visibility='collapsed')
-        if mode == 'Реестр МСП':
-            registry_search()
-            return
+            if page == 'feed':
+                with st.popover('Реестр МСП'):
+                    registry_search()
     try:
         candidates = load_candidates()
     except DataUnavailable as exc:
@@ -581,7 +570,7 @@ def show_page(page, archive_demo, registry_search):
     options['sources'] = sorted({s['name'] for row in all_rows for s in row['sources'] if s.get('name')})
     left, right = st.columns([1, 1.8], gap='large')
     with left.container(key='studio_feed'):
-        filter_panel(options, page)
+        filter_panel(options)
         applied = st.session_state.get('studio_applied_filters')
         try:
             rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
@@ -597,22 +586,19 @@ def show_page(page, archive_demo, registry_search):
                           format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
         st.session_state['studio_status_value'] = status
         visible = rows if status == 'all' else [r for r in rows if r['status'] == status]
-        if page == 'feed':
-            if visible:
-                jump = st.empty()
-                with st.container(key='studio_event_list'):
-                    selected = event_picker(visible)
-                if selected:
-                    jump.html('<a class="workspace-card-jump" href="#workspace-card" target="_self">К выбранной карточке ↓</a>')
-                st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv')
-            else:
-                st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
-                        else 'Событий пока нет. Они появятся после обработки документов.')
-                selected = None
+        if visible:
+            jump = st.empty()
+            with st.container(key='studio_event_list'):
+                selected = event_picker(visible)
+            if selected:
+                jump.html('<a class="workspace-card-jump" href="#workspace-card" target="_self">К выбранной карточке ↓</a>')
+            st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv')
+        else:
+            st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
+                    else 'Событий пока нет. Они появятся после обработки документов.')
+            selected = None
 
     with right:
-        if page == 'selection':
-            selected = selection_results(visible, csv_export=csv_bytes, event_label=label, status_labels=BADGES)
         if selected:
             with st.container(key='studio_detail'):
                 if st.session_state.get('studio_last_card') != selected['id']:

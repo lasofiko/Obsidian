@@ -6,9 +6,18 @@ import time
 from pathlib import Path
 
 from collectors import news, vacancies
-from ml import news_filter, news_parser
+from ml import news_filter, news_parser, news_verification
 from ml.entity_resolver import is_valid_inn
 from ml.llm_adapter import ClassificationError
+
+
+def _verify_news(data_dir):
+    try:
+        news_verification.verify_pending_tenders(data_dir)
+    except (OSError, ValueError) as exc:
+        logging.error("Перепроверка новостей: %s", exc)
+        return 1
+    return 0
 
 
 def _follow_news(args, collect):
@@ -28,7 +37,11 @@ def _follow_news(args, collect):
             except (OSError, ValueError, ClassificationError) as exc:
                 logging.error("Обработчик новостей: %s", exc)
                 analyze_at = collect_at
+                if collected:
+                    _verify_news(args.data_dir)
             else:
+                if collected:
+                    _verify_news(args.data_dir)
                 if report.has_ready:
                     analyze_at = 0.0
                     continue
@@ -84,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
             _follow_news(args, collect)
         while True:
             results = [*collect(), analysis(analysis_args)]
+            if not args.collect_only:
+                results.append(_verify_news(args.data_dir))
             if not args.interval:
                 return int(any(results))
             time.sleep(args.interval)

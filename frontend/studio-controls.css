@@ -1,0 +1,41 @@
+/* Streamlit draws the radio circle and its dot next to the native input. */
+[data-testid="stRadioOption"] > div > div:first-child {
+    background: transparent;
+    border-color: var(--muted);
+}
+[data-testid="stRadioOption"][data-selected] > div > div:first-child {
+    background: var(--radio-accent, var(--action));
+    border-color: var(--radio-accent, var(--action));
+}
+[data-testid="stRadioOption"] > div > div:first-child > div {
+    background: var(--action-ink);
+}
+html:has(.studio-theme-dark) { --radio-accent: var(--focus-ring); }
+
+.st-key-studio_status button[role="radio"] {
+    min-height: 36px;
+    background: var(--paper);
+    border-color: var(--line);
+    color: var(--muted);
+}
+.st-key-studio_status button[role="radio"] p {
+    color: inherit;
+}
+.st-key-studio_status button[aria-checked="false"]:hover {
+    background: var(--blue-pale) !important;
+    color: var(--ink) !important;
+}
+.st-key-studio_status button[aria-checked="true"] {
+    background: var(--blue-soft) !important;
+    color: var(--ink) !important;
+    border-color: var(--muted) !important;
+    font-weight: 600;
+}
+.st-key-studio_status button[role="radio"]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    z-index: 1;
+}
+.st-key-studio_status [role="radiogroup"] {
+    gap: 6px;
+}
