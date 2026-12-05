@@ -1,6 +1,7 @@
 """Промпт и схема фактов для извлечения итогов строительной закупки."""
 
 from datetime import date
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
@@ -9,6 +10,7 @@ from backend.models.contracts import Inn, Text
 from ml.llm_adapter import ClassificationError, JsonModel, model_from_environment
 
 EVENT_TYPE = "construction_tender_won"
+LOCAL_GATEWAY_ENV = Path(__file__).resolve().parents[1] / ".env"
 
 
 class TenderFacts(BaseModel):
@@ -79,7 +81,7 @@ identity_evidence — непрерывная дословная строка и�
 
 
 def classify_protocol(text: str, *, adapter: JsonModel | None = None) -> TenderFacts:
-    model = adapter if adapter is not None else model_from_environment()
+    model = adapter if adapter is not None else model_from_environment(env_file=LOCAL_GATEWAY_ENV)
     content = model.complete_json(SYSTEM_PROMPT, text)
     try:
         return TenderFacts.model_validate_json(content)

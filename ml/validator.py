@@ -16,13 +16,27 @@ NEGATED = re.compile(
     r"|\b(?:отмен\w*|аннулирован\w*)\s+не\b"
 )
 REVISION = re.compile(r"(?im)^\s*(?:редакция|версия|ревизия)\s*(?:№|:)?\s*([1-9][0-9]*)\s*$")
-INN = re.compile(r"\bИНН(?:ЮЛ|ФЛ)?\s*(?:№|:)?\s*([0-9]{12}|[0-9]{10})(?!\d)", re.IGNORECASE)
+INN_NUMBER = r"(?P<inn>[0-9]{12}|[0-9]{10})(?!\d)"
+INN_LABEL = r"\bИНН(?:ЮЛ|ФЛ)?\s*(?:№|:)?\s*"
+INN = re.compile(INN_LABEL + INN_NUMBER, re.IGNORECASE)
 QUOTED_COMPANY = re.compile(r'\b(ооо|пао|оао|зао|ао|ип)\s*[«"„“]([^»"“”]+)[»"“”]')
+RAD_SUBJECT = re.compile(r"^способ\s+и\s+предмет\s+закупки\s*:", re.I | re.M)
+RAD_PURCHASE = re.compile(r"\(далее\s+ЭТП\)\s*:\s*№\s*(?P<number>[0-9]{19}|[0-9]{11})(?!\d)", re.I)
+RAD_COMPANY_AND_INN = re.compile(
+    r'(?P<name>(?:ООО|ПАО|ОАО|ЗАО|АО|ИП)\s*[«"][^»"\n]+[»"])'
+    r'\s*(?:\(\s*(?:(?P<full_name>(?:общество с ограниченной ответственностью|'
+    r'(?:публичное |открытое |закрытое )?акционерное общество)'
+    r'\s*[«"][^»"\n]+[»"])\s*,\s*)?|,\s*)'
+    + INN_LABEL + INN_NUMBER,
+    re.I,
+)
 MONTHS = (
     "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
     "сентября", "октября", "ноября", "декабря",
 )
 LOT_MENTION = re.compile(r"\bлот(?:а|у)?\s*(?:no\.?\s*)?(?=\d|[a-zа-я]+\s+\d)")
+UNNUMBERED_LOT = re.compile(r"\bпо\s+лоту\s*:\s*[«\"]", re.I)
+OTHER_LOTS = re.compile(r"\bлот(?:ы|ам|ах|ов)\b")
 DECISION_DATE = re.compile(r"\b(?:протокол\w*|подведени[ея]\s+итогов|решени[ея])\b")
 
 
@@ -34,6 +48,13 @@ def company_is_named(company: str, quote: str) -> bool:
         return names == {label}
     following = r"(?=\s*(?:$|[,.;:–—)]|\b(?:инн|регион|оквэд|признан\w*|выиграл\w*|и заключить)\b))"
     return re.search(rf"(?<!\w){re.escape(label)}{following}", quote) is not None
+
+
+def winner_registry_name(facts: TenderFacts) -> str:
+    identity = RAD_COMPANY_AND_INN.fullmatch(facts.identity_evidence or "")
+    if identity and identity["full_name"] and company_is_named(facts.company_name, identity["name"]):
+        return identity["full_name"]
+    return facts.company_name
 
 
 def date_is_named(value: date, quote: str) -> bool:
@@ -49,7 +70,9 @@ def validate_identity(text: str, facts: TenderFacts) -> str | None:
         return "Для сверки победителя нужны ИНН или подтверждённые регион/ОКВЭД"
     if not identity or identity not in text:
         return "В исходном тексте нет точной цитаты с реквизитами победителя"
-    if not company_is_named(facts.company_name, identity):
+    rad_identity = RAD_COMPANY_AND_INN.fullmatch(identity)
+    same_rad_company = rad_identity and company_name_key(rad_identity["name"]) == company_name_key(facts.company_name)
+    if not same_rad_company and not company_is_named(facts.company_name, identity):
         return "Цитата об ИНН или других реквизитах относится к другой компании"
 
     inns = set(INN.findall(identity))
@@ -73,6 +96,17 @@ def validate_identity(text: str, facts: TenderFacts) -> str | None:
     return None
 
 
+def rad_single_lot(scope: str) -> bool:
+    normalized = normalize_lot(scope)
+    return (
+        RAD_SUBJECT.match(scope) is not None
+        and RAD_PURCHASE.search(scope) is not None
+        and len(UNNUMBERED_LOT.findall(scope)) == 1
+        and not LOT_MENTION.search(normalized)
+        and not OTHER_LOTS.search(normalized)
+    )
+
+
 def validate_protocol(text: str, facts: TenderFacts) -> tuple[int, str | None]:
     """Возвращает ревизию и причину отказа, если доказательств недостаточно."""
     scope = facts.scope_evidence
@@ -86,7 +120,8 @@ def validate_protocol(text: str, facts: TenderFacts) -> tuple[int, str | None]:
         return 1, "Цитата не подтверждает номер закупки"
     lot = re.escape(normalize_lot(facts.lot))
     lot_pattern = re.compile(rf"\bлот(?:а|у)?\s*(?:no\.?\s*)?{lot}(?![\w/-]|\.\w)")
-    if not lot_pattern.search(normalize_lot(scope)):
+    numbered_lot = lot_pattern.search(normalize_lot(scope))
+    if not numbered_lot and not (lot == "1" and rad_single_lot(scope)):
         return 1, "Цитата не подтверждает номер лота"
     decision = normalize_lot(evidence)
     if LOT_MENTION.search(decision) and not lot_pattern.search(decision):
@@ -112,7 +147,16 @@ def validate_protocol(text: str, facts: TenderFacts) -> tuple[int, str | None]:
         return 1, "Предмет закупки не подтверждён как строительные работы"
     if not WINNER.search(decision) or NEGATED.search(decision) or CANCELLATION.search(decision):
         return 1, "Цитата не подтверждает решение о победителе"
-    if not facts.company_name or not company_is_named(facts.company_name, evidence):
+    rad_identity = facts.identity_evidence and RAD_COMPANY_AND_INN.fullmatch(facts.identity_evidence)
+    if rad_identity and evidence.endswith(facts.identity_evidence):
+        prefix = evidence[:-len(facts.identity_evidence)]
+        named = (
+            company_is_named(facts.company_name, rad_identity["name"])
+            and not QUOTED_COMPANY.search(normalize_company(prefix))
+        )
+    else:
+        named = bool(facts.company_name) and company_is_named(facts.company_name, evidence)
+    if not named:
         return 1, "Решение не подтверждает название указанного победителя"
 
     return revision, validate_identity(text, facts)

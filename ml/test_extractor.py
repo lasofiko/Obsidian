@@ -2,9 +2,13 @@ import io
 import json
 import unittest
 from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from backend.models.contracts import RawDocument
+from collectors.fns import import_snapshot
 from ml.classifier import TenderFacts, classify_protocol
 from ml.deduplicator import EventIdentity, KnownEvent
 from ml.entity_resolver import RegistryCompany, RegistryIndex
@@ -18,6 +22,15 @@ WINNER = f"Комиссия решила признать победителем
 IDENTITY = f'Заявка 42: ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ТЕСТМОНТАЖ", ИНН {INN}.'
 OTHER = f"Заявка 43: ООО «Заказчик», ИНН 7800000002."
 TEXT = "\n".join((SCOPE, IDENTITY, OTHER, WINNER))
+RAD_TEXT = """Протокол заседания по подведению итогов закупочной процедуры
+Дата подписания протокола: 04.12.2026
+Способ и предмет закупки: запрос цен по лоту: «строительство ВЛ».
+Опубликовано на официальной площадке (далее ЭТП): № 32400000001.
+ООО «Другая компания», ИНН 7800000002, место 2.
+Решение закупочной комиссии:
+3. По результатам ранжировки заявок признать Победителем запроса цен:
+ООО «ТМ» (Общество с ограниченной ответственностью «Тестмонтаж», ИНН 7700000009, КПП 770001001).
+4. Поручить уведомить участников."""
 
 
 def document(text=TEXT, document_id="protocol-1"):
@@ -170,12 +183,13 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(result.status, "unverified")
         self.assertIn("дату", result.reason)
 
-    def test_unknown_inn_and_unplugged_registry_are_unverified(self):
+    @patch("collectors.fns.lookup_company", side_effect=FileNotFoundError)
+    def test_unknown_inn_and_unavailable_registry_are_unverified(self, _lookup):
         unknown = extract_candidate(document(), classify=lambda _: facts(), lookup_company=lambda _: None)
         disconnected = extract_candidate(document(), classify=lambda _: facts())
         self.assertEqual(unknown.status, "unverified")
         self.assertIn("отсутствует", unknown.reason)
-        self.assertIn("не подключён", disconnected.reason)
+        self.assertIn("недоступен", disconnected.reason)
 
     def test_cancellation_requires_evidence_and_a_higher_revision(self):
         quote = "Решение о победителе закупки по лоту №4 отменено."
@@ -187,15 +201,17 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(confirmed.revision, 2)
         self.assertEqual(invented.status, "unverified")
 
+    @patch("ml.llm_adapter._read_gateway_file", return_value={})
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": ""}, clear=True)
-    def test_missing_api_key_produces_diagnostic(self):
+    def test_missing_api_key_produces_diagnostic(self, _read_gateway):
         result = extract_candidate(document())
         self.assertEqual(result.status, "unverified")
         self.assertIn("DEEPSEEK_API_KEY", result.reason)
 
+    @patch("ml.llm_adapter._read_gateway_file", return_value={})
     @patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     @patch("ml.llm_adapter.urlopen")
-    def test_model_response_is_validated(self, urlopen):
+    def test_model_response_is_validated(self, urlopen, _read_gateway):
         body = {"choices": [{"message": {"content": facts().model_dump_json()}}]}
         urlopen.return_value = io.BytesIO(json.dumps(body).encode())
         result = classify_protocol(TEXT)
@@ -204,6 +220,63 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(payload["messages"][-1]["content"], TEXT)
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         self.assertEqual(result.inn, INN)
+
+
+class RadProtocolTest(unittest.TestCase):
+    def rad_document(self, text=RAD_TEXT):
+        return RawDocument(
+            document_id="rad-protocol",
+            source={"name": "РАД", "url": "https://tender.lot-online.ru/example"},
+            text=text,
+        )
+
+    @patch("ml.extractor.classify_protocol")
+    def test_default_entry_point_reads_imported_registry_and_returns_winner(self, classify):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        snapshot = root / "data-10112026-structure-12052026.zip"
+        database = root / "msp.sqlite3"
+        with ZipFile(snapshot, "w") as archive:
+            archive.writestr(
+                "part.xml",
+                f'<Файл КолДок="1"><Документ ДатаСост="10.11.2026" КатСубМСП="2">'
+                f'<ОргВклМСП ИННЮЛ="{INN}" НаимОрг="Общество с ограниченной ответственностью «Тестмонтаж»"'
+                f' НаимОргСокр="{COMPANY}"/></Документ></Файл>',
+            )
+        import_snapshot(snapshot, database=database)
+        doc = self.rad_document()
+        with patch.dict("os.environ", {"MSP_DB_PATH": str(database)}):
+            candidate = extract_candidate(doc)
+            replay = extract_candidate(self.rad_document())
+        self.assertEqual(candidate, replay)
+        self.assertEqual((candidate.status, candidate.event_type, candidate.inn),
+                         ("verified", "construction_tender_won", INN))
+        self.assertEqual(candidate.event_key, f"eis:{PURCHASE}:1")
+        self.assertIn(candidate.evidence, doc.text)
+        self.assertIn(f"ИНН {INN}", candidate.evidence)
+        self.assertIn("найден в локальном реестре МСП", candidate.reason)
+        classify.assert_not_called()
+
+    @patch("ml.extractor.classify_protocol")
+    def test_contradictory_rad_decisions_do_not_reach_the_registry(self, classify):
+        lookup = Mock()
+        extra_decisions = (
+            "\n5. Признать победителем ООО «Другая компания».",
+            "\n5. Итоги закупки отменены.",
+            "\n5. Победитель не определён.",
+        )
+        for extra in extra_decisions:
+            with self.subTest(extra=extra):
+                result = extract_candidate(self.rad_document(RAD_TEXT + extra), lookup_company=lookup)
+                self.assertEqual(result.status, "unverified")
+        lookup.assert_not_called()
+        classify.assert_not_called()
+
+    def test_second_company_in_winning_clause_is_ambiguous(self):
+        text = RAD_TEXT.replace("КПП 770001001).", "КПП 770001001) и ООО «Другая», ИНН 7800000002.")
+        lookup = Mock()
+        result = extract_candidate(self.rad_document(text), lookup_company=lookup)
+        self.assertEqual(result.status, "unverified")
+        lookup.assert_not_called()
 
 
 if __name__ == "__main__":

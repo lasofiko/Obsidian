@@ -47,7 +47,8 @@ def normalize_company(value: str) -> str:
 
 
 def company_name_key(value: str) -> str:
-    return " ".join(re.sub(r'[«»"„“”]', '', normalize_company(value)).split())
+    value = re.sub(r'[«»"„“”]', '', normalize_company(value))
+    return " ".join(re.sub(r"\s*[-–]\s*", "-", value).split())
 
 
 def region_key(value: str) -> str:
