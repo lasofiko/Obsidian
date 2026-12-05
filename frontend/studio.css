@@ -251,9 +251,10 @@ html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
 .landing-case, .landing-example {
     display: grid;
     box-sizing: border-box;
-    min-block-size: 100vh;
-    min-block-size: 100dvh;
-    align-content: center;
+    block-size: 100vh;
+    block-size: 100dvh;
+    overflow-y: auto;
+    align-content: safe center;
     padding-block: clamp(24px, 6vh, 80px);
     scroll-snap-align: start;
     scroll-snap-stop: always;
