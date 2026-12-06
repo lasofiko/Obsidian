@@ -22,7 +22,7 @@ test:
 	$(PYTHON) scripts/check-stack.py test
 lint:
 	$(PYTHON) scripts/check-static.py
-	$(PYTHON) -m unittest discover -s scripts -p 'test_live_stack.py'
+	$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
 config-check:
 	POSTGRES_PASSWORD=ci-config $(DC) --env-file .env.example --profile tools config --quiet
 	POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_demo $(DC) --env-file .env.example -f docker-compose.yml -f deploy/compose.demo.yml config --quiet

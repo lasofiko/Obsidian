@@ -41,6 +41,7 @@ def test_published_court_risk_shows_debtor_date_reason_and_original(isolated_db,
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
     page.session_state["studio_view_mode"] = "Компактный список"
+    page.query_params["selected"] = f"event:{card['event_id']}"
     page.run()
     assert not page.exception and not page.error
     assert page.session_state["studio_selected"] == f"event:{card['event_id']}"

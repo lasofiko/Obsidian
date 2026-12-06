@@ -527,17 +527,23 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
-    page.session_state["studio_view_mode"] = "Компактный список"
     page.run()
-    assert not page.exception
-    assert any("6163219921" in entry.value for entry in page.caption)
+    assert not page.exception and not page.error
+    assert any("ИНН 6163219921" in entry.value for entry in page.html)
     page.text_input(key="studio_filter_search").set_value("0000000000").run()
     assert any("Подходящих событий нет" in entry.value for entry in page.info)
     page.text_input(key="studio_filter_search").set_value("6163219921").run()
-    assert not page.exception
-    assert any("6163219921" in entry.value for entry in page.caption)
+    assert not page.exception and not page.error
+    assert any("ИНН 6163219921" in entry.value for entry in page.html)
     assert any("Победа в строительном тендере" in entry.value for entry in page.html)
-    assert page.button(key="studio_open_source").label == "Цитаты и источники"
+    event, = client.get("/api/selection", params={"search": "6163219921"}).json()
+    card_key = f"v5_event_event:{event['event_id']}"
+    page.query_params["selected"] = f"event:{event['event_id']}"
+    page.run()
+    assert not page.exception and any(entry.value == "6163219921" for entry in page.code)
+    page.button(key=f"{card_key}_open_source").click().run()
+    assert not page.exception
+    assert any(link.proto.url == event["sources"][0]["url"] for link in page.get("link_button"))
 
 
 def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monkeypatch):
