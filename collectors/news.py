@@ -34,6 +34,9 @@ class NewsSource:
     page_key: str
     body_classes: frozenset[str]
     paragraph_fallback: bool = False
+    article_pattern: str | None = None
+    listing_link_class: str | None = None
+    trailing_slash: bool = True
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -66,10 +69,10 @@ class NewsSource:
             if self.key in {"rbc", "ria"}:
                 return value if reference.article_url(value) else None
             return value if re.fullmatch(r"/[^/]+/(?:articles|news)/.+", url.path) else None
-        pattern = reference.SOURCES[self.reference_key][2]
+        pattern = self.article_pattern or reference.SOURCES[self.reference_key][2]
         if not re.fullmatch(pattern, url.path):
             return None
-        return self.origin + url.path.rstrip("/") + "/"
+        return self.origin + url.path.rstrip("/") + ("/" if self.trailing_slash else "")
 
     def document_id(self, url: str) -> str:
         identity = hashlib.sha256(url.encode()).hexdigest()
@@ -93,6 +96,55 @@ SOURCES = {
         NewsSource("vedomosti", "Ведомости", "https://www.vedomosti.ru", "/", "", frozenset()),
     )
 }
+SOURCES.update({
+    source.key: source for source in (
+        NewsSource("retail", "Retail.ru", "https://www.retail.ru",
+                   "/news/", "", frozenset(), article_pattern=r"/news/[^/]+-\d+/?$",
+                   listing_link_class="news-card__title"),
+        NewsSource("krdv", "КРДВ", "https://erdc.ru",
+                   "/news/", "PAGEN_1", frozenset(), article_pattern=r"/news/[^/]+/?$",
+                   listing_link_class="news-item__title"),
+        NewsSource("mosreg", "Мининвест Московской области", "https://mii.mosreg.ru",
+                   "/sobytiya/novosti-ministerstva", "", frozenset(),
+                   article_pattern=r"/sobytiya/novosti-ministerstva/[^/]+/?$", trailing_slash=False),
+        NewsSource("kommersant", "Коммерсантъ — Нижний Новгород", "https://www.kommersant.ru",
+                   "/regions/52", "", frozenset(), article_pattern=r"/doc/\d+/?$",
+                   listing_link_class="docs__item", trailing_slash=False),
+        NewsSource("abireg", "Абирег", "https://abireg.ru",
+                   "/news/", "", frozenset(), article_pattern=r"/newsitem/\d+(?:-[^/]+)?/?"),
+        NewsSource("kaluga", "Инвестпортал Калужской области", "https://www.investkaluga.com",
+                   "/media/news/", "", frozenset(), article_pattern=r"/media/news/[^/]+/?",
+                   listing_link_class="post"),
+        NewsSource("lipetsk", "ОЭЗ «Липецк»", "https://www.sezlipetsk.ru",
+                   "/news/", "page", frozenset(),
+                   article_pattern=r"/news/(?:[a-z-]+/)?[a-z0-9]+(?:-[a-z0-9]+){2,}/?",
+                   listing_link_class="news-item"),
+        NewsSource("realnoevremya", "Реальное время — бизнес", "https://realnoevremya.ru",
+                   "/business", "", frozenset(), article_pattern=r"/(?:news|articles)/\d+-[^/]+/?",
+                   trailing_slash=False),
+        NewsSource("bashinform", "Башинформ — экономика", "https://www.bashinform.ru",
+                   "/rubric/economy", "", frozenset(), trailing_slash=False,
+                   article_pattern=r"/news/economy/\d{4}-\d{2}-\d{2}/[^/]+-\d+/?"),
+        NewsSource("perm", "Business Class — Пермь", "https://www.business-class.su",
+                   "/news", "", frozenset(), trailing_slash=False, listing_link_class="material",
+                   article_pattern=r"/news/\d{4}/\d{2}/\d{2}/[^/]+/?"),
+        NewsSource("chelyabinsk", "Инвестпортал Челябинской области", "https://investregion174.ru",
+                   "/news/", "PAGEN_2", frozenset(), article_pattern=r"/news/n-\d+/?",
+                   listing_link_class="news-card"),
+        NewsSource("air_nso", "Корпорация развития Новосибирской области", "https://air-nso.ru",
+                   "/ru/news/", "page", frozenset(), trailing_slash=False,
+                   article_pattern=r"/ru/news/(?:news-\d+|\d{4})/?"),
+        NewsSource("ksonline", "Континент Сибирь", "https://ksonline.ru",
+                   "/", "", frozenset(), article_pattern=r"/\d{5,}/[^/]+/?"),
+        NewsSource("kuban", "Инвестпортал Краснодарского края", "https://new.investkuban.ru",
+                   "/articles/", "", frozenset(), article_pattern=r"/articles/news/[^/]+/?"),
+    )
+})
+DEFAULT_SOURCES = (
+    "corpmsp", "frp", "rbc", "ria", "vedomosti", "retail", "krdv", "kommersant",
+    "abireg", "kaluga", "lipetsk", "realnoevremya", "bashinform", "perm",
+    "chelyabinsk", "air_nso", "ksonline", "kuban",
+)
 
 
 def listing(page: Page, source: NewsSource, number: int) -> tuple[tuple[str, ...], bool]:
@@ -102,7 +154,7 @@ def listing(page: Page, source: NewsSource, number: int) -> tuple[tuple[str, ...
         href = node.attrs.get("href")
         if node.tag not in {"a", "link"} or not href:
             continue
-        if node.tag == "a":
+        if node.tag == "a" and (not source.listing_link_class or source.listing_link_class in node.classes()):
             article = source.article_url(href)
             if article:
                 articles[article] = None
@@ -111,7 +163,8 @@ def listing(page: Page, source: NewsSource, number: int) -> tuple[tuple[str, ...
             url = urlsplit(urljoin(source.page_url(number), href))
         except ValueError:
             continue
-        if (url.scheme == "https" and url.netloc in source.hosts and url.path.rstrip("/") == source.prefix.rstrip("/")
+        if (source.page_key and url.scheme == "https" and url.netloc in source.hosts
+                and url.path.rstrip("/") == source.prefix.rstrip("/")
                 and parse_qs(url.query).get(source.page_key) == [str(number + 1)]):
             has_next = True
     if not articles:
@@ -178,7 +231,7 @@ def discover(
         except AccessDenied:
             raise
         except OSError:
-            if number != 1 or frontier:
+            if number != 1 or frontier or source.article_pattern:
                 raise
             home = reference.SOURCES[source.reference_key][1]
             articles, has_next = listing(Page(fetch(home)), source, number)
@@ -195,7 +248,9 @@ def discover(
         discovered.update(dict.fromkeys(articles))
         if not has_next:
             break
-    if frontier:
+    if frontier and not source.page_key:
+        logger.warning("%s: предыдущая позиция вне окна ленты; сохраняем все ещё доступные ссылки", source.name)
+    elif frontier:
         raise OSError(f"{source.name}: предыдущая позиция не найдена в архиве, позиция сохранена")
     return tuple(reversed(discovered)), newest
 
@@ -211,7 +266,7 @@ def read_article(source: NewsSource, url: str, fetch: Fetch) -> RawNews:
             title, body = reference.parse_article(html, source.reference_key)
             text = title + "\n\n" + body
         except ValueError as exc:
-            if source.feed_only or "доступ" in str(exc):
+            if source.feed_only or source.article_pattern or "доступ" in str(exc):
                 raise
             text = article_text(page, source.body_classes, paragraph_fallback=source.paragraph_fallback)
     except ValueError as exc:
@@ -321,37 +376,74 @@ def poll_source(source, fetch, state, persist, seen, output, *, initial_pages: i
     return errors
 
 
+def sample_source(source, fetch, seen, output, *, limit, pages):
+    added = 0
+    try:
+        urls, _ = discover(source, fetch, initial_pages=pages)
+        for url in reversed(urls):
+            if source.document_id(url) in seen:
+                continue
+            try:
+                document = read_article(source, url, fetch)
+            except AccessDenied:
+                raise
+            except OSError as exc:
+                logger.warning("%s", exc)
+                continue
+            if document.document_id in seen:
+                continue
+            seen.add(document.document_id)
+            output.write(document.model_dump_json() + "\n")
+            output.flush()
+            added += 1
+            logger.info("%s [%s/%s] %s", source.name, added, limit, document.text.splitlines()[0])
+            if added == limit:
+                break
+    except OSError as exc:
+        logger.error("%s", exc)
+    logger.info("%s: собрано %s из %s", source.name, added, limit)
+    return int(added < limit)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", action="append", choices=SOURCES, help="по умолчанию все источники")
-    parser.add_argument("--output", type=Path, default=Path("data/processed/news.jsonl"))
+    parser.add_argument("--source", action="append", choices=SOURCES, help="по умолчанию основные источники")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--sample", type=int, help="разово сохранить до N статей с каждого источника")
     parser.add_argument("--initial-pages", type=int, default=1, help="число страниц при первом запуске")
     parser.add_argument("--max-pages", type=int, default=50, help="предел поиска предыдущей позиции")
     parser.add_argument("--interval", type=int, default=0, help="секунды между проходами, 0 — один проход")
     args = parser.parse_args(argv)
     if not 1 <= args.initial_pages <= args.max_pages or args.interval < 0:
         parser.error("нужно 1 <= initial-pages <= max-pages и interval >= 0")
+    if args.sample is not None and (args.sample < 1 or args.interval):
+        parser.error("--sample должен быть положительным и используется без --interval")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    output_path = args.output.resolve()
+    default_output = ".cache/news-sample/news.jsonl" if args.sample else "data/processed/news.jsonl"
+    output_path = (args.output or Path(default_output)).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     state_path = output_path.with_name(output_path.name + ".state.json")
     lock_path = output_path.with_name(output_path.name + ".lock")
     try:
         while True:
             with news_lock(lock_path):
-                state = read_state(state_path)
+                state = {} if args.sample else read_state(state_path)
                 with output_path.open("a+", encoding="utf-8") as output:
                     output.seek(0)
                     seen = {RawNews.model_validate_json(line).document_id for line in output}
                     errors = 0
-                    for key in dict.fromkeys(args.source or SOURCES):
+                    for key in dict.fromkeys(args.source or DEFAULT_SOURCES):
                         source = SOURCES[key]
                         with PublicFetcher(source.origin) as client:
-                            errors += poll_source(
-                                source, client.get, state, lambda: save_state(state_path, state), seen, output,
-                                initial_pages=args.initial_pages, max_pages=args.max_pages,
-                            )
+                            if args.sample:
+                                errors += sample_source(source, client.get, seen, output,
+                                                        limit=args.sample, pages=args.initial_pages)
+                            else:
+                                errors += poll_source(
+                                    source, client.get, state, lambda: save_state(state_path, state), seen, output,
+                                    initial_pages=args.initial_pages, max_pages=args.max_pages,
+                                )
             if not args.interval:
                 return int(bool(errors))
             time.sleep(args.interval)

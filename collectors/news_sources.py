@@ -51,6 +51,26 @@ LISTINGS.update(
 AGENT = "CompanyNewsTest/1.0"
 
 MIN_BODY = 200
+ARTICLE_SELECTORS = {
+    "retail": ".contain___content",
+    "krdv": ".detail-content",
+    "mosreg": ".news-detail__text, .news-item-content, .article__content, article",
+    "abireg": ".article-body",
+    "kaluga": ".media-content__news-detail, .news-detail__text, .article-content, .text",
+    "lipetsk": ".news-detail__wrap .text-content",
+    "realnoevremya": ".detailCont article",
+    "bashinform": "main [class*='font-serif'], article",
+    "perm": "#material .full-text",
+    "chelyabinsk": ".news-item__content",
+    "air_nso": ".news-item__description",
+    "ksonline": ".td-post-content",
+    "kuban": ".news-detail__article .article-content",
+}
+ARTICLE_TITLES = {
+    "air_nso": ".news-item__title",
+    "kaluga": ".media-content__news-detail h2, .news-detail__title, article h2",
+}
+SECTION_TITLES = {"новости", "новости и события", "медиа", "пресс-центр"}
 
 def clean(text):
     return " ".join(html_lib.unescape(text).split())
@@ -172,11 +192,13 @@ def parse_article(html, source=None):
             node.decompose()
     h1 = soup.find("h1")
     og = soup.find("meta", property="og:title")
-    title = (
-        clean(h1.get_text(" ", strip=True))
-        if h1
-        else clean(og.get("content", "")) if og else page_title
-    )
+    specific_title = soup.select_one(ARTICLE_TITLES[source]) if source in ARTICLE_TITLES else None
+    title = next((value for value in (
+        clean(specific_title.get_text(" ", strip=True)) if specific_title else "",
+        clean(h1.get_text(" ", strip=True)) if h1 else "",
+        clean(og.get("content", "")) if og else "",
+        page_title,
+    ) if value and (source != "kaluga" or value.casefold() not in SECTION_TITLES)), "")
     if not title:
         raise ValueError("Заголовок статьи не найден")
     if re.search(
@@ -225,12 +247,25 @@ def parse_article(html, source=None):
         if len(body) >= MIN_BODY:
             return title, body
 
+    if source == "kommersant":
+        blocks = soup.select(".article_text_wrapper .doc-content__text-block")
+        body = "\n\n".join(clean(node.get_text(" ", strip=True)) for node in blocks)
+        if not blocks:
+            body = max((paragraphs(node) for node in soup.select(".doc__body, .doc__body-text")),
+                       key=len, default="")
+        if len(body) >= MIN_BODY:
+            return title, body
+        raise ValueError("Основной текст региональной статьи не найден или слишком короткий")
+
     # Сначала узкие контейнеры основного текста; затем более общие.
     for selector in (
         '[itemprop="articleBody"]',
+        ARTICLE_SELECTORS.get(source),
         ".article-body, .article__body, .article-content, .article__content, .news-detail, .news-detail__text, .news-text, .news__text, .news-content, .news__content, .article__text, .article__text__overview, .article__text__body",
         "article",
     ):
+        if not selector:
+            continue
         bodies = [paragraphs(node) for node in soup.select(selector)]
         body = max(bodies, key=len, default="")
         if len(body) >= MIN_BODY:
