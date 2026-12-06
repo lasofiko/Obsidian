@@ -5,16 +5,11 @@
         <source media="(max-aspect-ratio: 1/1)" srcset="app/static/business-district-mobile{image_suffix}.webp">
         <img src="app/static/business-district{image_suffix}.webp" alt="" width="1942" height="809" fetchpriority="high">
       </picture>
-      <span class="district-roof-pane"></span>
-      <span class="district-office-pane"></span>
-      <span class="district-shopfront"></span>
-      <span class="district-workshop-light"></span>
-      <span class="district-threshold-light"></span>
-      <span class="district-counter">
-        <span class="district-clerk"></span>
-        <span class="district-customer"></span>
-        <span class="district-parcel"></span>
-      </span>
+      <div class="district-roof-colors">
+        <span class="district-roof-workshop-first"></span>
+        <span class="district-roof-workshop-second"></span>
+        <span class="district-roof-workshop-third"></span>
+      </div>
     </div>
   </div>
   <header class="landing-nav">
@@ -24,7 +19,7 @@
       <a href="#example" target="_self">Пример сигнала</a>
     </nav>
     <div class="landing-actions">
-      <a class="landing-theme" href="{theme_url}" target="_self" aria-label="{theme_label}" title="{theme_label}"><span class="theme-symbols"><svg class="theme-glyph theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg><svg class="theme-glyph theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 15.1A9 9 0 0 1 8.9 3.5 9 9 0 1 0 20.5 15.1Z"/></svg></span></a>
+      <a class="landing-theme" href="{theme_url}" target="_self" aria-label="{theme_label}" title="{theme_label}"></a>
       <a class="landing-entry" href="#case" target="_self">О проекте</a>
     </div>
   </header>
@@ -33,7 +28,6 @@
     <a class="studio-jump" href="{feed_url}" target="_self">Открыть ленту <span aria-hidden="true">↗</span></a>
   </div>
   <div class="landing-hero-foot">
-    <p class="landing-caption">FactScope анализирует открытые данные о компаниях МСП и их отраслях. В ленте банка — поводы для продаж и сигналы риска.</p>
     <a class="landing-sponsor" href="https://www.psbank.ru/" aria-label="Сайт ПСБ" target="_blank" rel="noopener noreferrer">
       <img src="app/static/psb-{theme}.svg" width="72" height="20" alt="ПСБ">
     </a>

@@ -93,6 +93,10 @@ def test_landing_opens_without_api(monkeypatch, theme, other_theme, image_suffix
         assert first_link["href"] == f"?page=recommendations&theme={theme}"
         assert markup.select_one(".landing-actions a[href='#case']").text == "О проекте"
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
+        assert markup.select_one(".landing-theme")["aria-label"] == (
+            "Включить светлую тему" if theme == "dark" else "Включить тёмную тему"
+        )
+        assert markup.select_one(".landing-caption, .district-counter") is None
         assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
             f"business-district-mobile{image_suffix}.webp")
         assert markup.select_one('.landing-sponsor img')["src"] == f"app/static/psb-{theme}.svg"
