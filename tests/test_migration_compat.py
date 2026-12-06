@@ -1,6 +1,8 @@
 import json
+import warnings
 from datetime import date
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +16,15 @@ from ml.entity_resolver import company_name_key
 from shared.contracts import Company
 from pydantic import ValidationError
 from test_backend import isolated_db
+
+
+def test_migration_graph_has_one_registry_revision():
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=r"Revision .* is present more than once")
+        assert scripts.get_current_head() is not None
+        assert Path(scripts.get_revision("0002").path).name == "0002_registry_inbox.py"
+        assert scripts.get_revision("0002_main_bridge").down_revision == "0002"
 
 
 @pytest.mark.parametrize("name, short_name, expected_name, expected_full, expected_short", [

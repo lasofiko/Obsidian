@@ -9,7 +9,7 @@ from backend.database.events import list_candidates
 from backend.models.recommendation import RecommendationFilters
 from backend.repositories import recommendations
 from backend.repositories.selection import select_events
-from ml.card_assistant import rephrase
+from ml.card_assistant import select_summary
 from shared.card_assistant import AssistantRequest, Explanation
 from shared.contracts import EvidenceItem
 
@@ -111,9 +111,9 @@ def explain_request(request, manager, focus, model_used):
     if not risks and focus == "risk" and any(trigger["type"] == "risk" for trigger in card.get("triggers", [])):
         risks = [card]
     answer = explain(card, request.question, focus=focus, score=score, risks=risks)
-    # At most one LLM call per request. Never rephrase risk explanations or restricted cards.
+    # Send card data only for an active, unrestricted recommendation.
     if (not model_used and focus in {"summary", "reason"} and not INN_IN_QUESTION.search(request.question)
             and not card.get("hold") and not card.get("has_risk") and not card.get("risk_review")
-            and card.get("eligible") is not False):
-        return rephrase(answer, focus, model=intent_model)
+            and card.get("eligible") is True):
+        return select_summary(answer, focus, model=intent_model)
     return answer

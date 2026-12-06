@@ -76,15 +76,29 @@ class AssistantLLMTests(unittest.TestCase):
         self.assertIn("Есть итоговый протокол.", result.answer)
         self.assertNotIn("Ложный факт", result.answer)
 
-    def test_rephrasing_never_replaces_verified_answer(self):
-        generated = "С победителем можно обсудить кредит на исполнение контракта."
-        with patch("ml.llm_adapter.urlopen", return_value=gateway_reply(json.dumps({"answer": generated}))) as gateway:
+    def test_model_selects_verbatim_excerpt_without_replacing_verified_answer(self):
+        expected = "Предмет для обсуждения · Кредит на исполнение контракта. Есть итоговый протокол."
+        with patch("ml.llm_adapter.urlopen", return_value=gateway_reply('{"sections":[2]}')) as gateway:
             result = self.answer("Почему предложен продукт?")
-        self.assertIn("Есть итоговый протокол.", result.answer)
-        self.assertEqual(result.model_dump().get("model_summary"), generated)
-        self.assertTrue(result.model_dump().get("model_used"))
+        self.assertEqual(result.answer, f"Подтверждённое событие\n\n{expected}")
+        self.assertEqual(result.model_summary, expected)
+        self.assertTrue(result.model_used)
         self.assertEqual(result.citations[0].quote, QUOTE)
         gateway.assert_called_once()
+
+    def test_model_cannot_add_a_credit_decision_or_use_unknown_sections(self):
+        for reply in ({"answer": "Банк одобрил кредит."}, {"sections": [999]},
+                      {"sections": [2, 2]}, {"sections": ["2"]}):
+            with self.subTest(reply=reply):
+                # Each response gets its own request budget.
+                with patch.object(assistant, "intent_model", IntentModel()), \
+                        patch("ml.llm_adapter.urlopen", return_value=gateway_reply(json.dumps(reply))):
+                    result = self.answer("Почему предложен продукт?")
+                self.assertIn("Предмет для обсуждения", result.answer)
+                self.assertNotIn("одобрил", result.answer)
+                self.assertIsNone(result.model_summary)
+                self.assertFalse(result.model_used)
+                self.assertEqual(result.citations[0].quote, QUOTE)
 
     def test_gateway_failure_keeps_deterministic_answer(self):
         with patch("ml.llm_adapter.urlopen", side_effect=OSError("timeout")) as gateway:
@@ -157,8 +171,8 @@ _message({"role": "assistant", "text": "Резервное объяснение"
         page = AppTest.from_string('''
 from frontend.factscope_ai import _message
 _message({"role": "assistant", "text": "Проверенное объяснение", "id": 1, "model_used": True,
-          "model_summary": "Черновик от модели"})
+          "model_summary": "Фрагмент проверенного ответа"})
 ''').run()
         self.assertFalse(page.exception)
-        self.assertEqual([item.value for item in page.text], ["Проверенное объяснение", "Черновик от модели"])
-        self.assertIn("Пояснение ИИ · сверяйте с проверенными данными", [item.value for item in page.caption])
+        self.assertEqual([item.value for item in page.text], ["Проверенное объяснение", "Фрагмент проверенного ответа"])
+        self.assertIn("Главное из проверенного ответа · выделено ИИ", [item.value for item in page.caption])

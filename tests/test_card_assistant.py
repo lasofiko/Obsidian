@@ -44,22 +44,21 @@ def test_reads_current_event_and_uses_original_source(monkeypatch):
     assert answer.json()["citations"] == [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]
 
 
-def test_model_explains_the_saved_event_and_preserves_citations(monkeypatch):
+def test_model_selects_part_of_saved_explanation_and_preserves_citations(monkeypatch):
     monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "1")
     monkeypatch.setattr(assistant, "intent_model", assistant_llm.IntentModel())
     monkeypatch.setattr(assistant.recommendations, "recommendation_detail", lambda *a, **k: project())
     monkeypatch.setattr(assistant_llm, "model_from_environment", lambda **kw:
                         ChatCompletionsAdapter("https://api.deepseek.com", "test", "deepseek-flash"))
-    answer_text = "Комиссия объявила победителя. С ним можно обсудить кредит на исполнение контракта."
+    answer_text = "Предмет для обсуждения · Кредит на исполнение контракта. Сохранено решение комиссии."
 
     def complete(adapter, prompt, context):
         assert adapter.timeout == 6 and adapter.disable_thinking
         data = json.loads(context)
         assert data["тема"] == "почему сработало правило"
-        assert "Кредит на исполнение контракта" in data["проверенный ответ"]
-        assert data["доказательства"] == [QUOTE]
-        assert "личная пометка" not in context and SOURCE not in context
-        return json.dumps({"answer": answer_text})
+        assert data["фрагменты"]["2"] == answer_text
+        assert "личная пометка" not in context and SOURCE not in context and QUOTE not in context
+        return '{"sections":[2]}'
 
     monkeypatch.setattr(ChatCompletionsAdapter, "complete_json", complete)
     response = post("recommendation", "Почему сработал сигнал? личная пометка", reference=REFERENCE)
@@ -71,7 +70,7 @@ def test_model_explains_the_saved_event_and_preserves_citations(monkeypatch):
     assert body["citations"] == [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]
 
 
-@pytest.mark.parametrize("model_output", [None, "{}", '{"answer":"Выдан кредит на 800000 рублей"}'])
+@pytest.mark.parametrize("model_output", [None, "{}", '{"answer":"Банк одобрил кредит."}'])
 def test_bad_model_answer_returns_the_saved_explanation(monkeypatch, model_output):
     monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "1")
     monkeypatch.setattr(assistant, "intent_model", assistant_llm.IntentModel())

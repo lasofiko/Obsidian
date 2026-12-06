@@ -67,7 +67,7 @@ def _message(message):
                        "Ответ по данным FactScope")
         st.text(message["text"])
         if message.get("model_summary"):
-            st.caption("Пояснение ИИ · сверяйте с проверенными данными")
+            st.caption("Главное из проверенного ответа · выделено ИИ")
             st.text(message["model_summary"])
         for index, item in enumerate(message.get("citations", [])):
             st.text(item["quote"])
