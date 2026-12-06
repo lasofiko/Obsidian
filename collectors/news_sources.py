@@ -51,6 +51,13 @@ LISTINGS.update(
 AGENT = "CompanyNewsTest/1.0"
 
 MIN_BODY = 200
+ARTICLE_SELECTORS = {
+    "forbes": ".article__body, .article__content, [class*='article-body'], article",
+    "retail": ".contain___content",
+    "krdv": ".detail-content",
+    "mosreg": ".news-detail__text, .news-item-content, .article__content, article",
+    "ozon": ".article__body, .article__content, [class*='article-content'], article",
+}
 
 def clean(text):
     return " ".join(html_lib.unescape(text).split())
@@ -225,12 +232,25 @@ def parse_article(html, source=None):
         if len(body) >= MIN_BODY:
             return title, body
 
+    if source == "kommersant":
+        blocks = soup.select(".article_text_wrapper .doc-content__text-block")
+        body = "\n\n".join(clean(node.get_text(" ", strip=True)) for node in blocks)
+        if not blocks:
+            body = max((paragraphs(node) for node in soup.select(".doc__body, .doc__body-text")),
+                       key=len, default="")
+        if len(body) >= MIN_BODY:
+            return title, body
+        raise ValueError("Основной текст региональной статьи не найден или слишком короткий")
+
     # Сначала узкие контейнеры основного текста; затем более общие.
     for selector in (
         '[itemprop="articleBody"]',
+        ARTICLE_SELECTORS.get(source),
         ".article-body, .article__body, .article-content, .article__content, .news-detail, .news-detail__text, .news-text, .news__text, .news-content, .news__content, .article__text, .article__text__overview, .article__text__body",
         "article",
     ):
+        if not selector:
+            continue
         bodies = [paragraphs(node) for node in soup.select(selector)]
         body = max(bodies, key=len, default="")
         if len(body) >= MIN_BODY:

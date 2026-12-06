@@ -1,10 +1,16 @@
 import json
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.models.contracts import RawDocument
-from collectors.news import SOURCES, Checkpoint, collect_documents, discover, poll_source, read_article, read_state, save_state
+from collectors.news import (
+    DEFAULT_SOURCES, SOURCES, Checkpoint, collect_documents, discover, poll_source, read_article, read_state,
+    sample_source, save_state,
+)
+from collectors.public_http import AccessDenied, PublicFetcher
 
 MSP = SOURCES["corpmsp"]
 FRP = SOURCES["frp"]
@@ -117,3 +123,75 @@ class CollectorTest(unittest.TestCase):
         found, frontier = discover(source, fetch, ("https://ria.ru/20261203/old-1234567890.html",))
         self.assertEqual(found, (url,))
         self.assertEqual(frontier, (url,))
+
+    def test_new_source_routes_and_extraction(self):
+        examples = {
+            "forbes": ("/franchises/565970-novost", "article__body"),
+            "retail": ("/news/novyy-magazin-285147/", "contain___content"),
+            "krdv": ("/news/otkrytie-zavoda/", "detail-content"),
+            "mosreg": ("/sobytiya/novosti-ministerstva/otkrytie-zavoda", "news-item-content"),
+            "kommersant": ("/doc/6533205", "doc__body"),
+            "ozon": ("/media/interviews/istoriya-prodavtsa/", "article__body"),
+        }
+        for key, (path, body_class) in examples.items():
+            with self.subTest(source=key):
+                source = SOURCES[key]
+                url = source.origin + path
+                link_class = source.listing_link_class or ""
+                landing = (f'<a class="{link_class}" href="{path}?utm=x">Новость</a>'
+                           f'<a class="{link_class}" href="https://elsewhere.test{path}">Чужая новость</a>'
+                           f'<a href="{source.prefix}">Рубрика</a>')
+                body = f'<h1>Новая площадка</h1><div class="{body_class}"><p>{BODY} {BODY}</p></div>'
+                if key == "kommersant":
+                    body = ('<h1>Новая площадка</h1><div class="article_text_wrapper">'
+                            f'<div class="doc-content__text-block">{BODY} {BODY}</div></div>')
+                    landing += '<a class="k-link-stretched" href="/doc/9999999">Другая лента</a>'
+                pages = {source.page_url(1): landing, url: body}
+                document, = collect_documents(source, fetch=pages.__getitem__)
+                self.assertEqual(str(document.source.url), url)
+                self.assertEqual(document.text, f"Новая площадка\n\n{BODY} {BODY}")
+                self.assertEqual(key in DEFAULT_SOURCES, key in {"retail", "krdv", "kommersant"})
+
+    def test_sample_counts_only_saved_articles_and_stops_on_access_denied(self):
+        source = SOURCES["retail"]
+        links = "".join(f'<a class="news-card__title" href="/news/novost-{i}/">Статья {i}</a>'
+                        for i in range(1, 10))
+        page = f'<h1>Новая площадка</h1><div class="contain___content"><p>{BODY} {BODY}</p></div>'
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if url == source.page_url(1):
+                return links
+            if url.endswith("-1/"):
+                return "<h1>Укороченный анонс</h1>"
+            return page
+
+        output = StringIO()
+        self.assertEqual(sample_source(source, fetch, set(), output, limit=5, pages=1), 0)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual([row["source"]["url"].split("-")[-1] for row in rows], ["2/", "3/", "4/", "5/", "6/"])
+        self.assertTrue(all(row["status"] == "new" for row in rows))
+        self.assertEqual(len(calls), 7)
+
+        def blocked(url):
+            if url.endswith("-4/"):
+                raise AccessDenied("HTTP 403")
+            return fetch(url)
+
+        output = StringIO()
+        self.assertEqual(sample_source(source, blocked, set(), output, limit=5, pages=1), 1)
+        self.assertEqual(len(output.getvalue().splitlines()), 2)
+
+    def test_robots_query_rule_does_not_forbid_clean_article_paths(self):
+        base = "https://example.test"
+        with PublicFetcher(base) as client:
+            rules = "User-agent: *\nDisallow: /?\nDisallow: /private\n"
+            with patch.object(client, "_request", return_value=(200, None, rules)) as request:
+                client._check_robots(base + "/regions/52")
+                with self.assertRaisesRegex(OSError, "запрещено robots"):
+                    client._check_robots(base + "/?page=2")
+                with self.assertRaisesRegex(OSError, "запрещено robots"):
+                    client._check_robots(base + "/private")
+                request.assert_called_once_with(base + "/robots.txt")
