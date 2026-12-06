@@ -120,20 +120,20 @@ def _show_program(program):
 
 
 def show_sector_radar():
-    with st.container(key="studio_page_head"):
-        heading, actions = st.columns([2, 1], vertical_alignment="center")
-        with heading:
-            st.title("Отраслевой радар")
-            st.caption("Программы поддержки, условия участия и предварительные подборки компаний.")
-        with actions:
-            st.button("Обновить данные", key="studio_refresh")
     try:
         programs = load_sector_programs()
     except DataUnavailable as exc:
         st.error(str(exc))
         return
     if not programs:
-        st.info("Проверенных отраслевых программ пока нет.")
+        with st.container(border=True, key="sector_empty"):
+            st.markdown(":material/apartment:")
+            st.subheader("Нет загруженных программ")
+            st.info("Проверенных отраслевых программ пока нет.")
+            if st.button("Перейти к рекомендациям", type="primary"):
+                st.query_params["page"] = "recommendations"
+                st.query_params.pop("program", None)
+                st.rerun()
         return
 
     ordered = sorted(programs, key=lambda program: (program.stage != "open", program.opens_at, program.title))
