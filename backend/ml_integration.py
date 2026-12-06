@@ -3,7 +3,8 @@ import os
 import re
 from functools import partial
 
-from backend.database.events import active_cancellation_target
+from backend.database.events import active_cancellation_targets
+from backend.models.contracts import Candidate
 from backend.repositories.ml_registry import PostgresRegistry
 from ml.classifier import EVENT_TYPE, ClassificationError, classify_protocol
 from ml.extractor import extract_candidate
@@ -61,16 +62,25 @@ def _original_protocol(document, kind):
     return protocol
 
 
-def _cancellation_target(document):
+def _extract_active_cancellation(document):
     protocol = _original_protocol(document, "cancellation")
     if protocol is None:
         return None
     purchase_number = protocol["purchase_number"]
-    previous = active_cancellation_target(purchase_number, document.published_at)
-    if previous:
-        lot, protocol_number, revision = previous
-        return CancellationTarget(purchase_number, lot, protocol_number, revision, revision + 1)
-    return None
+    targets = active_cancellation_targets(purchase_number, document.published_at)
+    match = None
+    for lot, protocol_number, revision in targets:
+        target = CancellationTarget(purchase_number, lot, protocol_number, revision, revision + 1)
+        candidate = extract_candidate(document, cancellation_target=target)
+        if len(targets) == 1:
+            return candidate
+        if candidate.status != "cancelled":
+            continue
+        # Equivalent copies of the final protocol produce the same cancellation.
+        if match is not None and candidate != match:
+            return Candidate(status="unverified", reason="Отмена относится к нескольким опубликованным решениям")
+        match = candidate
+    return match
 
 
 def cancellation_target_for_final(document, candidate):
@@ -99,8 +109,10 @@ def extract_cancellation_for_final(document, target):
 
 
 def extract_registered(document, *, classify=_classify):
-    return extract_candidate(document, registry=PostgresRegistry(), classify=classify,
-                             cancellation_target=_cancellation_target(document))
+    cancellation = _extract_active_cancellation(document)
+    if cancellation is not None:
+        return cancellation
+    return extract_candidate(document, registry=PostgresRegistry(), classify=classify)
 
 
 def registered_extractor_for_pass():

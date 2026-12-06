@@ -62,7 +62,7 @@ def list_notifications(after):
                 for i, e, r, k, p in rows]
 
 
-def active_cancellation_target(purchase_number, published_at):
+def active_cancellation_targets(purchase_number, published_at):
     with engine.connect() as conn:
         rows = conn.exec_driver_sql(
             """SELECT DISTINCT ce.event_key, r.payload#>>'{metadata,protocol,protocol_number}', es.revision
@@ -78,14 +78,11 @@ def active_cancellation_target(purchase_number, published_at):
                  AND r.payload#>>'{metadata,protocol,kind}'='final'
                  AND r.payload#>>'{metadata,protocol,representation}' IN ('pdf', 'docx')
                  AND NULLIF(r.payload#>>'{metadata,protocol,protocol_number}', '') IS NOT NULL
-                 AND (r.payload->>'published_at')::timestamptz < %s
-               LIMIT 2""",
+                 AND (r.payload->>'published_at')::timestamptz < %s""",
             (f"eis:{purchase_number}:", purchase_number, published_at),
         ).fetchall()
-    if len(rows) == 1:
-        event_key, protocol_number, revision = rows[0]
-        return event_key.split(":", 2)[2], protocol_number, revision
-    return None
+    return [(event_key.split(":", 2)[2], protocol_number, revision)
+            for event_key, protocol_number, revision in rows]
 
 
 def _current_publication_proof(conn, event_id, source):
@@ -261,7 +258,7 @@ def _stored_court_key(conn, event_key):
     return existing or canonical
 
 
-def _save_locked_result(conn, document, candidate, event, raw_record_id, detail):
+def _save_locked_result(conn, document, candidate, event, raw_record_id, detail, *, mark_processed=True):
     stored_document = Jsonb(document.model_dump(mode="json"))
     outcome = "unverified"
     moderation = None
@@ -309,5 +306,6 @@ def _save_locked_result(conn, document, candidate, event, raw_record_id, detail)
                 "INSERT INTO event_sources SELECT event_id,%s,%s FROM events WHERE event_id=%s "
                 "AND payload->>'inn'=%s AND payload->>'event_type'=%s ON CONFLICT DO NOTHING",
                 (raw_record_id, candidate.evidence, event.event_id, event.inn, event.event_type))
-        conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_record_id,))
+        if mark_processed:
+            conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_record_id,))
     return int(outcome == "published")

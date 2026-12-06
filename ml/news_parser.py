@@ -43,6 +43,12 @@ EventType = Literal[
 Stage = Literal["planned", "announced", "in_progress", "completed", "cancelled"]
 FUTURE = re.compile(r"\b(?:планиру\w*|намерен\w*|построит\w*|запустит\w*|увеличит\w*|расширит\w*|будет\s+открыт\w*)\b")
 OPENED = re.compile(r"\b(?:открыл\w*|запустил\w*|открыт[аоы]?|запущен[аоы]?|введ[её]н[аоы]?|начал\w*|расширил\w*|увеличил\w*)\b")
+NEGATED_PRODUCTION_ACTION = re.compile(
+    r"\b(?:не\s+(?:(?:был[оаи]?|успел\w*|смог\w*|начал\w*|планиру\w*)\s+)?|отказ\w*\s+от\s+)"
+    r"(?:откр\w*|запус\w*|ввод\w*|вве\w*|нача\w*|расшир\w*|увелич\w*|модерниз\w*|"
+    r"закуп\w*|приобр\w*|автоматиз\w*|попол\w*|строи\w*|постро\w*|переш\w*|переход\w*|заверш\w*)\b"
+    r"|\bне\s+(?:был[оаи]?\s+)?(?:провод\w*|прове(?:л\w*|ден\w*))\s+модернизац\w*\b"
+)
 
 
 class NewsEvent(BaseModel):
@@ -198,6 +204,8 @@ def _validate_evidence(document: RawDocument, event: NewsEvent) -> None:
         raise ValueError("цитата не подтверждает дату события")
     if event.event_type in {"business_opening", "production_launch", "production_expansion"}:
         quote = normalize_text(event.evidence)
+        if event.stage in {"completed", "in_progress"} and NEGATED_PRODUCTION_ACTION.search(quote):
+            raise ValueError("цитата содержит отрицание действия")
         if event.stage == "completed" and FUTURE.search(quote) and not OPENED.search(quote):
             raise ValueError("цитата описывает будущий запуск, а не состоявшееся событие")
 

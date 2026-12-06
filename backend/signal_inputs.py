@@ -92,6 +92,15 @@ HOSTS = {
     "supplier_registry": {"zakupki.gov.ru"},
     "procurement_activity": {"zakupki.gov.ru"},
 }
+BANKRUPTCY_APPLICATION = r"заявлени[ея]\s+о\s+банкротстве(?:\s+(?:компании|должника))?"
+BANKRUPTCY_FILED = re.compile(
+    rf"\b(?:подан[оаы]?|подал[аи]?)\s+(?:в\s+суд\s+)?{BANKRUPTCY_APPLICATION}\b"
+    rf"|\b{BANKRUPTCY_APPLICATION}\s+(?:уже\s+)?подан[оаы]?\b"
+)
+BANKRUPTCY_FILING_UNCERTAIN = re.compile(
+    rf"\b(?:не\s+(?:(?:был[оаи]?|будет|успел\w*|смог\w*)\s+)?пода\w*|если|в\s+случае"
+    rf"|отозва\w*|отзыв\w*\s+{BANKRUPTCY_APPLICATION}|возвращен\w*|отказано\s+в\s+принятии)\b"
+)
 METRIC_LABELS = {"revenue": "Выручка", "profit": "Чистая прибыль",
                  "receivables": "Дебиторская задолженность", "inventory": "Запасы",
                  "raw_material_cost": "Затраты на сырьё"}
@@ -177,6 +186,11 @@ def extract_signal(record, registry=None, catalog=None, today=None):
             raise ValueError("Официальная запись не подтверждает роль компании")
         if not 0 <= (today - signal.event_date).days <= catalog.max_evidence_age_days:
             raise ValueError("Официальные сведения вне периода актуальности")
+        if signal.kind == "bankruptcy_filing" and (
+            not BANKRUPTCY_FILED.search(normalized) or BANKRUPTCY_FILING_UNCERTAIN.search(normalized)
+        ):
+            return Candidate(status="unverified", event_type=signal.kind, inn=signal.inn, company_name=signal.company_name,
+                             reason="Цитата не подтверждает подачу действующего заявления о банкротстве")
         attrs = {"channel": "official_export"}
         if signal.kind == "financial_statement":
             attrs.update(financial_features(signal, catalog.financial_thresholds))

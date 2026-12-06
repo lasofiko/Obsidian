@@ -20,8 +20,6 @@
 !shared/**
 !tests/
 !tests/**
-!.streamlit/
-!.streamlit/config.toml
 !data/
 !data/evaluation/
 !data/evaluation/development.json

@@ -31,6 +31,8 @@ x-pipeline: &pipeline
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
     TENDER_SOURCE: ${TENDER_SOURCE:-manifest}
+    EIS_STUB_RECORDS_FILE: ${EIS_STUB_RECORDS_FILE:-}
+    TENDER_MAGADAN_ENABLED: ${TENDER_MAGADAN_ENABLED:-0}
     SECTOR_RADAR_ENABLED: ${SECTOR_RADAR_ENABLED:-1}
     TENDER_LOCAL_ONLY: ${TENDER_LOCAL_ONLY:-0}
     TENDER_PROTOCOLS_FILE: ${TENDER_PROTOCOLS_FILE:-}
@@ -163,7 +165,21 @@ services:
         target: /app/import
   frontend:
     <<: *app
-    command: streamlit run frontend/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true --browser.gatherUsageStats false
+    command:
+      - streamlit
+      - run
+      - frontend/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --server.enableStaticServing=true
+      - --browser.gatherUsageStats=false
+      - --theme.base=light
+      - "--theme.primaryColor=#000F3C"
+      - "--theme.backgroundColor=#FFFFFF"
+      - "--theme.secondaryBackgroundColor=#FFFFFF"
+      - "--theme.textColor=#20243B"
+      - "--theme.font=sans serif"
     environment:
       API_URL: ${API_URL:-http://api:8000}
       FACTSCOPE_FRONTEND_MODE: ${FACTSCOPE_FRONTEND_MODE:-${OBSIDIAN_FRONTEND_MODE:-api}}

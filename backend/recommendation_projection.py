@@ -2,9 +2,10 @@
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
+import logging
 from urllib.parse import urlsplit
 
-from pydantic import HttpUrl, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 from psycopg.types.json import Jsonb
 from sqlalchemy import text
 
@@ -25,6 +26,25 @@ CONFIGURED_CHECKS = {
     "store_opening": "Уточнить адрес, дату открытия, наличие розничных продаж и способ приёма платежей.",
     "secured_tender_win": "Сверить сумму, срок, допустимость гарантии и факт предоставления обеспечения.",
 }
+logger = logging.getLogger(__name__)
+
+
+class FinancialPeriod(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    unit: str
+    year: int
+
+
+class ProjectionAttributes(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+
+    security_status: str | None = None
+    contract_status: str | None = None
+    stage: str | None = None
+    company_role: str | None = None
+    changes_pct: dict[str, int | float] = Field(default_factory=dict)
+    financial_periods: list[FinancialPeriod] = Field(default_factory=list)
 
 
 def parsed_date(value):
@@ -99,6 +119,7 @@ def proof_for(event, source):
 def project_event(row, sources, policy, catalog):
     event = row["payload"]
     attrs = event.get("attributes") or {}
+    fields = ProjectionAttributes.model_validate(attrs)
     unique_documents = {}
     for item in sources:
         if proof := proof_for(event, item):
@@ -141,7 +162,7 @@ def project_event(row, sources, policy, catalog):
     end_date = parsed_date(attrs.get("contract_end_on")) or parsed_date(attrs.get("project_end_on"))
     deadline = parsed_date(attrs.get("security_due_on"))
     application_deadline = parsed_date(attrs.get("application_deadline"))
-    security_closed = attrs.get("security_status") in {"provided", "accepted", "released", "closed"}
+    security_closed = fields.security_status in {"provided", "accepted", "released", "closed"}
     rule_windows = {}
     if event_date:
         for rule_id in rule_ids:
@@ -154,24 +175,24 @@ def project_event(row, sources, policy, catalog):
                                         conditions_end or date.max, application_deadline or date.max).isoformat()
     expires = max((date.fromisoformat(value) for value in rule_windows.values()), default=None)
     lifetime = max(1, (expires - event_date).days) if expires and event_date else default_days
-    contract_closed = event["event_type"] in TENDER_TYPES and attrs.get("contract_status") in CLOSED_CONTRACT
-    bad_stage = attrs.get("stage") in {"cancelled", "planned", "abandoned", "rejected"}
+    contract_closed = event["event_type"] in TENDER_TYPES and fields.contract_status in CLOSED_CONTRACT
+    bad_stage = fields.stage in {"cancelled", "planned", "abandoned", "rejected"}
     needs_review = (not documents or not event_date or len(set(dates)) > 1 or
                     event.get("identification") != "matched" or
-                    not attrs.get("company_role") in (None, "main_company", "supplier", "winner", "contractor") or
+                    fields.company_role not in (None, "main_company", "supplier", "winner", "contractor") or
                     contract_closed or bad_stage)
     hosts = {urlsplit(item["url"]).hostname for item in documents}
     fragment_sets = {frozenset(" ".join(f["quote"].split()).casefold() for f in doc["fragments"]) for doc in documents}
     structured = any(item["structured"] or any("start" in f for f in item["fragments"]) for item in documents)
     confidence = 80 + 10 * structured + 10 * (len(hosts) > 1 and len(fragment_sets) > 1) if documents else None
     amount = numeric(attrs.get("contract_amount_rub"))
-    growth = attrs.get("changes_pct", {}).get("revenue")
-    periods = attrs.get("financial_periods", [])
+    growth = fields.changes_pct.get("revenue")
+    periods = fields.financial_periods
     financial = attrs.get("channel") == "official_export" and len(periods) == 2 and (
-        periods[0]["unit"] == periods[1]["unit"] and periods[0]["year"] + 1 == periods[1]["year"]
+        periods[0].unit == periods[1].unit and periods[0].year + 1 == periods[1].year
     )
     potential = (int(min(100, max(0, 50 + growth))) if documents and financial
-                 and type(growth) in (float, int) else None)
+                 and growth is not None else None)
     source_names = sorted({s["name"] for s in event.get("sources", []) if s.get("name")} |
                           {f["source_name"] for f in documents if f.get("source_name")})
     product_ids = sorted({key for trigger in commercial for entry in [trigger, *trigger.get("additional", [])]
@@ -250,10 +271,25 @@ def refresh_recommendations(batch_size=250):
             ORDER BY ce.revision DESC, r.id
         """, (ids,)).mappings():
             proofs[proof["event_id"]].append(proof)
-        active = {row["event_id"] for row in rows}
-        if deleted := list(set(ids) - active):
-            conn.exec_driver_sql("DELETE FROM recommendation_events WHERE event_id = ANY(%s)", (deleted,))
-        if rows:
+        generations = {row["event_id"]: row["generation"] for row in queue}
+        removed = set(ids) - {row["event_id"] for row in rows}
+        projections, failures = [], []
+        for row in rows:
+            event_id = row["event_id"]
+            try:
+                projections.append(project_event(row, proofs[event_id], policy, catalog))
+            except ValidationError as exc:
+                # The event publication is retained. Remove its old projection and
+                # let source or policy changes enqueue a fresh attempt.
+                failure = exc.errors(include_input=False, include_context=False)[0]
+                field = str(failure["loc"][0]) if failure["loc"] else "event"
+                reason = f"{field}: {failure['type']}"
+                logger.warning("Recommendation projection rejected for %s (%s)", event_id, reason)
+                failures.append((event_id, generations[event_id], reason))
+                removed.add(event_id)
+        if removed:
+            conn.exec_driver_sql("DELETE FROM recommendation_events WHERE event_id = ANY(%s)", (list(removed),))
+        if projections:
             conn.execute(text("""
                 INSERT INTO recommendation_events (event_id, inn, event_date, detected_at, valid_until, deadline,
                     amount, freshness_days, product_score, significance, confidence, potential, needs_review, summary, evidence)
@@ -267,7 +303,17 @@ def refresh_recommendations(batch_size=250):
                     significance=EXCLUDED.significance,
                     confidence=EXCLUDED.confidence, potential=EXCLUDED.potential, needs_review=EXCLUDED.needs_review,
                     summary=EXCLUDED.summary, evidence=EXCLUDED.evidence
-            """), [project_event(row, proofs[row["event_id"]], policy, catalog) for row in rows])
+            """), projections)
+        if failures:
+            conn.exec_driver_sql("""
+                INSERT INTO recommendation_projection_errors(event_id, generation, reason) VALUES (%s, %s, %s)
+                ON CONFLICT(event_id) DO UPDATE SET
+                    generation=EXCLUDED.generation, reason=EXCLUDED.reason, failed_at=now()
+            """, failures)
+        recovered_or_deleted = set(ids) - {event_id for event_id, _, _ in failures}
+        if recovered_or_deleted:
+            conn.exec_driver_sql("DELETE FROM recommendation_projection_errors WHERE event_id = ANY(%s)",
+                                 (list(recovered_or_deleted),))
         # Delete only the generation we processed; an update during projection remains queued.
         conn.execute(text("DELETE FROM recommendation_dirty WHERE event_id=:event_id AND generation=:generation"),
                      [dict(row) for row in queue])

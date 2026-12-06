@@ -107,6 +107,11 @@ UNQUOTED_WINNER = re.compile(
     r"(?:\s+(?!(?:в|по|на|с|за|и|инн|кпп|призна\w*|выиграл\w*)\b)\w[\w-]*)*"
 )
 WINNER_INN = re.compile(r"\s*[,(:–—-]?\s*" + INN_LABEL + INN_NUMBER, re.I)
+WINNER_INN_WITH_REGISTERED_NAME = re.compile(
+    r'\s*\(\s*(?:ооо|пао|оао|зао|ао)\s*[«"][^»"]+[»"]\s*,\s*' + INN_LABEL + INN_NUMBER,
+    re.I,
+)
+PARTICIPANT_INN = re.compile(r"\s*[,|():–—-]*\s*" + INN_LABEL + INN_NUMBER, re.I)
 SCORED_PROPOSAL = re.compile(
     r"/\s*наилучшим\s+предложение\s+участника\s+запроса\s+предложений\b"
     r"(?:[^;.!?]|\.(?!\s)){0,950}?,"
@@ -377,7 +382,10 @@ def _winner_references(
                     winner = mention
             if not winner:
                 continue
-            inn = WINNER_INN.match(subject, winner.end())
+            inn = (
+                WINNER_INN.match(subject, winner.end())
+                or WINNER_INN_WITH_REGISTERED_NAME.match(subject, winner.end())
+            )
             names.add((_mentioned_company_key(winner), inn["inn"] if inn else None))
             following = subject[inn.end() if inn else winner.end():]
         if conjunction := re.match(r"[\s,)]*и\s+", following):
@@ -423,8 +431,7 @@ def _linked_bid(text: str, facts: TenderFacts) -> str | None:
     return bid
 
 
-def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str, linked_bid: str | None) -> bool:
-    expected = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
+def _fragments_for_lot(text: str, facts: TenderFacts, lot: str) -> Iterator[str]:
     purchases, lots = {facts.purchase_number}, {lot}
     for fragment in DECISION_BREAK.split(text):
         decision = normalize_lot(fragment)
@@ -433,14 +440,47 @@ def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str, linked_bid:
             purchases, lots = purchase_refs, set()
         if lot_refs := _lot_references(decision):
             lots = lot_refs
-        if purchases != {facts.purchase_number} or lots != {lot} or OTHER_LOTS.search(decision):
-            continue
+        if purchases == {facts.purchase_number} and lots == {lot} and not OTHER_LOTS.search(decision):
+            yield fragment
+
+
+def _has_conflicting_winner(text: str, facts: TenderFacts, lot: str, linked_bid: str | None) -> bool:
+    expected = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
+    for fragment in _fragments_for_lot(text, facts, lot):
+        decision = normalize_lot(fragment)
         if NEGATED.search(decision) or CONDITIONAL_CANCELLATION.search(decision):
             continue
         names, bids = _winner_references(decision)
         if bids - {linked_bid} or any(
             name not in expected or (facts.inn and inn and inn != facts.inn) for name, inn in names
         ):
+            return True
+    return False
+
+
+def _has_same_name_participants(text: str, facts: TenderFacts, lot: str) -> bool:
+    names = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
+    name = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(names)))})(?!\w)")
+    # Include the INN from the validated identity quote so a second document row
+    # can disprove an otherwise plausible match.
+    inns = {facts.inn} if facts.inn else set()
+    for fragment in _fragments_for_lot(text, facts, lot):
+        for match in RAD_COMPANY_AND_INN.finditer(fragment):
+            if company_name_key(match["name"]) in names:
+                inns.add(match["inn"])
+        # A PDF can omit the space between the legal form and the opening quote.
+        normalized = company_name_key(QUOTED_COMPANY.sub(r"\1 \2", normalize_company(fragment)))
+        for mention in name.finditer(normalized):
+            suffix = normalized[mention.end():]
+            if (address := POSTAL_ADDRESS.match(suffix)) and not UNRELATED_ADDRESS.search(address[0]):
+                suffix = suffix[address.end():]
+            if direct_inn := PARTICIPANT_INN.match(suffix):
+                inns.add(direct_inn["inn"])
+            while field := COMPANY_FIELDS.match(suffix):
+                if field["inn"]:
+                    inns.add(field["inn"])
+                suffix = suffix[field.end():]
+        if len(inns) > 1:
             return True
     return False
 
@@ -593,4 +633,17 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
     if len(prior_versions) > 1 or facts.revision not in (None, revision):
         return ProtocolValidation(error="Ревизия не подтверждена однозначно в исходном документе")
 
-    return ProtocolValidation(revision=revision, error=validate_identity(text, facts))
+    if error := validate_identity(text, facts):
+        return ProtocolValidation(revision=revision, error=error)
+    decision_names, decision_bids = _winner_references(context, company_name=facts.company_name)
+    expected_names = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
+    decision_inns = {inn for name, inn in decision_names if name in expected_names and inn}
+    if decision_inns and decision_inns != {facts.inn}:
+        return ProtocolValidation(error="ИНН из решения не совпадает с подтверждёнными реквизитами победителя")
+    if _has_same_name_participants(text, facts, lot):
+        confirmed_bid = linked_bid and decision_bids == {linked_bid}
+        if not (decision_inns or confirmed_bid):
+            return ProtocolValidation(
+                error="В лоте найдены одноимённые участники с разными ИНН. Нужен ИНН или номер заявки победителя в решении."
+            )
+    return ProtocolValidation(revision=revision)
