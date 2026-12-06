@@ -3,7 +3,6 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from backend import processing
 from backend.database import events
 from backend.main import app
 from backend.models.contracts import Candidate
@@ -12,6 +11,7 @@ from backend.processing import legacy_document, process_queue
 from backend.repositories.registry import import_companies
 from shared.contracts import Company, RawRecord
 from test_backend import isolated_db
+from legacy_court_fixture import seed_court_0011
 
 
 INN = "7700000009"
@@ -40,14 +40,10 @@ def _import_debtors():
 
 @pytest.mark.parametrize("isolated_db", ["0011"], indirect=True)
 @pytest.mark.parametrize("has_publication", [False, True])
-def test_legacy_court_key_survives_upgrade_and_new_source(isolated_db, monkeypatch, has_publication):
+def test_legacy_court_key_survives_upgrade_and_new_source(isolated_db, has_publication):
     _import_debtors()
     original, confirmation = _record("first"), _record("confirmed")
-    with monkeypatch.context() as prior:
-        prior.setattr(events, "_stored_court_key", lambda _conn, event_key: event_key)
-        if not has_publication:
-            prior.setattr(processing, "load_rules", lambda: [])
-        assert process_queue(lambda: [original], lambda *_: _candidate(LEGACY_KEY))["published"] == has_publication
+    seed_court_0011(original, _candidate(LEGACY_KEY), published=has_publication)
 
     client = TestClient(app)
     original_result, = client.get("/candidates").json()

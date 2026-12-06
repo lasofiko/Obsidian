@@ -11,10 +11,11 @@ from pathlib import Path
 import streamlit as st
 
 from frontend.company_card import expandable_card, format_date, industry_label, source_link
+from frontend.company_contacts import company_contacts
 from frontend.config import EVIDENCE_LABELS, PAYMENT_EVENT_LABELS
 from frontend.factscope_ai import agent_dialog
-from frontend.recommendation_feed import open_catalog_rule, show_recommendations, workspace_actions
-from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_pipeline_status,
+from frontend.recommendation_feed import manager_account, open_catalog_rule, show_recommendations
+from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_event, load_pipeline_status,
                                     load_demo_observations, load_events, load_filter_options)
 from frontend.notifications import notification_panel
 from frontend.sector_radar import show_sector_radar
@@ -131,9 +132,11 @@ def _workspace_page(destination):
     st.query_params.pop('assistant', None)
     if destination != 'feed':
         st.query_params.pop('selected', None)
+    if destination != 'sector':
+        st.query_params.pop('program', None)
 
 
-def header(page, theme, archive_demo):
+def header(page, theme, archive_demo, registry_search):
     def open_page(destination=None):
         destination = destination or st.session_state.get(nav_key)
         if not destination:
@@ -153,21 +156,29 @@ def header(page, theme, archive_demo):
     if st.session_state.get('studio_dark') != dark:
         st.session_state['studio_dark'] = dark
 
-    with st.container(key='studio_top'):
-        brand, nav, end = st.columns([1, 2.4, 1.65], gap='small', vertical_alignment='center')
-        with brand:
-            st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
-        with nav:
+    with st.container(horizontal=True, vertical_alignment='center', key='studio_top'):
+        st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
+        with st.container(key='workspace_header_nav'):
             st.segmented_control('Раздел FactScope', links, format_func=links.__getitem__, required=page in links,
-                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='content')
-        with end:
-            if archive_demo:
-                st.caption('Контрольные данные')
-            with st.container(horizontal=True, gap='small', key='v5_workspace_actions'):
-                st.button('Администратор' if admin else 'Менеджер', key='studio_role',
-                          help='Перейти в кабинет менеджера' if admin else 'Открыть учебный кабинет администратора',
-                          on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
-                st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme, label_visibility='collapsed')
+                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='stretch')
+        with st.container(horizontal=True, horizontal_alignment='right', vertical_alignment='center',
+                          key='workspace_utilities'):
+            if not admin:
+                if st.button('Помощник', icon=':material/auto_awesome:', key='recommendations_ai',
+                             help='Открыть помощника FactScope', type='tertiary'):
+                    st.query_params.pop('assistant', None)
+                    agent_dialog()
+                with st.popover('Реестр МСП', icon=':material/search:', key='workspace_registry'):
+                    registry_search()
+                notification_panel()
+                manager_account(label)
+            st.button('Менеджер' if admin else 'Администратор', key='studio_role',
+                      type='tertiary', icon=':material/swap_horiz:',
+                      help='Открыть кабинет менеджера' if admin else 'Открыть кабинет администратора',
+                      on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
+            st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
+    if archive_demo:
+        st.caption('Контрольные данные')
 
 
 def event_picker(rows):
@@ -359,7 +370,6 @@ def filter_panel(options, *, quick=False):
 def event_filter_drawer(fields, choices, display, has_period):
     applied = st.session_state.get('studio_applied_filters', {})
     with st.container(key='v5_filter_drawer'):
-        st.caption('Параметры применяются вместе. Выбранные условия видны в ленте.')
         with st.form('studio_advanced_filters', border=False):
             values = {}
             columns = st.columns(2)
@@ -530,6 +540,8 @@ def details(row, key='studio', *, show_header=True):
                     st.html(f'<dl class="event-company-facts">{values}</dl>')
         if st.button('Объяснить с ИИ', key=f'{key}_explain', type='tertiary'):
             assistant_dialog(row)
+    if lookup:
+        company_contacts(inn, key)
 
 
 def analytics(rows):
@@ -700,6 +712,8 @@ def _companies_view(rows, compact):
             company = expandable_card('События компании', f'v5_company_{inn}')
             if company.open:
                 with company:
+                    if any(event['status'] == 'ok' for event in events):
+                        company_contacts(inn, 'companies')
                     for event in events:
                         st.button(label(event.get('event_type')), key=f'company_event_{event["id"]}',
                                   on_click=_open_event, args=(event['id'],))
@@ -712,6 +726,8 @@ def _open_event(row_id):
 
 
 def studio(archive_demo, registry_search):
+    if st.session_state.pop('studio_notice_event_link', False):
+        reset()
     deep_link = 'selected' in st.query_params or st.query_params.get('assistant') == '1'
     page = st.query_params.get('page', 'feed' if deep_link else 'recommendations')
     if page == 'selection':
@@ -719,10 +735,10 @@ def studio(archive_demo, registry_search):
     if page not in WORKSPACE_PAGES and page != 'home':
         page = 'recommendations'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
-    css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
-                    for name in ('studio.css', 'detail.css', 'analytics.css', 'studio-controls.css', 'selectors.css'))
+    styles = ('studio.css', 'detail.css', 'analytics.css', 'studio-controls.css', 'selectors.css')
     if page != 'home':
-        css += '\n' + Path(__file__).with_name('workspace-v5.css').read_text(encoding='utf-8')
+        styles += ('workspace-v5.css', 'notifications.css', 'assistant.css', 'assistant-data.css')
+    css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8') for name in styles)
     layout = ' studio-workspace' if page != 'home' else ''
     shared = ' studio-page-feed' if page not in ('home', 'feed', 'sector', 'analytics') else ''
     st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}{shared}{layout}"></span>')
@@ -738,37 +754,31 @@ def studio(archive_demo, registry_search):
             image_suffix='-night' if dark else '',
         ))
         return
-    header(page, theme, archive_demo)
+    header(page, theme, archive_demo, registry_search)
     with st.container(key='studio_section'):
         if page in ADMIN_PAGES:
             show_admin(page)
         elif page == 'triggers':
-            show_catalog(open_catalog_rule, lambda: workspace_actions(label))
+            show_catalog(open_catalog_rule)
         elif page == 'sector':
-            show_sector_radar(lambda: workspace_actions(label))
+            show_sector_radar()
         elif page == 'recommendations':
-            show_recommendations(label, pipeline_summary, registry_search)
+            show_recommendations(label, pipeline_summary)
         else:
-            show_page(page, archive_demo, registry_search)
-        if page not in ADMIN_PAGES:
-            notification_panel()
+            show_page(page, archive_demo)
 
 
-def show_page(page, archive_demo, registry_search):
+def show_page(page, archive_demo):
     with st.container(key='studio_page_head'):
-        heading, actions = st.columns([2, 1], vertical_alignment='center')
-        with heading:
-            if page == 'analytics':
-                st.header('Аналитика')
-                st.caption('Статистика по загруженным записям ленты.')
-            elif page == 'companies':
-                st.title('Компании')
-                st.caption('Компании с ИНН и связанные события из рабочей ленты.')
-            else:
-                st.title('Все бизнес-события')
-                pipeline_summary()
-        with actions:
-            workspace_actions(label)
+        if page == 'analytics':
+            st.header('Аналитика')
+            st.caption('Статистика по загруженным записям ленты.')
+        elif page == 'companies':
+            st.title('Компании')
+            st.caption('Компании с ИНН и связанные события из рабочей ленты.')
+        else:
+            st.title('Все бизнес-события')
+            pipeline_summary()
     with st.container(horizontal=True, gap='small', key='v5_workspace_links'):
         if page != 'companies':
             st.button('Компании', type='tertiary', key='studio_companies',
@@ -776,9 +786,6 @@ def show_page(page, archive_demo, registry_search):
         st.button('Каталог триггеров', type='tertiary', key='studio_catalog',
                   on_click=_workspace_page, args=('triggers',))
         st.button('Обновить данные', type='tertiary', key='studio_refresh')
-        if page in ('feed', 'companies'):
-            with st.popover('Реестр МСП'):
-                registry_search()
     try:
         candidates = load_candidates()
     except DataUnavailable as exc:
@@ -799,6 +806,17 @@ def show_page(page, archive_demo, registry_search):
     except DataUnavailable as exc:
         st.error(str(exc))
         return
+    linked = st.query_params.get('selected', '')
+    if page == 'feed' and re.fullmatch(r'event:[a-f0-9]{64}', linked) and not any(
+        row['id'] == linked for row in all_rows
+    ):
+        try:
+            event = load_event(linked.removeprefix('event:'))
+        except DataUnavailable as exc:
+            st.warning(str(exc))
+        else:
+            if event:
+                all_rows.extend(event_rows([event], [], []))
     if page == 'analytics':
         analytics(all_rows)
         if st.query_params.get('assistant') == '1':
@@ -847,8 +865,11 @@ def show_page(page, archive_demo, registry_search):
             with st.expander('Выгрузка'):
                 st.download_button('Скачать CSV', data=csv_bytes(visible), file_name='factscope.csv', mime='text/csv')
         else:
-            st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
-                    else 'Событий пока нет. Они появятся после обработки документов.')
+            if linked and not applied and status == 'all':
+                st.info('Карточка по ссылке больше недоступна в ленте.')
+            else:
+                st.info('Подходящих событий нет. Измените условия поиска.' if applied or status != 'all'
+                        else 'Событий пока нет. Они появятся после обработки документов.')
             selected = None
 
     if st.query_params.get('assistant') == '1':

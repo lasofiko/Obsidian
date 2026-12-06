@@ -40,9 +40,11 @@ def test_published_court_risk_shows_debtor_date_reason_and_original(isolated_db,
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
+    page.session_state["studio_view_mode"] = "Компактный список"
     page.query_params["selected"] = f"event:{card['event_id']}"
     page.run()
     assert not page.exception and not page.error
+    assert page.session_state["studio_selected"] == f"event:{card['event_id']}"
     assert any(f"ИНН {DEBTOR_INN}" in entry.value and "Дата события 21.07.2026" in entry.value
                for entry in page.caption)
     markup = BeautifulSoup("".join(entry.value for entry in page.html), "html.parser")
@@ -53,7 +55,7 @@ def test_published_court_risk_shows_debtor_date_reason_and_original(isolated_db,
     assert markup.select_one(".event-offer small").get_text() == "Риск-сигнал"
     assert all("Потребность в финансировании" not in entry.value for entry in page.caption)
 
-    page.button(key=f"v5_event_event:{card['event_id']}_open_source").click().run()
+    page.button(key="studio_open_source").click().run()
     assert not page.exception
     assert {"Решение", "Компания и реквизиты", "Дата решения"} <= {entry.value for entry in page.caption}
     markup = BeautifulSoup("".join(entry.value for entry in page.html), "html.parser")
