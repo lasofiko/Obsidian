@@ -17,7 +17,13 @@ def load_target(root):
         value = target[key]
         if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", value):
             raise ValueError(f"Invalid deployment target: {key}")
-    if target["database"].endswith("_demo") or target["project"] == "factscope-public":
+    # This VPS was originally provisioned with the demo database name, but
+    # its live project and volume contain the complete real SME registry.
+    # Permit the collision only for that explicitly acknowledged exact tuple.
+    legacy_live = (target.get("allow_legacy_demo_database") is True
+                   and (target["project"], target["database"], target["volume"]) ==
+                   ("factscope-live", "factscope_demo", "factscope-live_pgdata"))
+    if (target["database"].endswith("_demo") and not legacy_live) or target["project"] == "factscope-public":
         raise ValueError("Production deployment must not target the demo stack")
     for key in ("env_file", "tender_input_dir", "msp_data_dir"):
         path = Path(target[key])
