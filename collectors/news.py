@@ -98,9 +98,6 @@ SOURCES = {
 }
 SOURCES.update({
     source.key: source for source in (
-        NewsSource("forbes", "Forbes Франшизы", "https://www.forbes.ru",
-                   "/franchises", "", frozenset(), article_pattern=r"/franchises/\d+-[^/]+/?$",
-                   trailing_slash=False),
         NewsSource("retail", "Retail.ru", "https://www.retail.ru",
                    "/news/", "", frozenset(), article_pattern=r"/news/[^/]+-\d+/?$",
                    listing_link_class="news-card__title"),
@@ -113,9 +110,6 @@ SOURCES.update({
         NewsSource("kommersant", "Коммерсантъ — Нижний Новгород", "https://www.kommersant.ru",
                    "/regions/52", "", frozenset(), article_pattern=r"/doc/\d+/?$",
                    listing_link_class="docs__item", trailing_slash=False),
-        NewsSource("ozon", "Бестселлер Ozon", "https://seller.ozon.ru",
-                   "/media/interviews/", "", frozenset(),
-                   article_pattern=r"/media/(?:interviews|video)/[^/]+/?$"),
     )
 })
 DEFAULT_SOURCES = ("corpmsp", "frp", "rbc", "ria", "vedomosti", "retail", "krdv", "kommersant")

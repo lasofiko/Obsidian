@@ -52,11 +52,9 @@ AGENT = "CompanyNewsTest/1.0"
 
 MIN_BODY = 200
 ARTICLE_SELECTORS = {
-    "forbes": ".article__body, .article__content, [class*='article-body'], article",
     "retail": ".contain___content",
     "krdv": ".detail-content",
     "mosreg": ".news-detail__text, .news-item-content, .article__content, article",
-    "ozon": ".article__body, .article__content, [class*='article-content'], article",
 }
 
 def clean(text):

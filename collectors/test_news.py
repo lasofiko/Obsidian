@@ -126,12 +126,10 @@ class CollectorTest(unittest.TestCase):
 
     def test_new_source_routes_and_extraction(self):
         examples = {
-            "forbes": ("/franchises/565970-novost", "article__body"),
             "retail": ("/news/novyy-magazin-285147/", "contain___content"),
             "krdv": ("/news/otkrytie-zavoda/", "detail-content"),
             "mosreg": ("/sobytiya/novosti-ministerstva/otkrytie-zavoda", "news-item-content"),
             "kommersant": ("/doc/6533205", "doc__body"),
-            "ozon": ("/media/interviews/istoriya-prodavtsa/", "article__body"),
         }
         for key, (path, body_class) in examples.items():
             with self.subTest(source=key):
