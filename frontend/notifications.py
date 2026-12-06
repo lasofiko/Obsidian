@@ -12,13 +12,15 @@ CHANGE_LABELS = {
     "updated": "Сигнал обновлён",
     "cancelled": "Сигнал отозван",
     "winner_conflict": "Сигнал снят до проверки",
+    "review_published": "Сигнал подтверждён администратором",
+    "review_withdrawn": "Сигнал снят администратором",
     "no_matching_rule": "Рекомендация снята",
     "rules_reapplied": "Рекомендации пересчитаны",
     "sector_opened": "Начался приём заявок",
     "sector_closed": "Подборка по программе снята",
 }
 SECTOR_CHANGES = {"sector_opened", "sector_closed"}
-WITHDRAWN_CHANGES = {"cancelled", "winner_conflict", "no_matching_rule"}
+WITHDRAWN_CHANGES = {"cancelled", "winner_conflict", "no_matching_rule", "review_withdrawn"}
 API_PAGE_SIZE = 100
 PANEL_PAGE_SIZE = 8
 INBOX_KEY = "studio_notification_bell"

@@ -318,6 +318,30 @@ class RecommendationPageChanged(DataUnavailable):
     pass
 
 
+class AdminAccessRequired(DataUnavailable):
+    pass
+
+
+def admin_api(path, token, *, params=None, payload=None):
+    url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+    try:
+        response = requests.request("POST" if payload is not None else "GET",
+                                    url + "/api/admin/" + path, params=params, json=payload,
+                                    headers={"Authorization": f"Bearer {token}"},
+                                    timeout=10, allow_redirects=False)
+        if response.status_code in (401, 403):
+            raise AdminAccessRequired("Введите действующий ключ администратора.")
+        if response.status_code == 409:
+            raise DataUnavailable(response.json()["detail"])
+        if response.status_code == 422:
+            raise DataUnavailable("Проверьте поля решения и повторите сохранение.")
+        if not response.ok or response.is_redirect:
+            raise DataUnavailable("Кабинет администратора временно недоступен. Повторите запрос.")
+        return response.json()
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        raise DataUnavailable("Кабинет администратора временно недоступен. Повторите запрос.") from exc
+
+
 def recommendation_api(path, *, method="GET", params=None, payload=None, token=None):
     """Call FactScope, keeping manager credentials out of URLs and caches."""
     url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")

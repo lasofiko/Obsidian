@@ -172,9 +172,9 @@ def header(page, theme, archive_demo, registry_search):
                     registry_search()
                 notification_panel()
                 manager_account(label)
-            st.button('Администратор' if admin else 'Менеджер', key='studio_role',
+            st.button('Менеджер' if admin else 'Администратор', key='studio_role',
                       type='tertiary', icon=':material/swap_horiz:',
-                      help='Перейти в кабинет менеджера' if admin else 'Открыть учебный кабинет администратора',
+                      help='Открыть кабинет менеджера' if admin else 'Открыть кабинет администратора',
                       on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
             st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
     if archive_demo:

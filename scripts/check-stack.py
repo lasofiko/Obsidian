@@ -221,8 +221,11 @@ from streamlit.testing.v1 import AppTest
 
 page = AppTest.from_file("frontend/app.py", default_timeout=20)
 page.query_params["page"] = "feed"
-page.session_state["studio_view_mode"] = "Компактный список"
 page.run()
+assert not page.exception and not page.error, (page.exception, page.error)
+markup = BeautifulSoup("".join(entry.value for entry in page.html), "html.parser")
+assert any("ИНН 7700000009" in entry.get_text() for entry in markup.select(".v5-card-meta"))
+page.segmented_control(key="studio_view_mode").set_value("Компактный список").run()
 assert not page.exception and not page.error, (page.exception, page.error)
 assert any(entry.value == "7700000009" for entry in page.code)
 recommended = AppTest.from_file("frontend/app.py", default_timeout=20).run()

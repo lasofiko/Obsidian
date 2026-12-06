@@ -1,205 +1,203 @@
-"""V5 administrator walkthrough on isolated training records."""
-
+"""Administrator views for the live moderation queue."""
 from datetime import datetime
-from html import escape
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
 from frontend.company_card import expandable_card, source_link
-from frontend.data_provider import DataUnavailable, load_candidates, load_notifications
+from frontend.data_provider import AdminAccessRequired, DataUnavailable, admin_api, recommendation_api
 
 ADMIN_PAGES = {
     "admin-queue": "Проверка событий", "admin-recheck": "Перепроверка",
     "admin-rules": "Правила", "admin-log": "Журнал",
 }
-QUEUE_ACTIONS = {"approved": "Подтвердить", "rejected": "Отклонить", "held": "Оставить на проверке"}
-RECHECK_ACTIONS = {"withdrawn": "Подтвердить отмену", "kept": "Сохранить сигнал", "held": "Оставить на проверке"}
-OUTCOMES = {"approved": "Событие появилось в учебной ленте.", "rejected": "Учебное событие отклонено.",
-            "withdrawn": "Рекомендация снята из учебной ленты.", "kept": "Сигнал сохранён в учебной ленте.",
-            "held": "Решение отложено для дополнительной проверки."}
-RULE_CASES = (
-    ("Обеспечение требуется", "Победитель обязан предоставить обеспечение исполнения.",
-     True, "Гарантия исполнения контракта"),
-    ("Обеспечение не требуется", "Обеспечение исполнения контракта не предусмотрено.",
-     False, "Правило не срабатывает"),
-    ("Условия неизвестны", "В документе отсутствует информация об обеспечении.",
-     None, "Требуется проверка"),
-)
+HEADINGS = {
+    "admin-queue": "Очередь проверки", "admin-recheck": "Перепроверка сигналов",
+    "admin-rules": "Правила публикации", "admin-log": "Журнал решений",
+}
+OUTCOMES = {
+    "review_published": "Сигнал опубликован", "review_withdrawn": "Сигнал снят",
+    "reject": "Кандидат отклонён", "hold": "Оставлено на проверке", "keep": "Сигнал сохранён",
+}
+PAGE_SIZE = 20
 
 
-def _record(subject, decision, comment=""):
-    journal = st.session_state.setdefault("v5_admin_journal", [])
-    journal.insert(0, (datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M мск"),
-                       subject, decision, comment))
+def _access():
+    if st.session_state.get("admin_token"):
+        return st.session_state["admin_token"]
+    with st.form("admin_access", clear_on_submit=True):
+        token = st.text_input("Ключ администратора", type="password")
+        enter = st.form_submit_button("Войти", type="primary")
+    if enter:
+        try:
+            identity = admin_api("session", token.strip())
+        except DataUnavailable as exc:
+            st.error(str(exc))
+        else:
+            st.session_state.update(admin_token=token.strip(), admin_name=identity["name"])
+            st.rerun()
+    return None
 
 
-def _document(key, title, context, quote):
-    with st.container(key=f"admin_doc_{key}"):
-        st.subheader(title)
-        st.text(context)
-        st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
+def _logout():
+    for key in ("admin_token", "admin_name", "admin_request", "admin_notice"):
+        st.session_state.pop(key, None)
 
 
-def _decision(key, company, confirm, actions):
-    outcome = st.session_state.get(key)
-    if outcome and outcome != "held":
-        st.success(OUTCOMES[outcome])
+def _decision(token, path, version, actions):
+    with st.form("review_" + path):
+        action = st.selectbox("Решение", actions, format_func=actions.__getitem__)
+        comment = st.text_area("Основание решения", max_chars=500)
+        submit = st.form_submit_button("Сохранить решение", type="primary")
+    if not submit:
         return
-    if outcome == "held":
-        st.info(OUTCOMES[outcome])
-    with st.container(key="v5_admin_decision"):
-        st.subheader("Решение")
-        _decision_form(key, company, confirm, actions)
-
-
-def _decision_form(key, company, confirm, actions):
-    with st.form(key + "_form", border=False):
-        checked = st.checkbox(confirm)
-        comment = st.text_area("Комментарий к решению", max_chars=500, placeholder="Укажите, что подтверждает решение")
-        columns = st.columns(len(actions))
-        decision = None
-        for index, (column, (value, title)) in enumerate(zip(columns, actions.items())):
-            if column.form_submit_button(title, type="primary" if index == 0 else "secondary"):
-                decision = value
-    if not decision:
-        return
-    if (key == "v5_admin_revision" or decision == "approved") and not checked:
-        st.error("Отметьте, что сверили сведения в документах.")
-        return
-    if (key == "v5_admin_revision" or decision != "approved") and not comment.strip():
+    if not comment.strip():
         st.error("Укажите основание решения.")
         return
-    st.session_state[key] = decision
-    _record(company, OUTCOMES[decision], comment.strip())
-    st.rerun()
+    fields = {**version, "action": action, "comment": comment.strip()}
+    previous = st.session_state.get("admin_request")
+    request_id = previous[2] if previous and previous[:2] == (path, fields) else str(uuid4())
+    st.session_state["admin_request"] = (path, fields, request_id)
+    try:
+        result = admin_api(path, token, payload={**fields, "request_id": request_id})
+    except AdminAccessRequired:
+        _logout()
+        st.rerun()
+    except DataUnavailable as exc:
+        st.error(str(exc))
+    else:
+        st.session_state.pop("admin_request", None)
+        st.session_state["admin_notice"] = OUTCOMES[result["outcome"]]
+        st.rerun()
 
 
-def _queue():
-    with st.container(key="admin_case"):
-        st.header("ООО «Демо Кафе»")
-        st.text("Открытие новой торговой точки · ИНН 9900000006")
-        with st.container(key="v5_admin_documents"):
-            first, second = st.columns(2, gap="medium")
-            with first:
-                _document("initial", "Исходное сообщение", "Учебная новость · 02.12.2026",
-                          "Компания «Демо Кафе» планирует открыть новую торговую точку.")
-            with second:
-                _document("clarification", "Уточняющий документ", "Учебное подтверждение · 06.12.2026",
-                          "ООО «Демо Кафе», ИНН 9900000006, открыло новую торговую точку.")
-        _decision("v5_admin_queue", "Демо Кафе", "Я сверил ИНН, роль компании и факт открытия", QUEUE_ACTIONS)
-
-
-def _recheck():
-    with st.container(key="admin_case"):
-        st.header("ООО «Демо Монтаж»")
-        st.text("Закупка УЧ-2026-03 · Лот 01 · ИНН 9900000003")
-        with st.container(key="v5_admin_documents"):
-            old, new = st.columns(2, gap="medium")
-            with old:
-                _document("previous", "Версия 1 · прежний протокол", "04.12.2026 · Лот 01",
-                          "Победителем признано ООО «Демо Монтаж». Требуется обеспечение исполнения контракта.")
-            with new:
-                _document("current", "Версия 2 · новый протокол", "06.12.2026 · Лот 01",
-                          "Результат определения победителя по лоту 01 отменён.")
-        _decision("v5_admin_revision", "Демо Монтаж", "Номер закупки и лот в обеих версиях совпадают", RECHECK_ACTIONS)
-
-
-def _practice_feed():
-    with st.expander("Учебная лента менеджера"):
-        if st.session_state.get("v5_admin_queue") == "approved":
-            st.text("ООО «Демо Кафе» · Торговый эквайринг")
-        if st.session_state.get("v5_admin_revision") == "withdrawn":
-            st.caption("Сигнал ООО «Демо Монтаж» снят.")
-        else:
-            st.text("ООО «Демо Монтаж» · Гарантия исполнения контракта")
-
-
-def _rules():
-    with st.container(key="admin_case"):
-        st.header("Победа в тендере с обеспечением исполнения")
-        st.text("Подтверждена победа и требуется обеспечение контракта.")
-        tested = st.session_state.get("v5_admin_tested", False)
-        with st.container(key="v5_admin_documents"):
-            for index, (column, (title, quote, security, expected)) in enumerate(zip(st.columns(3, gap="medium"), RULE_CASES)):
-                with column, st.container(key=f"admin_doc_rule_{index}"):
-                    st.subheader(title)
-                    st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
-                    st.text("Ожидается: " + expected)
-                    if tested:
-                        result = {True: "Гарантия исполнения контракта", False: "Правило не срабатывает",
-                                  None: "Требуется проверка"}[security]
-                        st.success(result)
-        enabled = st.session_state.get("v5_admin_enabled", False)
-        with st.container(horizontal=True, gap="medium"):
-            if st.button("Проверить 3 документа", key="v5_admin_test", type="primary"):
-                st.session_state["v5_admin_tested"] = True
-                st.rerun()
-            if st.button("Включить учебное правило", disabled=not tested or enabled, key="v5_admin_enable"):
-                st.session_state["v5_admin_enabled"] = True
-                _record("Обеспечение исполнения", "Учебное правило включено.")
-                st.rerun()
-        if enabled:
-            st.success("Учебное правило включено.")
-
-
-def _journal():
-    entries = st.session_state.get("v5_admin_journal", [])
-    if not entries:
-        st.info("Пока нет решений. Они появятся после работы с учебными документами.")
-    for when, subject, decision, comment in entries:
-        with st.container(border=True):
-            st.subheader(subject)
-            st.text(decision)
-            if comment:
-                st.text(comment)
-            st.text(when)
-
-
-def _published_activity(page):
-    panel = st.expander("Данные из рабочего API", on_change="rerun", key=f"live_{page}")
+def _queue_row(token, row):
+    candidate, source = row["candidate"], row["source"] or {}
+    company = row["company"] or {}
+    reference = row["reference"]
+    title = company.get("name") or candidate.get("company_name") or source.get("name") or row["document_id"]
+    panel = expandable_card(title, f"admin_candidate_{reference}")
     if not panel.open:
         return
     with panel:
-        try:
-            if page == "admin-queue":
-                items = [(row.get("candidate") or {}, row.get("source") or {}) for row in load_candidates()
-                         if (row.get("candidate") or {}).get("status") == "unverified"
-                         or row.get("outcome") == "winner_conflict"]
-                if not items:
-                    st.info("Событий на проверке пока нет.")
-                for index, (candidate, source) in enumerate(items[:20]):
-                    title = candidate.get("company_name") or source.get("name") or "Компания не установлена"
-                    card = expandable_card(title, f"v5_candidate_{index}")
-                    if card.open:
-                        with card:
-                            st.text(candidate["reason"])
-                            if source.get("url"):
-                                source_link("Открыть источник", source["url"])
-            else:
-                kinds = {"cancelled": "Сигнал снят", "winner_conflict": "Конфликт сведений",
-                         "updated": "Сигнал обновлён", "published": "Сигнал опубликован"}
-                notices = [notice for notice in load_notifications(0) if notice.kind in kinds
-                           and (page == "admin-log" or notice.kind != "published")]
-                if not notices:
-                    st.info("Изменений пока нет.")
-                for notice in reversed(notices):
-                    subject = notice.payload.get("company_name") or notice.payload.get("reason")
-                    st.text(" · ".join(filter(None, (kinds[notice.kind], subject))))
-        except DataUnavailable as exc:
-            st.warning(str(exc))
+        if candidate.get("inn"):
+            details = [f"ИНН {candidate['inn']}", company.get("region"), company.get("category")]
+            if not company:
+                details.append("Запись в реестре МСП не найдена")
+            st.caption(" · ".join(filter(None, details)))
+        if row["outcome"] == "winner_conflict":
+            st.warning("Документы этой ревизии указывают разных победителей.")
+        if row["last_action"] == "hold":
+            st.caption(OUTCOMES["hold"])
+        st.text(candidate["reason"])
+        if candidate.get("description"):
+            st.text(candidate["description"])
+        if candidate.get("evidence"):
+            st.text(candidate["evidence"])
+        if source.get("url"):
+            source_link("Открыть исходный документ", source["url"])
+        actions = {"hold": "Оставить на проверке", "reject": "Отклонить кандидата"}
+        if company and all(candidate.get(key) for key in ("event_key", "event_type", "description", "evidence")):
+            actions["approve"] = "Подтвердить и опубликовать"
+        else:
+            st.caption("Для публикации нужны запись в реестре, тип события, описание и цитата.")
+        _decision(token, f"candidates/{reference}/review", {"processed_at": row["processed_at"]}, actions)
+
+
+def _signal_row(token, row):
+    event = row["event"]
+    panel = expandable_card(event["company_name"], f"admin_signal_{row['event_id']}")
+    if not panel.open:
+        return
+    with panel:
+        st.caption(f"ИНН {event['inn']} · Ревизия {row['revision']}")
+        st.text(event["description"])
+        for evidence in row["evidence"] or []:
+            st.text(evidence["quote"])
+        for source in event["sources"]:
+            source_link(source["name"], source["url"])
+        actions = {"hold": "Оставить на проверке", "keep": "Сохранить сигнал", "withdraw": "Снять сигнал"}
+        if row["last_action"]:
+            st.caption(OUTCOMES[row["last_action"]])
+        if row["last_action"] == "keep":
+            actions = {"withdraw": actions["withdraw"]}
+        _decision(token, f"signals/{row['event_id']}/review", {"revision": row["revision"]}, actions)
+
+
+def _journal_row(row):
+    when = datetime.fromisoformat(row["created_at"]).astimezone(ZoneInfo("Europe/Moscow"))
+    with st.container(border=True):
+        st.subheader(row["title"])
+        st.caption(f"{row['actor_name']} · {when:%d.%m.%Y %H:%M} мск")
+        st.text(OUTCOMES[row["outcome"]])
+        st.text(row["comment"])
+
+
+def _rules():
+    catalog = recommendation_api("/api/trigger-catalog")
+    st.caption("По этим правилам FactScope подбирает продукты и определяет риски при публикации.")
+    for rule in catalog["rules"]:
+        panel = expandable_card(rule["name"], f"admin_rule_{rule['id']}")
+        if panel.open:
+            with panel:
+                if rule.get("product"):
+                    st.text(rule["product"])
+                st.caption(rule["id"])
+
+
+def _show_list(page, token):
+    view, empty = {
+        "admin-queue": ("queue", "Событий на проверке пока нет."),
+        "admin-recheck": ("signals", "Опубликованных сигналов пока нет."),
+        "admin-log": ("journal", "Решений пока нет."),
+    }[page]
+    page_key = "admin_page_" + view
+    index = st.session_state.get(page_key, 0)
+    rows = admin_api("reviews/" + view, token, params={"limit": PAGE_SIZE + 1, "offset": index * PAGE_SIZE})
+    if not rows and index:
+        st.session_state[page_key] = index - 1
+        st.rerun()
+    if not rows:
+        st.info(empty)
+        return
+    for row in rows[:PAGE_SIZE]:
+        if view == "journal":
+            _journal_row(row)
+        elif view == "queue":
+            _queue_row(token, row)
+        else:
+            _signal_row(token, row)
+    previous, following = st.columns(2)
+    if previous.button("Предыдущая страница", disabled=index == 0, key=f"{page}_prev"):
+        st.session_state[page_key] = index - 1
+        st.rerun()
+    if following.button("Следующая страница", disabled=len(rows) <= PAGE_SIZE, key=f"{page}_next"):
+        st.session_state[page_key] = index + 1
+        st.rerun()
 
 
 def show_admin(page):
-    titles = {"admin-queue": "Очередь проверки", "admin-recheck": "Перепроверка сигналов",
-              "admin-rules": "Тестирование правил", "admin-log": "Журнал решений"}
-    st.title(titles[page])
-    st.html('<p class="v5-admin-notice" role="note"><strong>Учебный режим</strong>'
-            '<span>Решения сохраняются в текущей сессии.</span></p>')
-    with st.container(key="v5_admin"):
-        {"admin-queue": _queue, "admin-recheck": _recheck,
-         "admin-rules": _rules, "admin-log": _journal}[page]()
-        if page in ("admin-queue", "admin-recheck"):
-            _practice_feed()
-        if page != "admin-rules":
-            _published_activity(page)
+    st.title(HEADINGS[page])
+    token = _access()
+    if not token:
+        return
+    name, controls = st.columns([3, 2], vertical_alignment="center")
+    name.caption(st.session_state["admin_name"])
+    with controls:
+        refresh, exit_button = st.columns(2)
+        refresh.button("Обновить", key="admin_refresh")
+        exit_button.button("Выйти", on_click=_logout, key="admin_logout")
+    if notice := st.session_state.pop("admin_notice", None):
+        st.success(notice)
+    try:
+        if page == "admin-rules":
+            admin_api("session", token)
+            _rules()
+        else:
+            _show_list(page, token)
+    except AdminAccessRequired:
+        _logout()
+        st.rerun()
+    except DataUnavailable as exc:
+        st.error(str(exc))

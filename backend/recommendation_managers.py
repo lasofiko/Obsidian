@@ -22,7 +22,7 @@ def find_manager(token):
         return None
     with engine.connect() as conn:
         return conn.execute(text("""
-            SELECT id,name,preferences,previous_login_at FROM recommendation_managers
+            SELECT id,name,preferences,previous_login_at,can_moderate FROM recommendation_managers
             WHERE token_hash=:hash AND active
         """), {"hash": token_hash(token)}).mappings().first()
 
@@ -127,6 +127,7 @@ def main():
     subcommands = parser.add_subparsers(dest="command", required=True)
     create = subcommands.add_parser("create", help="Create a manager and print their access token once")
     create.add_argument("name")
+    create.add_argument("--admin", action="store_true", help="Grant access to event moderation")
     revoke = subcommands.add_parser("revoke", help="Disable the manager's access")
     revoke.add_argument("id")
     args = parser.parse_args()
@@ -138,8 +139,9 @@ def main():
             manager = uuid4()
             token = token_urlsafe(32)
             conn.execute(text("""
-                INSERT INTO recommendation_managers (id,name,token_hash) VALUES (:id,:name,:hash)
-            """), {"id": manager, "name": name, "hash": token_hash(token)})
+                INSERT INTO recommendation_managers (id,name,token_hash,can_moderate)
+                VALUES (:id,:name,:hash,:admin)
+            """), {"id": manager, "name": name, "hash": token_hash(token), "admin": args.admin})
         else:
             from uuid import UUID
 
@@ -149,7 +151,8 @@ def main():
                 parser.error("Укажите UUID менеджера")
             conn.execute(text("UPDATE recommendation_managers SET active=false WHERE id=:id"), {"id": manager})
     if args.command == "create":
-        print(f"Менеджер: {manager}\nКлюч доступа: {token}")
+        role = "Администратор" if args.admin else "Менеджер"
+        print(f"{role}: {manager}\nКлюч доступа: {token}")
 
 
 if __name__ == "__main__":
