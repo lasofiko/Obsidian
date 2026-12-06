@@ -9,7 +9,9 @@ from backend.repositories.demo_observations import select_observations, observat
 from backend.repositories.sector import list_matches, list_programs
 from backend.repositories.risk_context import enrich_events
 from backend.rules import load_catalog
-from shared.contracts import Company, Trigger
+from collectors.company_contacts import collect_contacts
+from shared.company_contacts import CompanyContacts
+from shared.contracts import Company, Inn, Trigger
 from datetime import date
 
 router = APIRouter()
@@ -112,6 +114,17 @@ def company(inn: str):
     if value is None:
         raise HTTPException(404, "ИНН отсутствует в реестре")
     return value
+
+
+@router.get("/api/companies/{inn}/contacts", response_model=CompanyContacts)
+def company_contacts(inn: Inn, website: str | None = Query(None, min_length=1, max_length=2048)):
+    record = company(inn)
+    try:
+        return collect_contacts(inn, ogrn=record.ogrn, website=website)
+    except ValueError as exc:
+        raise HTTPException(422, "Укажите публичный HTTPS-сайт компании без параметров запроса") from exc
+    except OSError as exc:
+        raise HTTPException(503, "Источник контактов недоступен. Повторите поиск позже.") from exc
 
 
 @router.get("/api/events", response_model=list[Event])

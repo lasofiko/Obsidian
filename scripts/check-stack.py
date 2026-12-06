@@ -220,6 +220,7 @@ from streamlit.testing.v1 import AppTest
 
 page = AppTest.from_file("frontend/app.py", default_timeout=20)
 page.query_params["page"] = "feed"
+page.session_state["studio_view_mode"] = "Компактный список"
 page.run()
 assert not page.exception, page.exception
 assert any("7700000009" in entry.value for entry in page.caption)
