@@ -61,7 +61,14 @@ def _target(context):
 
 def _message(message):
     with st.chat_message(message["role"]):
+        if message["role"] == "assistant":
+            st.caption("Вопрос распознан ИИ · ответ по данным FactScope"
+                       if message.get("model_used") and not message.get("model_summary") else
+                       "Ответ по данным FactScope")
         st.text(message["text"])
+        if message.get("model_summary"):
+            st.caption("Пояснение ИИ · сверяйте с проверенными данными")
+            st.text(message["model_summary"])
         for index, item in enumerate(message.get("citations", [])):
             st.text(item["quote"])
             source_link(item.get("name"), item["source_url"], f"assistant_source_{message['id']}_{index}")
@@ -76,6 +83,7 @@ def agent_dialog(context: AgentContext | None = None):
         st.session_state["factscope_ai_identity"] = identity
         _reset()
     st.caption("Объясняет события и рекомендации по данным FactScope. Каждый вопрос обрабатывается отдельно.")
+    st.caption("Не вводите конфиденциальные сведения: формулировка вопроса может обрабатываться языковой моделью.")
     if context.get("company_name"):
         st.text(context["company_name"] + (f" · ИНН {context['inn']}" if context.get("inn") else ""))
     else:
@@ -112,6 +120,7 @@ def agent_dialog(context: AgentContext | None = None):
                 incoming = [
                     {"role": "user", "text": question.strip(), "id": index},
                     {"role": "assistant", "text": reply.answer, "id": index + 1,
+                     "model_used": reply.model_used, "model_summary": reply.model_summary,
                      "citations": [item.model_dump(mode="json") for item in reply.citations]},
                 ]
                 st.session_state["factscope_ai_messages"] = (messages + incoming)[-HISTORY_LIMIT:]
