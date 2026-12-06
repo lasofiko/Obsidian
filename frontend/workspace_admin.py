@@ -35,7 +35,7 @@ def _record(subject, decision, comment=""):
 
 
 def _document(title, context, quote):
-    with st.container(border=True):
+    with st.container(border=True, key=f"admin_doc_{title}"):
         st.subheader(title)
         st.caption(context)
         st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
@@ -73,11 +73,11 @@ def _decision(key, company, confirm, actions):
 
 def _queue():
     left, main = st.columns([1, 3], gap="medium")
-    with left, st.container(border=True):
+    with left, st.container(border=True, key="admin_queue_list"):
         st.subheader("Спорные события")
         st.text("ООО «Демо Кафе»")
         st.caption("Открытие новой торговой точки")
-    with main, st.container(border=True):
+    with main, st.container(border=True, key="admin_queue_panel"):
         st.header("ООО «Демо Кафе»")
         st.caption("Учебный ИНН 9900000006 · Торговый эквайринг")
         first, second = st.columns(2)
@@ -190,8 +190,18 @@ def _published_activity(page):
 def show_admin(page):
     titles = {"admin-queue": "Очередь проверки", "admin-recheck": "Перепроверка сигналов",
               "admin-rules": "Тестирование правил", "admin-log": "Журнал решений"}
-    st.title(titles[page])
-    st.info("Учебный режим. Решения сохраняются в этой сессии и меняют только примеры ниже.")
+    descriptions = {
+        "admin-queue": "Подтвердите принадлежность события компании перед публикацией.",
+        "admin-recheck": "Сопоставьте версии документа и проверьте, действует ли сигнал.",
+        "admin-rules": "Проверьте, как правило работает на документах с разными условиями.",
+        "admin-log": "Решения по учебным событиям и правилам.",
+    }
+    with st.container(key="v5_admin_head"):
+        st.html('<p class="v5-admin-eyebrow">Рабочее пространство администратора</p>')
+        st.title(titles[page])
+        st.caption(descriptions[page])
+    st.html('<p class="v5-admin-notice" role="note">Учебные документы и решения. '
+            'Изменения действуют только в текущей сессии.</p>')
     with st.container(key="v5_admin"):
         {"admin-queue": _queue, "admin-recheck": _recheck,
          "admin-rules": _rules, "admin-log": _journal}[page]()

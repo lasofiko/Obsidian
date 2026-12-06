@@ -126,15 +126,19 @@ def csv_bytes(rows):
     return out.getvalue().encode('utf-8-sig')
 
 
+def _workspace_page(destination):
+    st.query_params['page'] = destination
+    st.query_params.pop('assistant', None)
+    if destination != 'feed':
+        st.query_params.pop('selected', None)
+
+
 def header(page, theme, archive_demo):
     def open_page(destination=None):
         destination = destination or st.session_state.get(nav_key)
         if not destination:
             return
-        st.query_params['page'] = destination
-        st.query_params.pop('assistant', None)
-        if destination != 'feed':
-            st.query_params.pop('selected', None)
+        _workspace_page(destination)
 
     def change_theme():
         st.query_params['theme'] = 'dark' if st.session_state['studio_dark'] else 'light'
@@ -155,15 +159,15 @@ def header(page, theme, archive_demo):
             st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
         with nav:
             st.segmented_control('Раздел FactScope', links, format_func=links.__getitem__, required=page in links,
-                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='stretch')
+                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='content')
         with end:
             if archive_demo:
                 st.caption('Контрольные данные')
             with st.container(horizontal=True, gap='small', key='v5_workspace_actions'):
-                st.button('Менеджер' if admin else 'Администратор', key='studio_role',
+                st.button('Администратор' if admin else 'Менеджер', key='studio_role',
                           help='Перейти в кабинет менеджера' if admin else 'Открыть учебный кабинет администратора',
                           on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
-                st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
+                st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme, label_visibility='collapsed')
 
 
 def event_picker(rows):
@@ -288,14 +292,16 @@ def filter_panel(options, *, quick=False):
     with st.container(horizontal=True, gap='small', key='workspace_toolbar'):
         search = st.text_input('Название компании или ИНН', key='studio_filter_search',
                                placeholder='Название компании или ИНН', max_chars=200,
-                               on_change=apply_quick_filter, args=('search',)).strip()
+                               on_change=apply_quick_filter, args=('search',),
+                               label_visibility='collapsed' if quick else 'visible',
+                               icon=':material/search:').strip()
         if search:
             filters['search'] = search
         for field, title in quick_fields:
             value = st.selectbox(title, [None, *choices[field]], key='studio_filter_' + field,
                                  format_func=lambda value, key=field: (
-                                     (industry_label(value) if key == 'okved' else display(value)) if value else 'Все'),
-                                 on_change=apply_quick_filter, args=(field,))
+                                     (industry_label(value) if key == 'okved' else display(value)) if value else title),
+                                 label_visibility='collapsed', placeholder=title, on_change=apply_quick_filter, args=(field,))
             if value:
                 filters[field] = value
 
@@ -319,11 +325,15 @@ def filter_panel(options, *, quick=False):
 
     submit = False
     if advanced_fields or has_period:
-        with st.expander('Все фильтры'):
-            select_fields(advanced_fields)
-            if has_period:
-                period_fields()
-            submit = st.button('Применить', key='studio_apply', width='stretch')
+        if quick:
+            if st.button('Все фильтры', key='studio_open_filters', icon=':material/tune:'):
+                event_filter_drawer(advanced_fields, choices, display, has_period)
+        else:
+            with st.expander('Все фильтры'):
+                select_fields(advanced_fields)
+                if has_period:
+                    period_fields()
+                submit = st.button('Применить', key='studio_apply', width='stretch')
     if submit:
         if filters.get('date_from') and filters.get('date_to') and filters['date_from'] > filters['date_to']:
             st.error('Дата окончания периода должна быть не раньше даты начала.')
@@ -343,6 +353,40 @@ def filter_panel(options, *, quick=False):
     if applied or filters or st.session_state.get('studio_status', st.session_state.get('studio_status_value')) not in (None, 'all'):
         st.button('Сбросить фильтры', key='studio_clear_filters', on_click=reset, type='tertiary')
     return filters, submit
+
+
+@st.dialog('Все фильтры', width='large')
+def event_filter_drawer(fields, choices, display, has_period):
+    applied = st.session_state.get('studio_applied_filters', {})
+    with st.container(key='v5_filter_drawer'):
+        st.caption('Параметры применяются вместе. Выбранные условия видны в ленте.')
+        with st.form('studio_advanced_filters', border=False):
+            values = {}
+            columns = st.columns(2)
+            for index, (field, title) in enumerate(fields):
+                options = [None, *choices[field]]
+                values[field] = columns[index % 2].selectbox(
+                    title, options, index=options.index(applied.get(field)) if applied.get(field) in options else 0,
+                    key='studio_drawer_' + field, placeholder='Все', format_func=lambda value: display(value) if value else 'Все',
+                )
+            if has_period:
+                for column, field, title in zip(st.columns(2), ('date_from', 'date_to'), ('С даты', 'По дату')):
+                    values[field] = column.date_input(title, value=applied.get(field), format='DD.MM.YYYY')
+            clear, apply = st.columns(2)
+            reset_requested = clear.form_submit_button('Сбросить', width='stretch')
+            submit = apply.form_submit_button('Применить', type='primary', width='stretch')
+        if reset_requested:
+            reset()
+            st.rerun()
+        if submit:
+            if values.get('date_from') and values.get('date_to') and values['date_from'] > values['date_to']:
+                st.error('Дата окончания периода должна быть не раньше даты начала.')
+                return
+            st.session_state['studio_applied_filters'] = {
+                **{field: value for field, value in applied.items() if field not in values},
+                **{field: value for field, value in values.items() if value},
+            }
+            st.rerun()
 
 
 @st.dialog('Источники и подтверждающие цитаты', width='large')
@@ -679,8 +723,9 @@ def studio(archive_demo, registry_search):
                     for name in ('studio.css', 'detail.css', 'analytics.css', 'studio-controls.css', 'selectors.css'))
     if page != 'home':
         css += '\n' + Path(__file__).with_name('workspace-v5.css').read_text(encoding='utf-8')
-    layout = page if page in ('home', 'feed', 'sector', 'analytics') else f'{page} studio-page-feed'
-    st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{layout}"></span>')
+    layout = ' studio-workspace' if page != 'home' else ''
+    shared = ' studio-page-feed' if page not in ('home', 'feed', 'sector', 'analytics') else ''
+    st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}{shared}{layout}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')
         dark = theme == 'dark'
@@ -690,13 +735,10 @@ def studio(archive_demo, registry_search):
             feed_url=f'?page=recommendations&amp;theme={theme}',
             theme_url=f'?page=home&amp;theme={other_theme}',
             theme_label='Включить светлую тему' if dark else 'Включить тёмную тему',
-            theme_icon='☀' if dark else '☾',
             image_suffix='-night' if dark else '',
         ))
         return
     header(page, theme, archive_demo)
-    if page not in ADMIN_PAGES:
-        notification_panel()
     with st.container(key='studio_section'):
         if page in ADMIN_PAGES:
             show_admin(page)
@@ -708,6 +750,8 @@ def studio(archive_demo, registry_search):
             show_recommendations(label, pipeline_summary, registry_search)
         else:
             show_page(page, archive_demo, registry_search)
+        if page not in ADMIN_PAGES:
+            notification_panel()
 
 
 def show_page(page, archive_demo, registry_search):
@@ -721,14 +765,20 @@ def show_page(page, archive_demo, registry_search):
                 st.title('Компании')
                 st.caption('Компании с ИНН и связанные события из рабочей ленты.')
             else:
-                st.title('Лента событий')
+                st.title('Все бизнес-события')
                 pipeline_summary()
         with actions:
             workspace_actions(label)
-            st.button('Обновить данные', key='studio_refresh')
-            if page in ('feed', 'companies'):
-                with st.popover('Реестр МСП'):
-                    registry_search()
+    with st.container(horizontal=True, gap='small', key='v5_workspace_links'):
+        if page != 'companies':
+            st.button('Компании', type='tertiary', key='studio_companies',
+                      on_click=_workspace_page, args=('companies',))
+        st.button('Каталог триггеров', type='tertiary', key='studio_catalog',
+                  on_click=_workspace_page, args=('triggers',))
+        st.button('Обновить данные', type='tertiary', key='studio_refresh')
+        if page in ('feed', 'companies'):
+            with st.popover('Реестр МСП'):
+                registry_search()
     try:
         candidates = load_candidates()
     except DataUnavailable as exc:
@@ -756,7 +806,7 @@ def show_page(page, archive_demo, registry_search):
         return
 
     options['sources'] = sorted({s['name'] for row in all_rows for s in row['sources'] if s.get('name')})
-    with st.container(key='studio_feed'):
+    with st.container(key='studio_feed', border=True):
         filter_panel(options, quick=True)
         applied = st.session_state.get('studio_applied_filters')
         try:

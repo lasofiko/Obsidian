@@ -11,7 +11,6 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAd
 
 from backend.models.contracts import Candidate
 from backend.models.event import Event, Source, SelectionEvent
-from ml.news_parser import NewsResult
 from shared.card_assistant import Explanation
 from shared.contracts import Company, Inn, Text
 
@@ -177,6 +176,14 @@ def load_news_observations():
     url = os.getenv("FACTSCOPE_NEWS_EVENTS_URL")
     if not url:
         return []
+    # This optional feed uses the news worker's schema. Keep its platform-specific
+    # dependencies out of the workspace startup path.
+    try:
+        from ml.news_parser import NewsResult
+    except ModuleNotFoundError as exc:
+        if exc.name != "fcntl":
+            raise
+        raise DataUnavailable("Поток обработанных новостей доступен в Linux-окружении.") from exc
     try:
         response = requests.get(url, timeout=8)
         response.raise_for_status()

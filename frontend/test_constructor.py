@@ -136,10 +136,11 @@ def test_api_success(monkeypatch):
         page = AppTest.from_file("app.py")
         page.query_params["page"] = "feed"
         page.run()
-        page.button(key="studio_apply").click().run()
+        page.button(key="studio_open_filters").click().run()
+        next(button for button in page.button if button.label == "Применить").click().run()
         assert not page.exception and any(card.label == "Событие и доказательства" for card in page.expander)
-        assert get.call_args.args[0].endswith("/api/selection")
-        assert get.call_args.kwargs["params"] == {}
+        assert any(call.args[0].endswith("/api/selection") and call.kwargs["params"] == {}
+                   for call in get.call_args_list)
         assert not page.warning
         assert any("ИНН 9900000001" in card.value for card in page.html)
         page.segmented_control(key="studio_nav").set_value("analytics").run()
@@ -229,8 +230,9 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     page.query_params["page"] = "feed"
     page.run()
     page.text_input(key="studio_filter_search").set_value("Учебная").run()
-    page.selectbox(key="studio_filter_event_type").select(event_type).run()
-    page.button(key="studio_apply").click().run()
+    page.button(key="studio_open_filters").click().run()
+    page.selectbox(key="studio_drawer_event_type").select(event_type)
+    next(button for button in page.button if button.label == "Применить").click().run()
     applied_filters = {"search": "Учебная", "event_type": event_type}
     assert page.session_state["studio_applied_filters"] == applied_filters
     assert any("9900000001" in card.value for card in page.html)

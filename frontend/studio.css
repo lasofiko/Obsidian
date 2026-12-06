@@ -516,14 +516,23 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, p, a) {
 .landing-entry { gap: 9px; min-height: 44px; }
 .landing-actions { gap: clamp(6px, 1vw, 18px); }
 .landing-nav .landing-theme {
-    display: grid;
+    display: inline-grid;
     place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    font: 22px/1 system-ui, sans-serif;
+    width: 76px;
+    height: 38px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--paper);
+    color: var(--muted);
 }
-.landing-nav .landing-theme:hover { background: var(--blue-pale); text-decoration: none !important; }
+.landing-nav .landing-theme:hover { border-color: var(--psb-orange); text-decoration: none !important; }
+.theme-symbols { display: flex; align-items: center; gap: 3px; }
+.theme-glyph { width: 32px; height: 30px; padding: 6px; border-radius: 20px; }
+.theme-sun { background: #f0e2d5; color: #8b451f; }
+html:has(.studio-theme-dark) .theme-sun { background: transparent; color: var(--muted); }
+html:has(.studio-theme-dark) .theme-moon { background: #643721; color: #ffd9bc; }
+
 .landing-case, .landing-example {
     display: grid;
     box-sizing: border-box;
@@ -1004,21 +1013,6 @@ html:has(.studio-theme-dark) {
     #workspace-card { scroll-margin-block-start: 16px; }
 }
 @media (max-width: 650px) {
-    .st-key-studio_top > [data-testid="stHorizontalBlock"] {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 4px 12px;
-    }
-    .st-key-studio_top > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { width: 100%; }
-    .st-key-studio_top > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
-        grid-column: 1 / -1;
-        grid-row: 2;
-    }
-    .st-key-studio_top > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
-        grid-column: 2;
-        grid-row: 1;
-    }
-    .st-key-studio_nav [role="radiogroup"] { justify-content: flex-start; flex-wrap: wrap; }
     .st-key-studio_brand button p { font-size: 21px; }
     .st-key-studio_section { gap: 17px; }
     .st-key-studio_page_head > [data-testid="stHorizontalBlock"] { gap: 10px; }

@@ -87,8 +87,7 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
     assert any(params and params.get("trigger_id") == "store_opening" for _, _, params, _, _ in api.calls)
     page.button(key="rec_clear_featured").click().run()
     assert not page.exception and any(card.label.startswith("Компания из теста") for card in page.expander)
-    next(field for field in page.text_input if field.label == "Название или ИНН").set_value("Нет совпадений")
-    next(button for button in page.button if button.label == "Применить").click().run()
+    page.text_input(key="rec_quick_search").set_value("Нет совпадений").run()
     assert any("По этим фильтрам компаний нет" in item.value for item in page.info)
     api.failure = True
     page.run()
@@ -105,7 +104,8 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
 
     monkeypatch.setattr(factscope_ai, "load_card_explanation", answer)
     page = setup(monkeypatch, Api())
-    assert any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
@@ -135,43 +135,50 @@ def test_risk_hold_does_not_show_an_active_product(monkeypatch):
     api = Api()
     api.item = {**ITEM, "hold": True, "has_risk": True}
     page = setup(monkeypatch, api)
-    assert not page.exception and any("предложение приостановлено" in item.value for item in page.caption)
-    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert not page.exception and any("предложение приостановлено" in item.value for item in page.html)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
     assert any("нет активной рекомендации" in item.value for item in page.caption)
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
-    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
 
 
 def test_products_require_current_rules_and_evidence(monkeypatch):
     api = Api()
     api.item = {**ITEM, "active_rules": []}
     page = setup(monkeypatch, api)
-    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception and not any(item.value == "Проверочное основание" for item in page.text)
 
     api.item = {**ITEM, "summary": {**EVENT, "has_evidence": False}}
     page.run()
-    assert not page.exception and not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert not page.exception and not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = False
     page.run()
-    assert not page.exception and not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    assert not page.exception and not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
 
 
 def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
     api = Api()
     page = setup(monkeypatch, api)
-    page.text_input[0].set_value("test-supplied-token")
+    page.button(key="rec_open_preferences").click().run()
+    next(field for field in page.text_input if field.label == "Ключ менеджера").set_value("test-supplied-token")
     next(b for b in page.button if b.label == "Войти").click().run()
     assert not page.exception
     page.button(key=f"rec_action_{EVENT_ID}_favorite").click().run()
     assert not page.exception and page.button(key=f"rec_action_{EVENT_ID}_favorite").label == "Убрать из избранного"
     assert any(payload and payload.get("action") == "favorite" and token == "test-supplied-token"
                for _, _, _, payload, token in api.calls)
+    page.button(key="rec_open_preferences").click().run()
     next(b for b in page.button if b.label == "Сбросить" and "preferences" in b.key).click().run()
     assert any(path.endswith("/preferences") and method == "PUT" and payload == {}
                for path, method, _, payload, _ in api.calls)

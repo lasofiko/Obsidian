@@ -21,13 +21,17 @@ def workspace_summary(title, *, meta=(), event=None, description=None, product=N
         detail = f'<p>{escape(reason)}</p>' if reason and not compact else ""
         hint = f'<small>{escape(product_label)}</small>' if product_label else ""
         product_html = f'<div class="v5-product">{hint}<strong>{escape(product)}</strong>{detail}</div>'
-    status_text = line(status)
     if score is not None:
-        score_html = (f'<strong class="v5-score">{score:g}<small> / 100</small></strong>'
-                      '<small>Коммерческий приоритет</small>')
+        fill = min(100, max(0, score))
+        level = "Высокий" if score >= 80 else "Средний" if score >= 60 else "Низкий"
+        score_html = (
+            f'<strong class="v5-score">{score:g}<small> / 100</small></strong>'
+            f'<small>{level} приоритет</small>'
+            f'<span class="v5-score-track" aria-hidden="true"><i style="width:{fill:g}%"></i></span>'
+        )
     else:
         score_html = ""
-    status_html = f'<p>{status_text}</p>' if status_text else ""
+    status_html = "".join(f"<p>{line((value,))}</p>" for value in status if value)
     mode = " v5-compact" if compact else ""
     st.html(f'<div class="v5-card-row{mode}"><div class="v5-card-main">'
             f'<span class="v5-company-mark" aria-hidden="true">{escape(initials)}</span><div>'
@@ -37,4 +41,4 @@ def workspace_summary(title, *, meta=(), event=None, description=None, product=N
 
 def view_mode(key):
     return st.segmented_control("Вид выдачи", ["Карточки", "Компактный список"],
-                                default="Карточки", required=True, key=key)
+                                default="Карточки", required=True, key=key, label_visibility="collapsed")
