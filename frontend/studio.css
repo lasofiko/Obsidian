@@ -266,7 +266,127 @@ html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
     width: 100%;
     object-fit: cover;
 }
-.landing-scene img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 44% center; }
+.landing-scene {
+    container-type: size;
+    overflow: hidden;
+    pointer-events: none;
+}
+.landing-photo {
+    /* Project photo pixel coordinates into the same box for the image and the glass. */
+    --photo-w: 1942;
+    --photo-h: 809;
+    --roof-x: 1094; --roof-y: 306; --roof-w: 39; --roof-h: 53;
+    --office-x: 1748; --office-y: 332; --office-w: 50; --office-h: 85;
+    --glass-x: 1493; --glass-y: 490; --glass-w: 88; --glass-h: 111;
+    --counter-x: 1164; --counter-y: 471; --counter-w: 94; --counter-h: 63;
+    position: absolute;
+    top: 50%;
+    left: 44%;
+    width: max(100%, 240.05cqh);
+    aspect-ratio: 1942 / 809;
+    transform: translate(-44%, -50%);
+}
+.landing-scene-dark .landing-photo {
+    --office-x: 1747; --office-y: 333;
+    --glass-x: 1491; --glass-y: 491;
+    --counter-x: 1162; --counter-y: 472;
+}
+.landing-photo picture, .landing-photo img { display: block; width: 100%; height: 100%; }
+.district-office-pane, .district-roof-pane, .district-shopfront, .district-counter { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+    .district-office-pane, .district-roof-pane, .district-shopfront, .district-counter {
+        display: block;
+        position: absolute;
+        left: calc(100% * var(--x) / var(--photo-w));
+        top: calc(100% * var(--y) / var(--photo-h));
+        width: calc(100% * var(--w) / var(--photo-w));
+        height: calc(100% * var(--h) / var(--photo-h));
+    }
+    .district-office-pane {
+        --x: var(--office-x); --y: var(--office-y); --w: var(--office-w); --h: var(--office-h);
+        clip-path: polygon(0 0, 100% 5%, 100% 100%, 0 97%);
+        background: linear-gradient(155deg, rgba(255,214,129,.72), rgba(255,164,77,.18) 70%),
+                    linear-gradient(180deg, transparent, rgba(55,39,19,.14));
+        animation: district-office-light 9s ease-in-out infinite;
+    }
+    .district-roof-pane {
+        --x: var(--roof-x); --y: var(--roof-y); --w: var(--roof-w); --h: var(--roof-h);
+        clip-path: polygon(0 60%, 100% 0, 100% 100%, 0 98%);
+        background: linear-gradient(130deg, #ffeac0, #f8b25b);
+        animation: district-office-light 12s -2s ease-in-out infinite;
+    }
+    .district-shopfront {
+        --x: var(--glass-x); --y: var(--glass-y); --w: var(--glass-w); --h: var(--glass-h);
+        overflow: hidden;
+        clip-path: polygon(0 0, 100% 0, 100% 96%, 0 100%);
+    }
+    .district-shopfront::after {
+        content: "";
+        position: absolute;
+        inset: -10% -55%;
+        background: linear-gradient(106deg, transparent 33%, rgba(255,231,184,.07) 39%,
+                        rgba(255,239,204,.42) 47%, rgba(255,235,195,.08) 57%, transparent 64%);
+        animation: district-glass-reflection 11s ease-in-out infinite;
+    }
+    .district-counter {
+        --x: var(--counter-x); --y: var(--counter-y); --w: var(--counter-w); --h: var(--counter-h);
+        overflow: hidden;
+        opacity: .78;
+        filter: blur(.45px);
+    }
+    /* The five rows share an origin so hands, people and parcel stay on the same counter. */
+    .district-counter > span, .district-clerk::after, .district-customer::after {
+        position: absolute;
+        inset: 0;
+        background: url("app/static/shop-counter.svg") no-repeat;
+        background-size: 100% 500%;
+    }
+    .district-counter .district-clerk { background-position: 0 0%; animation: counter-clerk 14s ease-in-out infinite; }
+    .district-counter .district-customer { background-position: 0 50%; animation: counter-customer 14s ease-in-out infinite; }
+    .district-clerk::after, .district-customer::after { content: ""; }
+    .district-clerk::after {
+        background-position: 0 25%;
+        transform-origin: 74% 62%;
+        animation: counter-offer 14s ease-in-out infinite;
+    }
+    .district-customer::after {
+        background-position: 0 75%;
+        transform-origin: 22% 60%;
+        animation: counter-reach 14s ease-in-out infinite;
+    }
+    .district-counter .district-parcel { background-position: 0 100%; animation: counter-parcel 14s ease-in-out infinite; }
+}
+@keyframes district-office-light {
+    0%, 12%, 100% { opacity: .06; }
+    36%, 60% { opacity: .88; }
+    78% { opacity: .22; }
+}
+@keyframes district-glass-reflection {
+    0%, 21% { transform: translateX(-65%); }
+    73%, 100% { transform: translateX(65%); }
+}
+@keyframes counter-clerk {
+    0%, 22%, 100% { transform: translateX(3px); }
+    39%, 53% { transform: translate(-2px, 1px); }
+}
+@keyframes counter-customer {
+    0%, 10%, 79%, 100% { transform: translateX(-65px); }
+    32%, 53% { transform: translateX(-2px); }
+}
+@keyframes counter-offer {
+    0%, 26%, 67%, 100% { transform: rotate(-20deg); }
+    42%, 52% { transform: rotate(4deg); }
+}
+@keyframes counter-reach {
+    0%, 24%, 69%, 100% { transform: rotate(18deg); }
+    42%, 55% { transform: rotate(-3deg); }
+}
+@keyframes counter-parcel {
+    0%, 24%, 100% { opacity: 0; transform: translate(22px, 4px); }
+    32% { opacity: 1; transform: translate(20px, 0); }
+    46%, 53% { opacity: 1; transform: translate(1px, -2px); }
+    79%, 98% { opacity: 1; transform: translate(-66px, 7px); }
+}
 .studio-hero-copy {
     display: grid;
     align-self: center;
@@ -287,6 +407,22 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(h1, h2, h3) {
     color: var(--landing-heading, var(--psb-blue));
     font-size: clamp(51.2px, min(8.68vw, 17.54vh), 171.5px);
     line-height: .812;
+}
+@keyframes landing-title-glint {
+    0%, 18% { background-position: 100% 50%; }
+    80%, 100% { background-position: 0% 50%; }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) {
+        [data-testid="stMain"] .studio-hero h1 {
+            --title-ink: var(--landing-heading, var(--psb-blue));
+            background-image: linear-gradient(106deg, var(--title-ink) 35%, var(--title-sheen, #435579) 49%, var(--title-ink) 63%);
+            background-size: 300% 100%;
+            background-clip: text;
+            color: transparent;
+            animation: landing-title-glint 13s ease-in-out infinite;
+        }
+    }
 }
 html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, p, a) {
     font-family: var(--ui-font);
@@ -483,18 +619,25 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, p, a) {
         container-type: size;
         mask-image: linear-gradient(transparent, black 3%, black 96%, transparent);
     }
-    .landing-scene img {
-        /* The roof and plinth occupy the lower half of the portrait photograph. */
-        position: absolute;
+    .landing-photo {
+        --photo-w: 768; --photo-h: 1365;
+        --roof-x: 164; --roof-y: 850; --roof-w: 34; --roof-h: 38;
+        --office-x: 646; --office-y: 865; --office-w: 37; --office-h: 65;
+        --glass-x: 448; --glass-y: 990; --glass-w: 71; --glass-h: 87;
+        --counter-x: 207; --counter-y: 975; --counter-w: 66; --counter-h: 44;
         left: 63%;
-        top: 50%;
         width: min(100%, 140cqh);
-        max-width: none;
-        height: auto;
+        aspect-ratio: 768 / 1365;
         transform: translate(-63%, -71%);
         mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent),
                     linear-gradient(to bottom, transparent 47%, black 52%, black 91%, transparent 98%);
         mask-composite: intersect;
+    }
+    .landing-scene-dark .landing-photo {
+        --roof-x: 161; --roof-y: 919; --roof-w: 34; --roof-h: 36;
+        --office-x: 643; --office-y: 943; --office-w: 38; --office-h: 61;
+        --glass-x: 450; --glass-y: 1066; --glass-w: 69; --glass-h: 76;
+        --counter-x: 216; --counter-y: 1046; --counter-w: 64; --counter-h: 48;
     }
     [data-testid="stMain"] .studio-hero h1 {
         font-size: clamp(51.2px, min(18.94vw, 15.36vh), 143.4px);
@@ -518,6 +661,7 @@ html:has(.studio-page-home) [data-testid="stMain"] :is(header, section, p, a) {
 }
 html:has(.studio-theme-dark) {
     --hero-backdrop: #07080a;
+    --title-sheen: #deb886;
     --portrait-sky: #090a0d;
     --story-backdrop: var(--paper);
     --landing-heading: var(--ink);
