@@ -120,17 +120,19 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
     page.button(key=f"{KEY}_ai").click().run()
     assert not page.exception and not page.chat_input
     assert any(f"ИНН {INN}" in t.value for t in page.text)
-    page.selectbox(key=factscope_ai.SUGGESTION).select("Почему эта компания?").run()
+    page.button(key="factscope_ai_prompt_0").click().run()
     initial = "Почему мне рекомендована эта компания?"
     assert received == [initial] and not page.chat_input
     assert not page.exception and any("Рекомендация основана" in item.value for item in page.text)
     assert any(item.proto.url == "https://example.test/protocol.pdf" for item in page.get("link_button"))
-    page.selectbox(key=factscope_ai.SUGGESTION).select("Другое").run()
+    page.button(key="factscope_ai_other").click().run()
     assert received == [initial] and page.chat_input
     followup = "Какие риски нужно учесть?"
     page.chat_input(key=factscope_ai.COMPOSER).set_value(followup).run()
     assert not page.exception and received == [initial, followup]
     assert [item.name for item in page.chat_message] == ["user", "assistant", "user", "assistant"]
+    page.button(key="factscope_ai_prompt_0").click().run()
+    assert not page.exception and received == [initial, followup, initial] and not page.chat_input
     page.button(key="factscope_ai_reset").click().run()
     assert not page.exception and not page.chat_message and not page.chat_input
     page.session_state[KEY] = False
@@ -168,11 +170,11 @@ reference = {"Первая компания": "1" * 64, "Вторая компа
 agent_dialog({"company_name": context, "event_id": reference} if reference else None)
 ''').run()
     composer = factscope_ai.COMPOSER
-    page.selectbox(key=factscope_ai.SUGGESTION).select("Другое").run()
+    page.button(key="factscope_ai_other").click().run()
     page.chat_input(key=composer).set_value("Как пользоваться рекомендациями?").run()
     page.radio(key="test_context").set_value("Первая компания").run()
     assert not page.exception and not page.chat_message
-    page.selectbox(key=factscope_ai.SUGGESTION).select("Другое").run()
+    page.button(key="factscope_ai_other").click().run()
     page.chat_input(key=composer).set_value("Почему рекомендована первая компания?").run()
     page.radio(key="test_context").set_value("Вторая компания").run()
     assert not page.exception and not page.chat_message

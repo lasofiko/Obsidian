@@ -12,8 +12,7 @@ CONVERSATION_LIMIT = 12
 CONVERSATIONS = "factscope_ai_conversations"
 COMPOSER = "factscope_ai_composer"
 PENDING = "factscope_ai_pending"
-SUGGESTION = "factscope_ai_suggestion"
-CUSTOM_QUESTION = "Другое"
+CUSTOM_COMPOSER = "factscope_ai_custom_composer"
 
 
 class AgentContext(TypedDict, total=False):
@@ -37,17 +36,20 @@ class AgentContext(TypedDict, total=False):
 def _reset(identity):
     st.session_state[CONVERSATIONS].pop(identity, None)
     st.session_state.pop(PENDING, None)
-    st.session_state.pop(SUGGESTION, None)
+    st.session_state.pop(CUSTOM_COMPOSER, None)
 
 
 def _queue(identity, question):
     st.session_state[PENDING] = identity, question.strip()
 
 
-def _choose_suggestion(identity, suggestions):
-    if question := suggestions.get(st.session_state[SUGGESTION]):
-        st.session_state[SUGGESTION] = None
-        _queue(identity, question)
+def _choose_suggestion(identity, question):
+    st.session_state.pop(CUSTOM_COMPOSER, None)
+    _queue(identity, question)
+
+
+def _show_composer(identity):
+    st.session_state[CUSTOM_COMPOSER] = identity
 
 
 def _compose(identity):
@@ -56,6 +58,7 @@ def _compose(identity):
 
 
 def _dismiss():
+    st.session_state.pop(CUSTOM_COMPOSER, None)
     st.session_state.pop("factscope_ai_open", None)
     st.query_params.pop("assistant", None)
 
@@ -145,22 +148,31 @@ def _answer(question, context, target, messages):
 
 def _suggestions(kind):
     if kind == "candidate":
-        return {
-            "Почему требуется проверка?": "Почему результат требует проверки?",
-            "Показать доказательства": "Какие данные подтверждают событие?",
-        }
+        return (
+            (":material/fact_check:", "Почему требуется проверка?", "Почему результат требует проверки?"),
+            (":material/description:", "Показать доказательства", "Какие данные подтверждают событие?"),
+        )
     if kind == "overview":
-        return {
-            "С кого начать": "Какие компании наиболее перспективны сегодня?",
-            "Таблица рекомендаций": "Покажи таблицу рекомендаций",
-            "По типам событий": "Построй диаграмму рекомендаций по типам событий",
-        }
-    return {
-        "Почему эта компания?": "Почему мне рекомендована эта компания?",
-        "Проверить риски": "Какие риски необходимо учитывать?",
-        "Таблица событий": "Покажи таблицу событий компании",
-        "По типам событий": "Построй диаграмму событий по типам",
-    }
+        return (
+            (":material/flag:", "С кого начать", "Какие компании наиболее перспективны сегодня?"),
+            (":material/table_chart:", "Таблица рекомендаций", "Покажи таблицу рекомендаций"),
+            (":material/bar_chart:", "По типам событий", "Построй диаграмму рекомендаций по типам событий"),
+        )
+    return (
+        (":material/description:", "Почему эта компания?", "Почему мне рекомендована эта компания?"),
+        (":material/fact_check:", "Проверить риски", "Какие риски необходимо учитывать?"),
+        (":material/table_chart:", "Таблица событий", "Покажи таблицу событий компании"),
+        (":material/bar_chart:", "По типам событий", "Построй диаграмму событий по типам"),
+    )
+
+
+def _quick_questions(identity, kind):
+    with st.container(horizontal=True, key="factscope_ai_prompts", gap="small"):
+        for index, (icon, label, suggestion) in enumerate(_suggestions(kind)):
+            st.button(label, icon=icon, key=f"factscope_ai_prompt_{index}",
+                      on_click=_choose_suggestion, args=(identity, suggestion))
+        st.button("Другое", icon=":material/edit:", key="factscope_ai_other",
+                  on_click=_show_composer, args=(identity,))
 
 
 def _context_source(context):
@@ -215,14 +227,12 @@ def agent_dialog(context: AgentContext | None = None):
                         st.caption("Для этой записи нет карточки с данными, доступными помощнику.")
                     else:
                         st.caption("Уточните причину рекомендации, проверьте источник или сравните данные.")
+                        _quick_questions(identity, target["kind"])
                         _context_source(context)
         if target:
-            suggestions = _suggestions(target["kind"])
-            with st.container(key="factscope_ai_prompts"):
-                selected = st.selectbox("Быстрые вопросы", [*suggestions, CUSTOM_QUESTION], index=None,
-                                        placeholder="Выберите вопрос", key=SUGGESTION,
-                                        on_change=_choose_suggestion, args=(identity, suggestions))
-            if selected == CUSTOM_QUESTION:
+            if messages or question:
+                _quick_questions(identity, target["kind"])
+            if st.session_state.get(CUSTOM_COMPOSER) == identity:
                 st.chat_input("Сообщение помощнику", key=COMPOSER, on_submit=_compose,
                               args=(identity,), max_chars=1000)
         st.caption("Используйте только открытые данные. Запрос может обработать языковая модель.")
