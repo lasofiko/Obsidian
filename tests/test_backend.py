@@ -64,7 +64,7 @@ def test_extended_signals_queue_api_risk_and_reapply(isolated_db, tmp_path):
     selected, = client.get("/api/selection", params={"rule_id": "equipment_purchase", "product": "Лизинг оборудования"}).json()
     assert selected["event_id"] == event["event_id"] and selected["evidence"][0]["quote"] == evidence
     assert len(client.get("/notifications").json()) == 1
-    assert len(client.get("/api/trigger-catalog").json()["rules"]) == 64
+    assert len(client.get("/api/trigger-catalog").json()["rules"]) == 74
     assert client.get("/api/companies", params={"search": inn}).json()[0]["inn"] == inn
     assert reapply_rules()["changed"] == 0
 
@@ -104,6 +104,124 @@ def isolated_db(monkeypatch, request):
         with admin.begin() as conn:
             conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         admin.dispose()
+
+
+def test_synthetic_contract_updates_through_worker_and_api(isolated_db):
+    client = TestClient(app)
+    assert run_demo(contract_terms="open")["published"] == 3
+    response = client.get("/api/selection", params={"event_type": "procurement_contract_terms"})
+    assert response.status_code == 200
+    assert len(response.json()) == 3
+    assert {rule_id for event in response.json() for trigger in event["triggers"]
+            for rule_id in trigger["matched_rule_ids"]} == {
+        "advance_return_security", "warranty_after_completion", "contract_guarantee_extension",
+        "contract_guarantee_amount_increase", "contract_banking_support_required",
+    }
+    assert run_demo(contract_terms="open")["published"] == 0
+    assert len(client.get("/notifications").json()) == 3
+    assert run_demo(contract_terms="closed")["state"] == "finished"
+    assert client.get("/api/selection", params={"event_type": "procurement_contract_terms"}).json() == []
+    assert [notice["kind"] for notice in client.get("/notifications").json()] == (
+        ["published"] * 3 + ["no_matching_rule"] * 3
+    )
+    assert run_demo(contract_terms="open")["published"] == 0
+    assert not client.get("/events").json()
+
+
+def test_admin_moderation_changes_feed_and_keeps_audit(isolated_db):
+    from datetime import date
+
+    from backend.database.events import save_result
+    from backend.models.contracts import RawDocument
+    from backend.pipeline import build_event
+    from backend.reapply_rules import reapply_rules
+    from backend.recommendation_managers import token_hash
+    from backend.rules import load_rules
+
+    admin_key, manager_key = "a" * 43, "b" * 43
+    with registry.engine.begin() as conn:
+        for token, can_moderate in ((admin_key, True), (manager_key, False)):
+            conn.exec_driver_sql(
+                "INSERT INTO recommendation_managers (id,name,token_hash,can_moderate) VALUES (%s,%s,%s,%s)",
+                (uuid4(), "Проверяющий", token_hash(token), can_moderate),
+            )
+    client = TestClient(app, headers={"Authorization": f"Bearer {admin_key}"})
+    assert TestClient(app).get("/api/admin/reviews/queue").status_code == 401
+    assert TestClient(app).get("/api/admin/reviews/queue", headers={
+        "Authorization": f"Bearer {manager_key}"}).status_code == 403
+    assert client.get("/api/admin/session").json() == {"name": "Проверяющий"}
+
+    inn = "6163219921"
+    registry.import_companies([Company(inn=inn, name="ООО Реестр", as_of=date.today())], control_dataset=True)
+    document = RawDocument(document_id="review-test", text="Комиссия признала победителя закупки.",
+                           source={"name": "Протокол", "url": "https://example.org/review"})
+    unverified = Candidate(status="unverified", event_key="review-test:1", inn=inn,
+                           event_type="construction_tender_won", description=document.text,
+                           reason="Нужна проверка протокола", evidence=document.text)
+    save_result(document, unverified, None)
+    row, = client.get("/api/admin/reviews/queue").json()
+    candidate_url = f"/api/admin/candidates/{row['reference']}/review"
+    verified = Candidate.model_validate(
+        {**unverified.model_dump(), "status": "verified", "company_name": "ООО Реестр"})
+    rules = load_rules()
+    assert client.post(candidate_url, json={
+        "request_id": str(uuid4()), "processed_at": row["processed_at"],
+        "action": "hold", "comment": "Нужна сверка протокола",
+    }).json() == {"outcome": "hold"}
+    assert save_result(document, verified, build_event(document, verified, rules)) == 0
+    row, = client.get("/api/admin/reviews/queue").json()
+    assert row["outcome"] == "admin_hold" and client.get("/events").json() == []
+    payload = {"request_id": str(uuid4()), "processed_at": row["processed_at"],
+               "action": "approve", "comment": "Победитель и ИНН сверены"}
+    assert client.post(candidate_url, json=payload).json() == {"outcome": "review_published"}
+    assert client.post(candidate_url, json=payload).json() == {"outcome": "review_published"}
+    assert client.get("/api/admin/reviews/queue").json() == []
+    event, = client.get("/events").json()
+    assert event["company_name"] == "ООО Реестр"
+    assert len(client.get("/api/triggers").json()) == 1
+
+    signal_url = f"/api/admin/signals/{event['event_id']}/review"
+    decision = {"request_id": str(uuid4()), "revision": 2, "action": "withdraw", "comment": "Новая редакция"}
+    assert client.post(signal_url, json=decision).status_code == 409
+    assert client.post(signal_url, json={**decision, "revision": 1}).json() == {"outcome": "review_withdrawn"}
+    assert client.get("/events").json() == client.get("/api/triggers").json() == []
+    assert save_result(document, verified, build_event(document, verified, rules)) == 0
+    assert reapply_rules(apply=True)["changed"] == 0
+    assert client.get("/events").json() == []
+    journal = client.get("/api/admin/reviews/journal").json()
+    assert [row["action"] for row in journal] == ["withdraw", "approve", "hold"]
+    assert [row["kind"] for row in client.get("/notifications").json()] == ["review_published", "review_withdrawn"]
+    newer = verified.model_copy(update={"revision": 2})
+    assert save_result(document, newer, build_event(document, newer, rules)) == 1
+    other_inn = "0800002254"
+    registry.import_companies([Company(inn=other_inn, name="ООО Второй участник", as_of=date.today())],
+                              control_dataset=True)
+    other = newer.model_copy(update={"inn": other_inn, "company_name": "ООО Второй участник"})
+    other_doc = document.model_copy(update={"document_id": "other-review-test"})
+    assert save_result(other_doc, other, build_event(other_doc, other, rules)) == 0
+    assert client.get("/events").json() == []
+    conflicts = client.get("/api/admin/reviews/queue").json()
+    assert {row["candidate"]["inn"] for row in conflicts} == {inn, other_inn}
+    chosen = next(row for row in conflicts if row["candidate"]["inn"] == inn)
+    assert client.post(f"/api/admin/candidates/{chosen['reference']}/review", json={
+        "request_id": str(uuid4()), "processed_at": chosen["processed_at"],
+        "action": "approve", "comment": "Сверено с последней версией протокола",
+    }).json() == {"outcome": "review_published"}
+    assert save_result(other_doc, other, build_event(other_doc, other, rules)) == 0
+    assert client.get("/events").json()[0]["inn"] == inn
+
+    rejected_doc = document.model_copy(update={"document_id": "rejected-review-test"})
+    rejected = unverified.model_copy(update={"event_key": "review-test:rejected"})
+    save_result(rejected_doc, rejected, None)
+    row, = client.get("/api/admin/reviews/queue").json()
+    assert client.post(f"/api/admin/candidates/{row['reference']}/review", json={
+        "request_id": str(uuid4()), "processed_at": row["processed_at"],
+        "action": "reject", "comment": "Сигнал не подтверждён",
+    }).json() == {"outcome": "reject"}
+    replay = verified.model_copy(update={"event_key": rejected.event_key})
+    assert save_result(rejected_doc, replay, build_event(rejected_doc, replay, rules)) == 0
+    assert len(client.get("/events").json()) == 1
+    assert client.get("/api/admin/reviews/queue").json() == []
 
 
 @pytest.mark.parametrize("isolated_db", ["0002"], indirect=True)
@@ -506,15 +624,22 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
     page.run()
-    assert not page.exception
-    assert any("6163219921" in entry.value for entry in page.caption)
+    assert not page.exception and not page.error
+    assert any("ИНН 6163219921" in entry.value for entry in page.html)
     page.text_input(key="studio_filter_search").set_value("0000000000").run()
     assert any("Подходящих событий нет" in entry.value for entry in page.info)
     page.text_input(key="studio_filter_search").set_value("6163219921").run()
-    assert not page.exception
-    assert any("6163219921" in entry.value for entry in page.caption)
+    assert not page.exception and not page.error
+    assert any("ИНН 6163219921" in entry.value for entry in page.html)
     assert any("Победа в строительном тендере" in entry.value for entry in page.html)
-    assert page.button(key="studio_open_source").label == "Цитаты и источники"
+    event, = client.get("/api/selection", params={"search": "6163219921"}).json()
+    card_key = f"v5_event_event:{event['event_id']}"
+    page.query_params["selected"] = f"event:{event['event_id']}"
+    page.run()
+    assert not page.exception and any(entry.value == "6163219921" for entry in page.code)
+    page.button(key=f"{card_key}_open_source").click().run()
+    assert not page.exception
+    assert any(link.proto.url == event["sources"][0]["url"] for link in page.get("link_button"))
 
 
 def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monkeypatch):

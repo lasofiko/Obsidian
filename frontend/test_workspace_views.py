@@ -1,7 +1,7 @@
 from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
-from frontend import studio
+from frontend import recommendation_feed, studio, workspace_admin, workspace_catalog
 
 
 def rendered(page):
@@ -74,3 +74,94 @@ studio(False, lambda: st.text("Поиск в реестре"))
     assert page.pills(key="studio_status").value == "archive" and page.info
     page.button(key="studio_clear_filters").click().run()
     assert page.pills(key="studio_status").value == "all"
+
+
+def _workspace_app():
+    return AppTest.from_string("""
+from frontend.studio import studio
+studio(False, lambda: None)
+""")
+
+
+def test_v5_catalog_uses_api_and_opens_rule_filter(monkeypatch):
+    seen = []
+
+    def api(path, **kwargs):
+        if path == "/api/trigger-catalog":
+            return {"rules": [
+                {"id": "test-rule", "name": "Проверочный триггер", "type": "product", "product": "Кредит"},
+                {"id": "risk", "name": "Риск-сигнал", "type": "risk"},
+            ]}
+        if path == "/api/recommendations/filters":
+            return {"triggers": {"test-rule": "Проверочный триггер"}}
+        if path == "/api/triggers/featured":
+            return []
+        if path == "/api/recommendations":
+            seen.append(kwargs["params"])
+            return {"total": 0, "items": [], "next_cursor": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(studio, "notification_panel", lambda: None)
+    monkeypatch.setattr(studio, "pipeline_summary", lambda: None)
+    monkeypatch.setattr(workspace_catalog, "recommendation_api", api)
+    monkeypatch.setattr(recommendation_feed, "recommendation_api", api)
+    page = _workspace_app()
+    page.query_params["page"] = "triggers"
+    page.run()
+    page.text_input(key="catalog_search").set_value("кредит").run()
+    assert not page.exception and [heading.value for heading in page.subheader] == ["Проверочный триггер"]
+    page.button(key="catalog_pick_test-rule").click().run()
+    assert not page.exception and page.query_params["page"] == "recommendations"
+    assert seen[-1]["trigger_id"] == "test-rule"
+
+
+def test_admin_uses_authenticated_api_for_queue_and_journal(monkeypatch):
+    seen = []
+
+    def api(path, token, **kwargs):
+        seen.append((path, token))
+        if path == "session":
+            return {"name": "Проверяющий"}
+        if path == "reviews/queue":
+            return []
+        if path == "reviews/journal":
+            return [{"title": "ООО Пример", "actor_name": "Проверяющий", "outcome": "review_withdrawn",
+                     "comment": "Протокол заменён", "created_at": "2026-12-06T09:00:00+00:00"}]
+        raise AssertionError(path)
+
+    monkeypatch.setattr(studio, "notification_panel", lambda: None)
+    monkeypatch.setattr(workspace_admin, "admin_api", api)
+    page = _workspace_app()
+    page.query_params["page"] = "admin-queue"
+    page.run()
+    assert not page.exception and page.title[0].value == "Очередь проверки"
+    assert not seen
+    next(field for field in page.text_input if field.label == "Ключ администратора").set_value("admin-key")
+    next(button for button in page.button if button.label == "Войти").click().run()
+    assert ("reviews/queue", "admin-key") in seen
+    page.segmented_control(key="studio_admin_nav").set_value("admin-log").run()
+    assert not page.exception and page.title[0].value == "Журнал решений"
+    assert [heading.value for heading in page.subheader] == ["ООО Пример"]
+    assert ("reviews/journal", "admin-key") in seen
+
+
+def test_admin_sends_revision_and_comment_to_api(monkeypatch):
+    sent = []
+
+    def api(path, token, *, payload):
+        sent.append((path, token, payload))
+        return {"outcome": "review_withdrawn"}
+
+    monkeypatch.setattr(workspace_admin, "admin_api", api)
+    page = AppTest.from_string(
+        'from frontend.workspace_admin import _decision\n'
+        '_decision("admin-key", "signals/current/review", {"revision": 3}, {"withdraw": "Снять сигнал"})'
+    ).run()
+    page.button[0].click().run()
+    assert page.error and not sent
+    page.text_area[0].set_value("Протокол заменён")
+    page.button[0].click().run()
+    path, token, values = sent[0]
+    assert (path, token) == ("signals/current/review", "admin-key")
+    assert values["revision"] == 3 and values["action"] == "withdraw"
+    assert values["comment"] == "Протокол заменён" and values["request_id"]

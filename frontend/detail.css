@@ -88,3 +88,23 @@ html:has(.studio-page-feed) [data-testid="stPopoverBody"] {
 }
 .event-company-facts dt { color: var(--muted); }
 .event-company-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+dl.company-contacts {
+    margin: 0;
+    padding: 0;
+    color: var(--ink);
+    font: 15px/1.5 var(--ui-font);
+}
+.company-contacts > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    padding-block: 3px;
+}
+.company-contacts dt { flex: 0 0 10em; color: var(--muted); }
+.company-contacts dd { flex: 1 1 12em; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.company-contact-source { margin-top: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+:is(.company-contacts, .company-contact-source) a { color: var(--action); text-underline-offset: 3px; }
+:is(.company-contacts, .company-contact-source) a:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+}

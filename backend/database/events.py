@@ -107,19 +107,22 @@ def _current_publication_proof(conn, event_id, source):
     ).one()
 
 
-def apply_revision(conn, candidate, event, raw_record_id=None):
+def apply_revision(conn, candidate, event, raw_record_id=None, *, moderated=False):
     from backend.pipeline import event_id_for
 
     event_id = event_id_for(candidate.event_key)
     conn.exec_driver_sql("INSERT INTO event_state (event_id) VALUES (%s) ON CONFLICT DO NOTHING", (event_id,))
-    revision, winner, disputed = conn.exec_driver_sql(
-        "SELECT revision, winner_inn, winner_conflict FROM event_state WHERE event_id=%s FOR UPDATE",
+    revision, winner, disputed, resolved = conn.exec_driver_sql(
+        "SELECT revision, winner_inn, winner_conflict, manually_resolved "
+        "FROM event_state WHERE event_id=%s FOR UPDATE",
         (event_id,),
     ).one()
     if candidate.revision < revision:
         return "stale"
     inn = candidate.inn if candidate.status == "verified" else None
-    if candidate.revision == revision:
+    if candidate.revision == revision and not moderated:
+        if resolved:
+            return "already_processed" if inn and winner == inn else "stale"
         if disputed:
             return "winner_conflict"
         if not (inn and winner and inn != winner):
@@ -134,15 +137,15 @@ def apply_revision(conn, candidate, event, raw_record_id=None):
         })
         return "winner_conflict"
 
-    conn.exec_driver_sql("UPDATE event_state SET revision=%s, winner_inn=%s, winner_conflict=false "
-                         "WHERE event_id=%s", (candidate.revision, inn, event_id))
+    conn.exec_driver_sql("UPDATE event_state SET revision=%s, winner_inn=%s, winner_conflict=false, "
+                         "manually_resolved=%s WHERE event_id=%s", (candidate.revision, inn, moderated, event_id))
     previous = conn.exec_driver_sql("SELECT payload FROM events WHERE event_id=%s", (event_id,)).fetchone()
     if event:
         payload = event.model_dump(mode="json")
         notice_date = candidate.event_date.isoformat() if candidate.event_date else None
         source = payload["sources"][0]
         evidence = candidate.publication_evidence(source["url"])
-        if previous and previous[0] == payload:
+        if previous and previous[0] == payload and not moderated:
             if raw_record_id is None:
                 return "unchanged"
             previous_evidence, previous_date = _current_publication_proof(conn, event_id, source)
@@ -157,7 +160,7 @@ def apply_revision(conn, candidate, event, raw_record_id=None):
             conn.exec_driver_sql("DELETE FROM triggers WHERE event_id=%s", (event_id,))
             conn.exec_driver_sql("INSERT INTO triggers(event_id,rule_id,payload) VALUES (%s,%s,%s)",
                                  [(event_id, t["rule_id"], Jsonb(t)) for t in payload["triggers"]])
-        kind = "updated" if previous else "published"
+        kind = "review_published" if moderated else "updated" if previous else "published"
         payload.update(event_date=notice_date, evidence=evidence)
     else:
         conn.exec_driver_sql("DELETE FROM events WHERE event_id=%s", (event_id,))
@@ -259,8 +262,19 @@ def _stored_court_key(conn, event_key):
 
 
 def _save_locked_result(conn, document, candidate, event, raw_record_id, detail):
+    stored_document = Jsonb(document.model_dump(mode="json"))
     outcome = "unverified"
-    if candidate.status != "unverified":
+    moderation = None
+    if candidate.status == "verified":
+        moderation = conn.exec_driver_sql("""
+            SELECT action FROM admin_reviews
+            WHERE target='candidate:' || encode(sha256(convert_to(%s::jsonb::text,'UTF8')), 'hex')
+              AND revision=%s
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        """, (stored_document, candidate.revision)).scalar()
+    if moderation in {"hold", "reject"}:
+        outcome = "admin_hold" if moderation == "hold" else "admin_rejected"
+    elif candidate.status != "unverified":
         if candidate.event_type == "court_enforcement":
             event_key = _stored_court_key(conn, candidate.event_key)
             if event_key != candidate.event_key:
@@ -279,7 +293,7 @@ def _save_locked_result(conn, document, candidate, event, raw_record_id, detail)
            ON CONFLICT (source_name,document_id,document_digest) DO UPDATE
            SET candidate=EXCLUDED.candidate, outcome=EXCLUDED.outcome, processed_at=now()""",
         (document.source.name, document.document_id, Jsonb(candidate.model_dump(mode="json")),
-         outcome, Jsonb(document.model_dump(mode="json")))
+         outcome, stored_document)
     )
     if raw_record_id is not None:
         conn.exec_driver_sql(

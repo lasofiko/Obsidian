@@ -2,7 +2,6 @@ from streamlit.testing.v1 import AppTest
 
 from frontend import factscope_ai, recommendation_feed, studio
 from frontend.data_provider import DataUnavailable
-from frontend.factscope_ai import QUESTIONS
 from shared.card_assistant import Explanation
 
 INN = "6163219921"
@@ -10,7 +9,7 @@ EVENT_ID = "c" * 64
 KEY = f"rec_company_{INN}"
 TRIGGERS = ["tender_winner_credit", "store_opening", "secured_tender_win"]
 EVENT = {"event_type": "construction_tender_won", "description": "Результат из контрольного протокола",
-         "rule_ids": [TRIGGERS[0]], "has_products": True, "has_evidence": True, "status": "verified",
+         "rule_ids": [TRIGGERS[0]], "status": "verified", "has_products": True, "has_evidence": True,
          "triggers": [{"type": "product", "rule_id": TRIGGERS[0], "situation": "Победа в строительном тендере",
                        "product_id": "contract_credit", "product": "Кредит на исполнение контракта",
                        "reason": "Проверочное основание", "checks": ["Уточнить статус контракта"]}]}
@@ -39,7 +38,9 @@ class Api:
         if path == "/api/recommendations":
             if self.failure:
                 raise DataUnavailable("Сервис рекомендаций недоступен.")
-            return {"items": [] if params.get("trigger_id") in TRIGGERS[1:] else [{**self.item, "favorite": self.favorite}],
+            items = [] if params.get("trigger_id") in TRIGGERS[1:] or params.get("search") else [
+                {**self.item, "favorite": self.favorite}]
+            return {"items": items,
                     "total": 1, "next_cursor": None if params.get("cursor") else "page2"}
         if path.endswith("/interaction"):
             if payload["action"] == "favorite":
@@ -52,12 +53,14 @@ class Api:
         if path.endswith("/preferences"):
             return payload
         if path == f"/api/recommendations/{EVENT_ID}":
+            item = self.item
             proof = {"source_name": "ЕИС", "url": "https://example.test/protocol.pdf",
                      "fragments": [{"quote": "<script>цитата</script>"}], "structured": {"winner_inn": INN}}
             return {"company": {"name": "Сокр. компания", "full_name": "Полное юридическое наименование"},
-                    "has_risk": self.item["has_risk"], "hold": self.item["hold"],
-                    "events": [{"event_id": EVENT_ID, "summary": EVENT, "eligible": self.item["eligible"], "active_products": ["contract_credit"],
-                                "evidence": [proof]}]}
+                    "has_risk": item["has_risk"], "hold": item["hold"],
+                    "events": [{"event_id": EVENT_ID, "summary": item["summary"], "eligible": item["eligible"],
+                                "active_products": item["active_products"], "active_rules": item["active_rules"],
+                                "amount": 1250000.50, "evidence": [proof] if item["summary"]["has_evidence"] else []}]}
         raise AssertionError(path)
 
 
@@ -73,52 +76,62 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
     api = Api()
     page = setup(monkeypatch, api)
     assert not page.exception and any(title.value == "Рекомендации для вас" for title in page.title)
-    assert any("Компаний 1" in caption.value for caption in page.caption)
-    assert not any(button.key == "rec_pick_store_opening" for button in page.button)
-    assert any("Компания из теста" in entry.value for entry in page.html)
-    assert any("Проверочное основание" in entry.value for entry in page.html)
+    assert [m.value for m in page.metric] == ["1", "0", "0"]
+    assert any(card.label.startswith("Компания из теста") for card in page.expander)
     assert not any(path == f"/api/recommendations/{EVENT_ID}" for path, *_ in api.calls)
     page.button(key="rec_next").click().run()
     assert any(params and params.get("cursor") == "page2" for _, _, params, _, _ in api.calls)
-    page.button(key="rec_pick_tender_winner_credit").click().run()
-    assert not page.exception and any(header.value == "tender_winner_credit" for header in page.header)
-    assert not any(button.key == "rec_pick_tender_winner_credit" for button in page.button)
-    assert any(params and params.get("trigger_id") == "tender_winner_credit" for _, _, params, _, _ in api.calls)
+    page.button(key="rec_pick_store_opening").click().run()
+    assert not page.exception and any("Подходящих компаний нет" in item.value for item in page.info)
+    assert any(params and params.get("trigger_id") == "store_opening" for _, _, params, _, _ in api.calls)
     page.button(key="rec_clear_featured").click().run()
-    assert not page.exception and any("Компания из теста" in entry.value for entry in page.html)
+    assert not page.exception and any(card.label.startswith("Компания из теста") for card in page.expander)
+    page.text_input(key="rec_quick_search").set_value("Нет совпадений").run()
+    assert any("По этим фильтрам компаний нет" in item.value for item in page.info)
     api.failure = True
     page.run()
-    assert page.error and not any("Подходящих компаний нет" in item.value for item in page.info)
+    assert page.error and not any("компаний нет" in item.value.lower() for item in page.info)
 
 
 def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
+    received = []
+
     def answer(target, question, *, token=None):
         assert target == {"kind": "recommendation", "reference": EVENT_ID}
-        assert question == QUESTIONS[0]
+        received.append(question)
         return Explanation(answer="Рекомендация основана на протоколе.", mode="card", citations=[
             {"quote": "Фрагмент протокола", "source_url": "https://example.test/protocol.pdf", "name": "ЕИС"}
         ])
 
     monkeypatch.setattr(factscope_ai, "load_card_explanation", answer)
     page = setup(monkeypatch, Api())
+    assert any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
     assert any(c.value == INN for c in page.code)
     assert any("Полное юридическое наименование" in c.value for c in page.text)
+    assert any(c.value == "Событие подтверждено" for c in page.caption)
+    assert any("1\u00a0250\u00a0000,50\u00a0₽" in c.value for c in page.text)
     assert any("&lt;script&gt;цитата&lt;/script&gt;" in h.value for h in page.html)
     assert any("Структурированное доказательство" in c.value for c in page.caption)
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
     page.button(key=f"{KEY}_ai").click().run()
-    assert not page.exception and page.button(key="factscope_ai_send").disabled
+    composer = "factscope_ai_composer"
+    assert not page.exception and page.chat_input(key=composer)
     assert any(f"ИНН {INN}" in t.value for t in page.text)
-    page.selectbox(key="factscope_ai_suggestions").set_value(QUESTIONS[0]).run()
-    assert page.text_input(key="factscope_ai_question").value == QUESTIONS[0]
-    page.button(key="factscope_ai_send").click().run()
+    page.button(key="factscope_ai_prompt_0").click().run()
+    initial = "Почему мне рекомендована эта компания?"
+    assert received == [initial]
     assert not page.exception and any("Рекомендация основана" in item.value for item in page.text)
     assert any(item.proto.url == "https://example.test/protocol.pdf" for item in page.get("link_button"))
-    page.button(key="factscope_ai_close").click().run()
-    assert not page.exception and not any(button.key == "factscope_ai_send" for button in page.button)
+    followup = "Какие риски нужно учесть?"
+    page.chat_input(key=composer).set_value(followup).run()
+    assert not page.exception and received == [initial, followup]
+    assert [item.name for item in page.chat_message] == ["user", "assistant", "user", "assistant"]
+    page.button(key="factscope_ai_reset").click().run()
+    assert not page.exception and not page.chat_message
     page.session_state[KEY] = False
     page.run()
     assert not page.code
@@ -126,28 +139,80 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
 
 def test_risk_hold_does_not_show_an_active_product(monkeypatch):
     api = Api()
-    api.item = {**ITEM, "eligible": False, "hold": True, "has_risk": True}
+    api.item = {**ITEM, "hold": True, "has_risk": True}
     page = setup(monkeypatch, api)
-    assert not page.exception and any("предложение приостановлено" in warning.value for warning in page.warning)
-    assert not any('class="rec-product"' in entry.value for entry in page.html)
+    assert not page.exception and any("предложение приостановлено" in item.value for item in page.html)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
-    assert any("нет активной рекомендации" in caption.value for caption in page.caption)
+    assert any("нет активной рекомендации" in item.value for item in page.caption)
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
-    assert not any(entry.value == "Кредит на исполнение контракта" for entry in page.text)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
+
+
+def test_assistant_keeps_dialogues_separate(monkeypatch):
+    def answer(target, question, *, token=None):
+        return Explanation(answer=question, mode="card")
+
+    monkeypatch.setattr(factscope_ai, "load_card_explanation", answer)
+    page = AppTest.from_string('''
+import streamlit as st
+from frontend.factscope_ai import agent_dialog
+
+context = st.radio("Карточка", ["Обзор", "Первая компания", "Вторая компания"], key="test_context")
+reference = {"Первая компания": "1" * 64, "Вторая компания": "2" * 64}.get(context)
+agent_dialog({"company_name": context, "event_id": reference} if reference else None)
+''').run()
+    composer = "factscope_ai_composer"
+    page.chat_input(key=composer).set_value("Как пользоваться рекомендациями?").run()
+    page.radio(key="test_context").set_value("Первая компания").run()
+    assert not page.exception and not page.chat_message
+    page.chat_input(key=composer).set_value("Почему рекомендована первая компания?").run()
+    page.radio(key="test_context").set_value("Вторая компания").run()
+    assert not page.exception and not page.chat_message
+    page.radio(key="test_context").set_value("Первая компания").run()
+    assert page.chat_message[0].text[0].value == "Почему рекомендована первая компания?"
+    page.button(key="factscope_ai_reset").click().run()
+    assert not page.exception and not page.chat_message
+    page.radio(key="test_context").set_value("Обзор").run()
+    assert page.chat_message[0].text[0].value == "Как пользоваться рекомендациями?"
+
+
+def test_products_require_current_rules_and_evidence(monkeypatch):
+    api = Api()
+    api.item = {**ITEM, "active_rules": []}
+    page = setup(monkeypatch, api)
+    assert not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
+    page.session_state[KEY] = True
+    page.run()
+    assert not page.exception and not any(item.value == "Проверочное основание" for item in page.text)
+
+    api.item = {**ITEM, "summary": {**EVENT, "has_evidence": False}}
+    page.run()
+    assert not page.exception and not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
+    page.session_state[KEY] = False
+    page.run()
+    assert not page.exception and not any('class="v5-product"' in item.value and "Кредит на исполнение контракта" in item.value
+               for item in page.html)
 
 
 def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
     api = Api()
     page = setup(monkeypatch, api)
-    page.text_input[0].set_value("test-supplied-token")
+    next(field for field in page.text_input if field.label == "Ключ менеджера").set_value("test-supplied-token")
     next(b for b in page.button if b.label == "Войти").click().run()
     assert not page.exception
     page.button(key=f"rec_action_{EVENT_ID}_favorite").click().run()
     assert not page.exception and page.button(key=f"rec_action_{EVENT_ID}_favorite").label == "Убрать из избранного"
     assert any(payload and payload.get("action") == "favorite" and token == "test-supplied-token"
                for _, _, _, payload, token in api.calls)
+    page.session_state["rec_profile"] = True
+    page.run()
     next(b for b in page.button if b.label == "Сбросить" and "preferences" in b.key).click().run()
     assert any(path.endswith("/preferences") and method == "PUT" and payload == {}
                for path, method, _, payload, _ in api.calls)

@@ -161,7 +161,7 @@ def run_checks(mode, directory):
         if mode == "test":
             dc("run", "--rm", "--no-deps", "-T", "-e", "FACTSCOPE_TEST_DB=1",
                "-e", "TENDER_LOCAL_ONLY=0", "worker",
-               "python", "-m", "pytest", "-q", "-rs", "--require-all-tests", "-p", "no:cacheprovider",
+               "python", "-m", "pytest", "-q", "-ra", "--require-all-tests", "-p", "no:cacheprovider",
                "tests", "ml", "frontend", "collectors")
         for _ in range(2):
             dc("run", "--rm", "--no-deps", "-T", "worker", "python", "-m", "backend.registry_demo")
@@ -169,7 +169,7 @@ def run_checks(mode, directory):
             assert len(events) == 1 and events[0]["inn"] == "6163219921"
             notifications = get(api + "/notifications")
             assert len(get(api + "/api/triggers")) == len(notifications) == 1
-            assert len(get(api + "/api/trigger-catalog")["rules"]) == 64
+            assert len(get(api + "/api/trigger-catalog")["rules"]) == 74
             selection = get(api + "/api/selection")
             assert len(selection) == 1 and selection[0]["event_id"] == events[0]["event_id"]
         # Exercise the actual container-to-container API URL used by Streamlit.
@@ -216,19 +216,26 @@ ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT.replace("04.12.2026", tod
                                       "Worker не записал ошибку недоступного источника")
             assert "/app/tender-input/unavailable.json" in failure_status
             dc("exec", "-T", "frontend", "python", "-c", """
+from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
 page = AppTest.from_file("frontend/app.py", default_timeout=20)
 page.query_params["page"] = "feed"
 page.run()
-assert not page.exception, page.exception
-assert any("7700000009" in entry.value for entry in page.caption)
+assert not page.exception and not page.error, (page.exception, page.error)
+markup = BeautifulSoup("".join(entry.value for entry in page.html), "html.parser")
+assert any("ИНН 7700000009" in entry.get_text() for entry in markup.select(".v5-card-meta"))
+page.segmented_control(key="studio_view_mode").set_value("Компактный список").run()
+assert not page.exception and not page.error, (page.exception, page.error)
+assert any(entry.value == "7700000009" for entry in page.code)
 recommended = AppTest.from_file("frontend/app.py", default_timeout=20).run()
 assert not recommended.exception and not recommended.error
-assert any("7700000009" in entry.value for entry in recommended.caption)
+markup = BeautifulSoup("".join(entry.value for entry in recommended.html), "html.parser")
+assert any("ИНН 7700000009" in entry.get_text() for entry in markup.select(".v5-card-meta"))
 recommended.session_state["rec_company_7700000009"] = True
 recommended.run()
 assert not recommended.exception and any(entry.value == "7700000009" for entry in recommended.code)
+assert any("Найти контакты" == button.label for button in recommended.button)
 """, second=True)
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)

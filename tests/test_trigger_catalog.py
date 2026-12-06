@@ -76,11 +76,21 @@ EXAMPLES = [
     ("supplier_registry_entry", "Компания включена в реестр недобросовестных поставщиков"),
     ("revenue_decline", "Сопоставимая отчётность подтверждает снижение выручки"),
     ("major_contract_termination", "Компания расторгла крупный контракт"),
+    ("delivered_supply_factoring", "Компания отгрузила товар, покупатель принял поставку с отсрочкой оплаты"),
+    ("customs_payment_security", "Компания подала таможенную декларацию. Требуется обеспечение уплаты таможенных платежей"),
+    ("early_vat_refund_security", "Компания подала заявление на возмещение НДС в заявительном порядке. Требуется банковская гарантия"),
+    ("business_loan_refinancing_request", "Компания объявила отбор банка для рефинансирования действующего бизнес-кредита"),
+    ("domestic_contract_letter_of_credit", "Компания подписала внутрироссийский договор. Расчёт через аккредитив. Требуется открыть аккредитив"),
+    ("paid_mobile_app_acquiring", "Компания запустила мобильное приложение для платных заказов и ищет способ встроить оплату"),
+    ("social_sales_payment_links", "Компания начала продажи через мессенджеры. Нужна дистанционная оплата"),
+    ("contract_guarantee_extension", "Подписано дополнительное соглашение. Срок исполнения контракта продлён. Требуется продлить гарантию исполнения"),
+    ("contract_guarantee_amount_increase", "Подписано дополнительное соглашение. Размер обеспечения исполнения увеличен. Сумма действующей гарантии недостаточна"),
+    ("contract_banking_support_required", "Подписан контракт. Требуется банковское сопровождение"),
 ]
 
 
 def test_catalog_is_complete():
-    assert len(RULES) == len(EXAMPLES) == 64
+    assert len(RULES) == len(EXAMPLES)
     assert set(RULES) == {key for key, _ in EXAMPLES}
 
 
@@ -94,10 +104,12 @@ def test_recognition(rule_id, evidence, scenario):
         features = {}
     elif scenario == "ambiguous":
         evidence = "Компания планирует действие. " + evidence
+    channel = rule.sources[0] if rule.event_type == "procurement_contract_terms" else (
+        "official_export" if rule.required_features else "news")
     candidate = Candidate(status="verified", reason="Проверка", event_key="test",
                           event_type=rule.event_type, inn="6163219921",
                           company_name="ООО Пример", description=evidence, evidence=evidence,
-                          attributes={"channel": "official_export" if rule.required_features else "news", **features})
+                          attributes={"channel": channel, **features})
     ids = {key for trigger in triggers_for(candidate, CATALOG.rules) for key in trigger.matched_rule_ids}
     assert (rule_id in ids) == (scenario == "positive" and rule.support != "data_required")
 
@@ -188,14 +200,46 @@ def test_bankruptcy_risk_hold():
     assert "blocked" not in event["triggers"][0]
 
 
-@pytest.mark.parametrize("stage,quote,role,expected", [
-    ("completed", "расширила автопарк", "main_company", True),
-    ("planned", "планирует расширить автопарк", "main_company", False),
-    ("completed", "не расширила автопарк", "main_company", False),
-    ("completed", "расширила автопарк", "customer", False),
-    ("completed", "ООО «Другая» расширила автопарк", "main_company", False),
+@pytest.mark.parametrize("event_type,stage,quote,role,expected_rule", [
+    ("production_expansion", "completed", "расширила автопарк", "main_company", "vehicle_fleet_expansion"),
+    ("production_expansion", "planned", "планирует расширить автопарк", "main_company", None),
+    ("production_expansion", "completed", "не расширила автопарк", "main_company", None),
+    ("production_expansion", "completed", "расширила автопарк", "customer", None),
+    ("production_expansion", "completed", "ООО «Другая» расширила автопарк", "main_company", None),
+    ("deferred_supply_delivered", "completed", "отгрузила товар, покупатель принял поставку с отсрочкой оплаты",
+     "supplier", "delivered_supply_factoring"),
+    ("deferred_supply_delivered", "completed", "отгрузила товар, покупатель принял поставку с отсрочкой оплаты. Оплата получена",
+     "supplier", None),
+    ("deferred_supply_delivered", "completed", "отгрузила товар с отсрочкой оплаты",
+     "supplier", None),
+    ("customs_security_required", "in_progress", "оформляет товар. Требуется обеспечение таможенных платежей",
+     "main_company", "customs_payment_security"),
+    ("customs_security_required", "in_progress", "оформляет товар. Требуется обеспечение таможенных платежей. Обеспечение уже предоставлено",
+     "main_company", None),
+    ("vat_refund_requested", "completed", "подала заявление на возмещение НДС в заявительном порядке. Требуется банковская гарантия",
+     "main_company", "early_vat_refund_security"),
+    ("vat_refund_requested", "completed", "подала заявление на возмещение НДС в заявительном порядке. Банковская гарантия не требуется",
+     "main_company", None),
+    ("vat_refund_requested", "completed", "подала заявление на возмещение НДС в заявительном порядке. Требуется банковская гарантия. Банк выдал гарантию",
+     "main_company", None),
+    ("business_loan_refinancing", "in_progress", "объявила отбор банка для рефинансирования действующего бизнес-кредита",
+     "main_company", "business_loan_refinancing_request"),
+    ("business_loan_refinancing", "in_progress", "объявила отбор банка для рефинансирования действующего кредита. Отбор завершён",
+     "main_company", None),
+    ("domestic_letter_of_credit_required", "completed", "подписала внутрироссийский договор. Расчёт через аккредитив. Требуется открыть аккредитив",
+     "supplier", "domestic_contract_letter_of_credit"),
+    ("domestic_letter_of_credit_required", "completed", "подписала внутрироссийский договор. Расчёт через аккредитив. Аккредитив уже открыт",
+     "supplier", None),
+    ("paid_mobile_app_launched", "completed", "запустила мобильное приложение для платных заказов и ищет способ встроить оплату",
+     "main_company", "paid_mobile_app_acquiring"),
+    ("paid_mobile_app_launched", "completed", "запустила мобильное приложение для платных заказов. Эквайринг уже подключён",
+     "main_company", None),
+    ("social_sales_launched", "completed", "начала продажи через мессенджеры. Нужна дистанционная оплата",
+     "main_company", "social_sales_payment_links"),
+    ("social_sales_launched", "completed", "начала рекламу через мессенджеры. Нужна дистанционная оплата",
+     "main_company", None),
 ])
-def test_archived_news_verified_pipeline(stage, quote, role, expected, tmp_path):
+def test_archived_news_verified_pipeline(event_type, stage, quote, role, expected_rule, tmp_path):
     import json
 
     from backend.models.contracts import RawDocument
@@ -210,7 +254,7 @@ def test_archived_news_verified_pipeline(stage, quote, role, expected, tmp_path)
     parsed = NewsResult.model_validate_json(json.dumps({
         "document_id": doc.document_id, "source": doc.source.model_dump(mode="json"),
         "status": "extracted", "diagnostics": [], "events": [{
-            "event_type": "production_expansion", "stage": stage, "scope": "company",
+            "event_type": event_type, "stage": stage, "scope": "company",
             "company_name": name, "company_role": role, "inn": "6163219921",
             "event_date": "2026-01-15", "description": quote, "evidence": evidence
         }]}))
@@ -221,10 +265,12 @@ def test_archived_news_verified_pipeline(stage, quote, role, expected, tmp_path)
     registry = RegistryIndex([RegistryCompany("6163219921", name)])
     candidate = extract_signal(record, registry, today=date(2026, 2, 1))
     published = build_event(doc, candidate, CATALOG.rules)
-    assert bool(published) == expected
+    assert bool(published) == bool(expected_rule)
     if published:
-        assert any("vehicle_fleet_expansion" in t.matched_rule_ids for t in published.triggers)
+        assert any(expected_rule in t.matched_rule_ids for t in published.triggers)
         assert published.inn == "6163219921" and published.sources == [doc.source]
+        assert candidate.publication_evidence(doc.source.url)[0]["quote"] == evidence
+        assert extract_signal(record, RegistryIndex([]), today=date(2026, 2, 1)).status == "unverified"
 
 
 def test_catalog_api_without_database():
@@ -232,7 +278,35 @@ def test_catalog_api_without_database():
     from backend.main import app
 
     response = TestClient(app).get("/api/trigger-catalog")
-    assert response.status_code == 200 and len(response.json()["rules"]) == 64
+    assert response.status_code == 200
+    assert {rule["id"] for rule in response.json()["rules"]} == set(RULES)
+
+
+def test_synthetic_contract_documents_match_five_terms_and_keep_the_same_keys_on_update():
+    from backend.pipeline import build_event
+    from backend.processing import legacy_document
+    from backend.registry_demo import contract_examples
+
+    args = ("6163219921", "ООО Пример")
+    day = date(2026, 12, 6)
+    opened = list(contract_examples(*args, closed=False, today=day))
+    closed = list(contract_examples(*args, closed=True, today=day))
+    expected = [
+        {"advance_return_security", "contract_banking_support_required"},
+        {"warranty_after_completion"},
+        {"contract_guarantee_extension", "contract_guarantee_amount_increase"},
+    ]
+    for (record, candidate), (updated_record, updated_candidate), rule_ids in zip(opened, closed, expected, strict=True):
+        doc = legacy_document(record)
+        assert candidate.evidence_matches(doc) and candidate.attributes["demo"]
+        event = build_event(doc, candidate, CATALOG.rules)
+        assert {rule_id for trigger in event.triggers for rule_id in trigger.matched_rule_ids} == rule_ids
+        assert len({trigger.product_id for trigger in event.triggers}) == len(event.triggers)
+        assert updated_candidate.event_key == candidate.event_key
+        assert updated_candidate.revision > candidate.revision
+        assert build_event(legacy_document(updated_record), updated_candidate, CATALOG.rules) is None
+        without_channel = candidate.model_copy(update={"attributes": {}})
+        assert build_event(doc, without_channel, CATALOG.rules) is None
 
 
 def test_worker_discovers_existing_news_archive(tmp_path, monkeypatch):
