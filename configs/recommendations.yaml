@@ -18,6 +18,16 @@ rule_days:
   marketplace_entry: 60
   equipment_purchase: 90
   production_complex: 365
+  delivered_supply_factoring: 30
+  customs_payment_security: 14
+  early_vat_refund_security: 14
+  business_loan_refinancing_request: 30
+  domestic_contract_letter_of_credit: 30
+  paid_mobile_app_acquiring: 45
+  social_sales_payment_links: 45
+  contract_guarantee_extension: 21
+  contract_guarantee_amount_increase: 21
+  contract_banking_support_required: 30
 urgency_days: 14
 max_featured_bonus: 10
 feedback:

@@ -1,4 +1,5 @@
 """Build answers from bounded, current read models without inferring new facts."""
+from itertools import zip_longest
 import re
 
 from pydantic import ValidationError
@@ -52,6 +53,12 @@ def citations_for(fragments):
     return result
 
 
+def citations_for_events(evidence_groups):
+    """Reserve places for different events before adding extra fragments."""
+    groups = (citations_for(evidence) for evidence in evidence_groups)
+    return citations_for(citation for batch in zip_longest(*groups) for citation in batch if citation)
+
+
 def event_card(row):
     documents = row.get("evidence") or []
     sources = {source.get("url"): source.get("name") for source in row.get("sources", [])}
@@ -97,8 +104,10 @@ def reason_lines(card):
                     return lines[:8]
                 continue
             blocked = ("Приостановлено" if product.get("blocked") or card.get("hold") else "Предмет для обсуждения")
-            lines.append(f"{blocked} · {product['product']}. {product['reason']}")
-            lines.extend(f"Уточнить · {check}" for check in product.get("checks", [])[:2])
+            proposal = f"{blocked} · {product['product']}. {product['reason']}"
+            checks = [f"Уточнить · {check}" for check in product.get("checks", [])[:2]]
+            # Keep each proposal and its conditions in one selectable excerpt.
+            lines.append("\n".join([proposal, *checks]))
             if len(lines) >= 8:
                 return lines[:8]
     return lines
@@ -127,6 +136,7 @@ def explain(card, question, *, focus=None, score=None, risks=()):
         return Explanation(mode="insufficient", answer="В этой карточке доступны объяснения события, продуктов, приоритета, рисков и источников.")
 
     evidence = card.get("evidence", [])
+    related = []
     status = card.get("status")
     lines = [status] if status else []
     if card.get("reason"):
@@ -156,10 +166,12 @@ def explain(card, question, *, focus=None, score=None, risks=()):
     elif action == "reason":
         lines.extend(reason_lines(card))
     else:
+        related = card.get("related_events", [])
         if card.get("description"):
-            lines.append(card["description"])
+            lines.append(card["description"][:1200] if related else card["description"])
         if card.get("event_date"):
             lines.append(f"Дата события · {card['event_date']}")
-        lines.extend(card.get("related_summaries", []))
+        lines.extend(f"Связанное событие · {event['description'][:320]}" for event in related)
     text = "\n\n".join(dict.fromkeys(lines))[:4000].strip()
-    return Explanation(answer=text or MISSING, mode="card" if text else "insufficient", citations=citations_for(evidence))
+    citations = citations_for_events([evidence, *(event["evidence"] for event in related)])
+    return Explanation(answer=text or MISSING, mode="card" if text else "insufficient", citations=citations)

@@ -64,7 +64,7 @@ def test_extended_signals_queue_api_risk_and_reapply(isolated_db, tmp_path):
     selected, = client.get("/api/selection", params={"rule_id": "equipment_purchase", "product": "Лизинг оборудования"}).json()
     assert selected["event_id"] == event["event_id"] and selected["evidence"][0]["quote"] == evidence
     assert len(client.get("/notifications").json()) == 1
-    assert len(client.get("/api/trigger-catalog").json()["rules"]) == 64
+    assert len(client.get("/api/trigger-catalog").json()["rules"]) == 74
     assert client.get("/api/companies", params={"search": inn}).json()[0]["inn"] == inn
     assert reapply_rules()["changed"] == 0
 
@@ -104,6 +104,28 @@ def isolated_db(monkeypatch, request):
         with admin.begin() as conn:
             conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         admin.dispose()
+
+
+def test_synthetic_contract_updates_through_worker_and_api(isolated_db):
+    client = TestClient(app)
+    assert run_demo(contract_terms="open")["published"] == 3
+    response = client.get("/api/selection", params={"event_type": "procurement_contract_terms"})
+    assert response.status_code == 200
+    assert len(response.json()) == 3
+    assert {rule_id for event in response.json() for trigger in event["triggers"]
+            for rule_id in trigger["matched_rule_ids"]} == {
+        "advance_return_security", "warranty_after_completion", "contract_guarantee_extension",
+        "contract_guarantee_amount_increase", "contract_banking_support_required",
+    }
+    assert run_demo(contract_terms="open")["published"] == 0
+    assert len(client.get("/notifications").json()) == 3
+    assert run_demo(contract_terms="closed")["state"] == "finished"
+    assert client.get("/api/selection", params={"event_type": "procurement_contract_terms"}).json() == []
+    assert [notice["kind"] for notice in client.get("/notifications").json()] == (
+        ["published"] * 3 + ["no_matching_rule"] * 3
+    )
+    assert run_demo(contract_terms="open")["published"] == 0
+    assert not client.get("/events").json()
 
 
 @pytest.mark.parametrize("isolated_db", ["0002"], indirect=True)
@@ -505,6 +527,7 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
+    page.session_state["studio_view_mode"] = "Компактный список"
     page.run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)

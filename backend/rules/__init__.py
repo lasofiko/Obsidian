@@ -13,7 +13,9 @@ from ml.entity_resolver import normalize_text
 Category = Literal["procurement", "business", "production", "commerce", "finance", "foreign_trade", "risk", "support", "employment"]
 Support = Literal["existing", "evidence", "normalized_input", "data_required"]
 Priority = Literal["high", "medium", "low"]
-STRUCTURED_TYPES = {"procurement_activity", "company_registration", "financial_statement", "bankruptcy_filing", "supplier_registry"}
+PROCUREMENT_CONTRACT = "procurement_contract_terms"
+STRUCTURED_TYPES = {"procurement_activity", "company_registration", "financial_statement", "bankruptcy_filing",
+                    "supplier_registry", PROCUREMENT_CONTRACT}
 UNCERTAIN_CONTEXT = r"\b(?:не\s+(?:будет|состоял\w*|заключ\w*|откры\w*|приобрел\w*|купил\w*|закуп\w*|расшир\w*|увелич\w*|начал\w*|поступ\w*|выш\w*|запусти\w*|заверш\w*|подал\w*|зарегистр\w*|включ\w*|расторг\w*)|отказ\w*|отмен\w*|планиру\w*|намерен\w*|предлага\w*|может\s+|если\s+|ранее\s+|лет\s+назад|в\s+прошлом\s+году|будет\s+|запустит\w*|откроет\w*|построит\w*|расширит\w*)"
 
 
@@ -78,14 +80,22 @@ class Rule(Conditions):
     limitation: str | None = None
     checks: list[str] = Field(default_factory=list)
     secondary: list[Secondary] = Field(default_factory=list)
+    contract_terms: Conditions | None = None
     risk_hold: bool = False
     legacy: bool = False
     credit: bool = False
 
     def applies(self, candidate, evidence):
-        if candidate.event_type != self.event_type or candidate.status != self.verification_status:
+        if candidate.status != self.verification_status:
             return False
         if candidate.attributes.get("stage") == "cancelled" and self.type != "risk":
+            return False
+        if candidate.event_type == PROCUREMENT_CONTRACT:
+            if candidate.attributes.get("channel") != "contract_snapshot":
+                return False
+            if self.contract_terms:
+                return not re.search(UNCERTAIN_CONTEXT, evidence) and self.contract_terms.matches(evidence, candidate.attributes)
+        if candidate.event_type != self.event_type:
             return False
         # Existing verified tender/court inputs retain their established contract.
         if self.legacy and not candidate.attributes.get("channel"):
@@ -114,7 +124,7 @@ class Catalog(BaseModel):
         features = {"revenue_growth", "profit_growth", "receivables_growth", "inventory_growth",
                     "cost_growth", "revenue_decline", "registration", "first_participation",
                     "multiple_wins", "bankruptcy_filing", "supplier_registry", "cash_gap", "free_cash",
-                    "secured_application"}
+                    "secured_application", "contract_active", "contract_completed"}
         if len({r.id for r in self.rules}) != len(self.rules):
             raise ValueError("Повторяющийся id правила")
         for rule in self.rules:
@@ -127,8 +137,11 @@ class Catalog(BaseModel):
             if (not rule.legacy and not (rule.patterns or rule.required_features)
                     or rule.support in ("normalized_input", "data_required") and not rule.limitation):
                 raise ValueError(f"{rule.id}: не определён способ распознавания или ограничение")
-            if any(set(c.required_features) - features for c in [rule, *rule.secondary]):
+            conditions = [rule, *rule.secondary, *([rule.contract_terms] if rule.contract_terms else [])]
+            if any(set(c.required_features) - features for c in conditions):
                 raise ValueError(f"{rule.id}: неизвестный признак")
+            if rule.contract_terms and not (rule.contract_terms.patterns and rule.contract_terms.required_features):
+                raise ValueError(f"{rule.id}: для контракта нужны цитата и статус")
             if rule.risk_hold and rule.type != "risk":
                 raise ValueError(f"{rule.id}: приостановка относится только к рискам")
             rule.credit = self.products[rule.product_id].credit
