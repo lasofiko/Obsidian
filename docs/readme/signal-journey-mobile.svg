@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="454" viewBox="0 0 384 454" role="img" aria-labelledby="title description">
+  <title id="title">От протокола к сигналу</title>
+  <desc id="description">Пример DEV-01. Протокол от 6 мая 2026 года называет ООО «РЕГИОН-ЮГ» победителем. Сверка по ИНН 6163219921 находит малое предприятие в Ростовской области. Менеджеру предлагается обсудить кредит на исполнение контракта.</desc>
+  <rect x="1" y="1" width="382" height="452" rx="16" fill="#141516" stroke="#424244"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="19" y="38" fill="#f3f0e9" font-size="23" font-weight="700">От протокола к сигналу</text>
+    <text x="364" y="36" text-anchor="end" fill="#b9b8b4" font-size="12">DEV-01</text>
+
+    <rect x="16.5" y="58.5" width="351" height="148" rx="11" fill="#1a1e25" stroke="#424954"/>
+    <g transform="translate(32 74)" fill="none" stroke="#acbddb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 1h8l5 5v12H3z M11 1v6h5 M6 11h7 M6 14h5"/>
+    </g>
+    <text x="58" y="88" fill="#bdcbe2" font-size="14" font-weight="700">Итоговый протокол</text>
+    <g fill="#f3f0eb" font-size="17">
+      <text x="32" y="119">По результатам ранжировки заявок</text>
+      <text x="32" y="143">признать Победителем запроса цен:</text>
+      <text x="32" y="167" font-weight="700">ООО «РЕГИОН-ЮГ»</text>
+    </g>
+    <text x="32" y="191" fill="#b4bbc6" font-size="13">06.05.2026 · № 0171-КА-26-2</text>
+
+    <path d="M34 215v51m-6-7 6 7 6-7" fill="none" stroke="#ff8138" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="51" y="238" fill="#e1dfd9" font-size="14" font-weight="700">Сверка по ИНН 6163219921</text>
+    <text x="51" y="259" fill="#bbc3d0" font-size="13">Малое предприятие · Ростовская область</text>
+
+    <rect x="16.5" y="276.5" width="351" height="160" rx="11" fill="#231e1a" stroke="#58453b"/>
+    <g transform="translate(32 293)" fill="none" stroke="#ff995f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1" y="1" width="18" height="15" rx="2"/>
+      <path d="M2 6h16 M5 11h6"/>
+    </g>
+    <text x="58" y="306" fill="#ffb28b" font-size="14" font-weight="700">Что обсудить с компанией</text>
+    <g fill="#f7f1e9" font-size="23" font-weight="700">
+      <text x="32" y="340">Кредит на исполнение</text>
+      <text x="32" y="367">контракта</text>
+    </g>
+    <g fill="#d2c8bc" font-size="15">
+      <text x="32" y="396">Подрядчику могут понадобиться средства</text>
+      <text x="32" y="416">на материалы до оплаты контракта.</text>
+    </g>
+  </g>
+</svg>
