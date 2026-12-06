@@ -1,4 +1,7 @@
 import json
+from datetime import date
+from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
@@ -8,7 +11,37 @@ from sqlalchemy import text
 
 from backend.repositories import registry
 from ml.entity_resolver import company_name_key
+from shared.contracts import Company
+from pydantic import ValidationError
 from test_backend import isolated_db
+
+
+@pytest.mark.parametrize("name, short_name, expected_name, expected_full, expected_short", [
+    (None, "  ", "4028045591", None, None),
+    (" \t", "", "4028045591", None, None),
+    (" ООО Пример ", " ООО П ", "ООО П", "ООО Пример", "ООО П"),
+])
+def test_bridge_normalizes_optional_company_names(name, short_name, expected_name, expected_full, expected_short):
+    bridge = import_module("migrations.versions.0002_main_bridge")
+    row = SimpleNamespace(inn="4028045591", kind="organization", name=name, short_name=short_name,
+                          ogrn=None, region_name=None, region_code=None, primary_okved=None,
+                          additional_okved=[], category_code=None)
+    *_, payload = bridge._company(row, date(2026, 11, 10))
+    assert (payload.obj["name"], payload.obj["full_name"], payload.obj["short_name"]) == (
+        expected_name, expected_full, expected_short)
+    Company.model_validate(payload.obj)
+
+
+@pytest.mark.parametrize("missing_name", [None, "", " \t\n"])
+def test_already_migrated_company_accepts_missing_optional_names(missing_name):
+    company = Company(inn="4028045591", name="4028045591", as_of="2026-11-10",
+                      full_name=missing_name, short_name=missing_name)
+    assert company.full_name is None and company.short_name is None
+
+
+def test_required_company_name_is_still_validated():
+    with pytest.raises(ValidationError):
+        Company(inn="4028045591", name="  ", as_of="2026-11-10")
 
 
 @pytest.mark.parametrize("isolated_db", ["0001"], indirect=True)
@@ -84,4 +117,5 @@ def test_upgrade_from_main_0002(isolated_db, load_snapshot):
         assert entrepreneur.ogrn is None and entrepreneur.ogrnip == "311500110800019" and entrepreneur.region == "50"
         unnamed = registry.get_company_by_inn("4028045591")
         assert unnamed.name == "4028045591" and unnamed.ogrn is None and unnamed.region is None
+        assert unnamed.full_name is None and unnamed.short_name is None
         assert unnamed.main_okved is None and unnamed.additional_okveds == [] and unnamed.category is None

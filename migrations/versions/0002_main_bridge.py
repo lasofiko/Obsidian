@@ -27,8 +27,8 @@ def _company(row, as_of):
     company = {
         "inn": row.inn,
         "name": name,
-        "full_name": row.name,
-        "short_name": row.short_name,
+        "full_name": full_name or None,
+        "short_name": short_name or None,
         "normalized_name": " ".join(normalize("NFKC", name).casefold().split()),
         "region": region,
         "region_name": row.region_name,

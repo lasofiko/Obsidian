@@ -178,6 +178,14 @@ def test_recommendation_api_paginates_and_matches_featured_counts(isolated_db):
     assert detail["company"]["inn"] == INN and detail["events"][0]["evidence"][0]["fragments"][0]["quote"] == QUOTE
     assert {event["eligible"] for event in detail["events"]} == {True, False}
 
+    proof = client.post("/api/assistant/explain", json={"kind": "recommendation", "reference": company["id"],
+                                                       "question": "Какие доказательства есть?"})
+    assert proof.status_code == 200 and proof.json()["mode"] == "card", proof.text
+    assert any(item["quote"] == QUOTE for item in proof.json()["citations"])
+    score = client.post("/api/assistant/explain", json={"kind": "recommendation", "reference": company["id"],
+                                                       "question": "Какой приоритет?"})
+    assert score.status_code == 200 and "из 100" in score.json()["answer"], score.text
+
 
 def test_feedback_is_private_and_hidden_opportunity_does_not_hide_new_event(isolated_db):
     registry.import_companies([Company(inn=INN, name=NAME, region="Москва", as_of=TODAY),

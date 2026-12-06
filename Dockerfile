@@ -22,4 +22,8 @@ COPY migrations migrations
 COPY shared shared
 COPY data/evaluation/development.json data/evaluation/development.json
 COPY tests tests
+# COPY preserves local file modes. Make packaged code and fixtures readable
+# by the unprivileged runtime user, without changing their ownership.
+RUN chmod -R a+rX backend frontend collectors ml configs migrations shared tests .streamlit data \
+    pyproject.toml uv.lock alembic.ini
 USER factscope

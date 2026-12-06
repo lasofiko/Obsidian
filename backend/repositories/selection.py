@@ -7,11 +7,12 @@ from backend.repositories.risk_context import enrich_events
 
 def select_events(search=None, event_type=None, region=None, category=None, okved=None,
                   rule_id=None, product=None, date_from=None, date_to=None,
-                  priority=None, signal_type=None, trigger_category=None, source=None, has_risk=None):
+                  priority=None, signal_type=None, trigger_category=None, source=None, has_risk=None,
+                  *, event_id=None):
     params = dict(search=search, event_type=event_type, region=region, category=category,
                   okved=okved, rule_id=rule_id, product=product,
                   date_from=date_from.isoformat() if date_from else None,
-                  date_to=date_to.isoformat() if date_to else None)
+                  date_to=date_to.isoformat() if date_to else None, event_id=event_id)
     query = text("""
         SELECT * FROM (SELECT e.payload, COALESCE(c.payload, '{}'::jsonb) AS company, e.created_at, e.event_id,
             COALESCE(linked.evidence, '[]'::jsonb) AS evidence,
@@ -41,7 +42,8 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
                          ce.revision DESC NULLS LAST, ce.id NULLS LAST, s.raw_record_id
             ) latest
         ) linked ON TRUE
-        WHERE (CAST(:search AS text) IS NULL OR strpos(lower(COALESCE(c.payload->>'name',
+        WHERE (CAST(:event_id AS text) IS NULL OR e.event_id=:event_id)
+          AND (CAST(:search AS text) IS NULL OR strpos(lower(COALESCE(c.payload->>'name',
                                                        e.payload->>'company_name')), lower(:search)) > 0
                                OR strpos(e.payload->>'inn', :search) > 0)
           AND (CAST(:event_type AS text) IS NULL OR e.payload->>'event_type'=:event_type)

@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, field_validator, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Inn = Annotated[str, StringConstraints(pattern=r"^(?:[0-9]{10}|[0-9]{12})$")]
@@ -34,6 +34,12 @@ class Company(BaseModel):
     additional_okveds: list[Text] = Field(default_factory=list)
     category: Text | None = None
     as_of: date
+
+    @field_validator("full_name", "short_name", mode="before")
+    @classmethod
+    def normalize_optional_name(cls, value):
+        # Older registry snapshots may contain empty strings instead of null.
+        return value.strip() or None if isinstance(value, str) else value
 
 
 class Evidence(BaseModel):

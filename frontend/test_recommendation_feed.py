@@ -1,8 +1,9 @@
 from streamlit.testing.v1 import AppTest
 
-from frontend import recommendation_feed, studio
+from frontend import factscope_ai, recommendation_feed, studio
 from frontend.data_provider import DataUnavailable
 from frontend.factscope_ai import QUESTIONS
+from shared.card_assistant import Explanation
 
 INN = "6163219921"
 EVENT_ID = "c" * 64
@@ -87,6 +88,14 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
 
 
 def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
+    def answer(target, question, *, token=None):
+        assert target == {"kind": "recommendation", "reference": EVENT_ID}
+        assert question == QUESTIONS[0]
+        return Explanation(answer="Рекомендация основана на протоколе.", mode="card", citations=[
+            {"quote": "Фрагмент протокола", "source_url": "https://example.test/protocol.pdf", "name": "ЕИС"}
+        ])
+
+    monkeypatch.setattr(factscope_ai, "load_card_explanation", answer)
     page = setup(monkeypatch, Api())
     page.session_state[KEY] = True
     page.run()
@@ -98,12 +107,14 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
     page.button(key=f"{KEY}_ai").click().run()
     assert not page.exception and page.button(key="factscope_ai_send").disabled
-    assert any("ИИ-помощник подготовлен к подключению" in item.value for item in page.info)
     assert any(f"ИНН {INN}" in t.value for t in page.text)
     page.selectbox(key="factscope_ai_suggestions").set_value(QUESTIONS[0]).run()
     assert page.text_input(key="factscope_ai_question").value == QUESTIONS[0]
+    page.button(key="factscope_ai_send").click().run()
+    assert not page.exception and any("Рекомендация основана" in item.value for item in page.text)
+    assert any(item.proto.url == "https://example.test/protocol.pdf" for item in page.get("link_button"))
     page.button(key="factscope_ai_close").click().run()
-    assert not page.exception and not any("подготовлен к подключению" in item.value for item in page.info)
+    assert not page.exception and not any(button.key == "factscope_ai_send" for button in page.button)
     page.session_state[KEY] = False
     page.run()
     assert not page.code

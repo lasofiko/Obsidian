@@ -70,6 +70,8 @@ def event_rows(events, observations, candidates):
             [{'quote': info['evidence'], 'source_url': source.get('url')}] if info.get('evidence') else [])
         fingerprint = sha256(json.dumps(key, ensure_ascii=False).encode('utf-8')).hexdigest()
         rows.append({**info, 'id': f'candidate:{fingerprint}', 'status': status,
+                     'candidate_reference': c.get('reference'), 'document_id': c.get('document_id'),
+                     'candidate_source': source.get('name'),
                      'company_name': info.get('company_name') or 'Компания не установлена',
                      'description': info.get('description') or info.get('reason'),
                      'sources': [source] if source.get('url') else [], 'triggers': [],
@@ -339,6 +341,8 @@ def assistant_dialog(row):
                  for url, name in by_url.items()]
     agent_dialog({"company_id": row.get("inn"), "company_name": row.get("company_name"),
                   "inn": row.get("inn"), "event_id": row.get("event_id"),
+                  "candidate_reference": row.get("candidate_reference"), "document_id": row.get("document_id"),
+                  "source_name": row.get("candidate_source"),
                   "events": [{**row, "evidence": documents}]})
 
 

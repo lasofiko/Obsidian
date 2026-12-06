@@ -20,23 +20,31 @@ def list_events():
         return enrich_events(connection, [row[0] for row in rows])
 
 
-def list_candidates():
+def list_candidates(*, reference=None, document_id=None, source_name=None):
+    targeted = reference is not None
+    body = "c.document->>'text'" if targeted else "NULL"
+    where = ("WHERE c.source_name=%s AND c.document_id=%s AND c.document_digest=decode(%s, 'hex')"
+             if targeted else "")
+    parameters = (source_name, document_id, reference) if targeted else ()
     with engine.begin() as conn:
         rows = conn.exec_driver_sql(
-            """SELECT c.document_id, c.document->'source', c.candidate, c.outcome,
-                      n.payload->>'reason'
+            f"""SELECT c.document_id, c.document->'source', c.candidate, c.outcome,
+                       n.payload->>'reason', encode(c.document_digest, 'hex'), {body}
                FROM candidate_results c
                LEFT JOIN notifications n ON n.kind = 'winner_conflict'
                  AND c.candidate->>'status' = 'verified'
                  AND c.outcome <> 'stale'
                  AND n.event_id = encode(sha256(convert_to(c.candidate->>'event_key', 'UTF8')), 'hex')
                  AND n.revision = (c.candidate->>'revision')::bigint
-               ORDER BY c.processed_at DESC, c.source_name, c.document_id"""
+               {where}
+               ORDER BY c.processed_at DESC, c.source_name, c.document_id""",
+            parameters,
         ).fetchall()
     return [dict(document_id=d, source=s,
                  candidate={**c, "reason": reason} if reason else c,
-                 outcome="winner_conflict" if reason else o)
-            for d, s, c, o, reason in rows]
+                 outcome="winner_conflict" if reason else o, reference=token,
+                 **({"document_text": content} if targeted else {}))
+            for d, s, c, o, reason, token, content in rows]
 
 
 def list_notifications(after):

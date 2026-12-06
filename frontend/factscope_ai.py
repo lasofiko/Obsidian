@@ -1,10 +1,10 @@
-"""One dialog and an explicit adapter contract for FactScope AI."""
-from collections.abc import Callable
+"""One dialog for explanations backed by FactScope's saved records."""
 from typing import TypedDict
 
 import streamlit as st
 
 from frontend.company_card import source_link
+from frontend.data_provider import DataUnavailable, load_card_explanation
 
 QUESTIONS = (
     "Почему мне рекомендована эта компания?", "Какие компании наиболее перспективны сегодня?",
@@ -12,6 +12,7 @@ QUESTIONS = (
     "Объясни причины высокого приоритета.", "Какие события произошли у этой компании?",
     "Какие данные подтверждают рекомендацию?", "Помоги подготовить предложение для клиента.",
 )
+HISTORY_LIMIT = 12
 
 
 class AgentContext(TypedDict, total=False):
@@ -20,6 +21,9 @@ class AgentContext(TypedDict, total=False):
     company_name: str
     inn: str | None
     event_id: str | None
+    candidate_reference: str | None
+    document_id: str | None
+    source_name: str | None
     events: list[dict]
     score: float | None
     factors: dict | None
@@ -27,19 +31,10 @@ class AgentContext(TypedDict, total=False):
     hold: bool
 
 
-class AgentReply(TypedDict, total=False):
-    text: str
-    sources: list[dict]
-
-
-AgentAdapter = Callable[[str, AgentContext, list[dict]], AgentReply | None]
-
-
 def _reset():
     st.session_state["factscope_ai_messages"] = []
     st.session_state["factscope_ai_question"] = ""
     st.session_state["factscope_ai_suggestions"] = None
-    st.session_state["factscope_ai_status"] = "input"
 
 
 def _choose():
@@ -51,20 +46,43 @@ def _dismiss():
     st.query_params.pop("assistant", None)
 
 
+def _target(context):
+    if reference := context.get("recommendation_id"):
+        return {"kind": "recommendation", "reference": reference}
+    if reference := context.get("event_id"):
+        return {"kind": "event", "reference": reference}
+    if reference := context.get("candidate_reference"):
+        if context.get("document_id") and context.get("source_name"):
+            return {"kind": "candidate", "reference": reference, "document_id": context["document_id"],
+                    "source_name": context["source_name"]}
+        return None
+    return None if context.get("company_name") else {"kind": "overview"}
+
+
+def _message(message):
+    with st.chat_message(message["role"]):
+        st.text(message["text"])
+        for index, item in enumerate(message.get("citations", [])):
+            st.text(item["quote"])
+            source_link(item.get("name"), item["source_url"], f"assistant_source_{message['id']}_{index}")
+
+
 @st.dialog("FactScope AI", width="large", on_dismiss=_dismiss)
-def agent_dialog(context: AgentContext | None = None, adapter: AgentAdapter | None = None):
+def agent_dialog(context: AgentContext | None = None):
     context = context or {}
-    identity = (context.get("company_id"), context.get("recommendation_id"), context.get("event_id"))
+    target = _target(context)
+    identity = (context.get("company_id"), tuple((target or {}).items()))
     if st.session_state.get("factscope_ai_identity") != identity:
         st.session_state["factscope_ai_identity"] = identity
         _reset()
-    st.caption("Интеллектуальный помощник банковского менеджера")
+    st.caption("Объясняет события и рекомендации по данным FactScope. Каждый вопрос обрабатывается отдельно.")
     if context.get("company_name"):
         st.text(context["company_name"] + (f" · ИНН {context['inn']}" if context.get("inn") else ""))
     else:
         st.caption("Контекст · Подборка компаний")
-    if adapter is None:
-        st.info("ИИ-помощник подготовлен к подключению")
+    if target is None:
+        st.info("У этой записи пока нет карточки, которую может объяснить помощник.")
+
     left, right = st.columns(2)
     left.button("Новый диалог", key="factscope_ai_reset", on_click=_reset)
     if right.button("Закрыть", key="factscope_ai_close"):
@@ -72,33 +90,33 @@ def agent_dialog(context: AgentContext | None = None, adapter: AgentAdapter | No
         st.rerun()
     messages = st.session_state.get("factscope_ai_messages", [])
     for msg in messages:
-        with st.chat_message(msg["role"]):
-            st.text(msg["text"])
-            for index, item in enumerate(msg.get("sources", [])):
-                source_link(item.get("name"), item.get("url"), f"assistant_source_{msg['id']}_{index}")
-    st.selectbox("Быстрые вопросы", QUESTIONS, index=None, key="factscope_ai_suggestions",
+        _message(msg)
+
+    if target and target["kind"] == "candidate":
+        questions = ("Почему результат требует проверки?", "Какие данные подтверждают событие?", "Что произошло?")
+    elif context:
+        questions = tuple(question for question in QUESTIONS if question != QUESTIONS[1])
+    else:
+        questions = (QUESTIONS[1], "Как пользоваться рекомендациями?")
+    st.selectbox("Быстрые вопросы", questions, index=None, key="factscope_ai_suggestions",
                  on_change=_choose, placeholder="Выберите вопрос")
-    question = st.text_input("Сообщение", key="factscope_ai_question", max_chars=2000)
-    if st.button("Отправить", key="factscope_ai_send", disabled=adapter is None or not question.strip()) and adapter:
-        st.session_state["factscope_ai_status"] = "sending"
-        with st.spinner("Ожидаем ответ…"):
+    question = st.text_input("Сообщение", key="factscope_ai_question", max_chars=1000)
+    if st.button("Отправить", key="factscope_ai_send", disabled=target is None or not question.strip()):
+        with st.spinner("Читаю данные карточки…"):
             try:
-                reply = adapter(question.strip(), context, messages.copy())
-            except Exception:
-                st.session_state["factscope_ai_status"] = "error"
+                reply = load_card_explanation(target, question.strip(), token=st.session_state.get("rec_token"))
+            except DataUnavailable as exc:
+                st.warning(str(exc))
             else:
-                messages.append({"role": "user", "text": question.strip(), "id": len(messages)})
-                if reply and reply.get("text"):
-                    messages.append({**reply, "role": "assistant", "id": len(messages)})
-                    st.session_state["factscope_ai_status"] = "success"
-                else:
-                    st.session_state["factscope_ai_status"] = "empty"
-                st.session_state["factscope_ai_messages"] = messages
-        st.rerun(scope="fragment")
-    if st.session_state.get("factscope_ai_status") == "error":
-        st.error("Ответ получить не удалось. Повторите запрос.")
-    if st.session_state.get("factscope_ai_status") == "empty":
-        st.warning("Помощник не вернул ответ.")
+                index = messages[-1]["id"] + 1 if messages else 0
+                incoming = [
+                    {"role": "user", "text": question.strip(), "id": index},
+                    {"role": "assistant", "text": reply.answer, "id": index + 1,
+                     "citations": [item.model_dump(mode="json") for item in reply.citations]},
+                ]
+                st.session_state["factscope_ai_messages"] = (messages + incoming)[-HISTORY_LIMIT:]
+                for message in incoming:
+                    _message(message)
     with st.expander("Источники и доказательства"):
         items = [doc for event in context.get("events", []) for doc in event.get("evidence", []) if doc.get("url")]
         if not items:
@@ -112,7 +130,7 @@ def agent_panel():
         description, button = st.columns([4, 1], vertical_alignment="center")
         with description:
             st.subheader("FactScope AI")
-            st.caption("Интеллектуальный помощник банковского менеджера")
+            st.caption("Помощник банковского менеджера")
         with button:
             if st.button("Открыть помощника", icon=":material/auto_awesome:", key="recommendations_ai"):
                 agent_dialog()

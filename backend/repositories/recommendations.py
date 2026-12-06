@@ -117,7 +117,8 @@ WITH policy AS (
             WHERE i.dimension=dimension.key AND i.term=ANY(dimension.terms)
         ) observed ON true
     ) personalized ON true
-    WHERE NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
+    WHERE (CAST(:scope_inn AS text) IS NULL OR p.inn=:scope_inn)
+      AND NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
 ), opportunities AS (
     SELECT inn, count(DISTINCT summary->>'opportunity_key') AS independent
     FROM candidates WHERE eligible AND NOT hidden GROUP BY inn
@@ -175,7 +176,7 @@ def ranking_params(manager, now=None):
     return {
         "manager": manager["id"] if manager else None, "today": today, "featured": json.dumps(featured),
         "weights": json.dumps(policy.weights), "feedback": json.dumps(policy.feedback), "urgency": policy.urgency_days,
-        "feedback_at": datetime.now(timezone.utc),
+        "feedback_at": datetime.now(timezone.utc), "scope_inn": None,
     }, policy, catalog
 
 
@@ -343,6 +344,16 @@ def featured_triggers(manager=None):
                        "companies": count.companies if count else 0, "events": count.events if count else 0,
                        "new_events": (count.new_events if count else 0) if manager and manager["previous_login_at"] else None})
     return result
+
+
+def opportunity_score(event_id, inn, manager=None):
+    """Recalculate the requested opportunity in its company's scope using the feed formula."""
+    parameters, _, _ = ranking_params(manager)
+    parameters.update(scope_inn=inn, event_id=event_id)
+    with engine.connect() as conn:
+        return conn.execute(text(RANKING + """
+            SELECT score, factors, featured_bonus FROM ranked WHERE event_id=:event_id AND eligible
+        """), parameters).mappings().first()
 
 
 def recommendation_detail(event_id, limit=20, offset=0):

@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAd
 from backend.models.contracts import Candidate
 from backend.models.event import Event, Source, SelectionEvent
 from ml.news_parser import NewsResult
+from shared.card_assistant import Explanation
 from shared.contracts import Company, Inn, Text
 
 from frontend.mock_data import COMPANIES, EVENTS, TRIGGERS
@@ -39,6 +40,7 @@ class Diagnostic(BaseModel):
     source: Source
     candidate: Candidate
     outcome: str
+    reference: str | None = None
 
 
 class ProgramEvidence(BaseModel):
@@ -296,3 +298,12 @@ def recommendation_api(path, *, method="GET", params=None, payload=None, token=N
         return None if response.status_code == 204 else response.json()
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Сервис рекомендаций недоступен. Повторите запрос позже.") from exc
+
+
+def load_card_explanation(target, question, *, token=None):
+    try:
+        payload = recommendation_api("/api/assistant/explain", method="POST",
+                                     payload={**target, "question": question}, token=token)
+        return Explanation.model_validate(payload)
+    except (DataUnavailable, ValueError) as exc:
+        raise DataUnavailable("Помощник временно недоступен. Карточка и её источники остаются доступны.") from exc
