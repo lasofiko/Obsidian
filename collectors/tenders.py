@@ -1,14 +1,18 @@
 """Загрузка публичных PDF-протоколов из списка TENDER_PROTOCOLS_FILE."""
 
+import fcntl
 import hashlib
+import json
 import os
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, TypeAdapter, ValidationError
@@ -20,9 +24,36 @@ from backend.models.event import Source
 from shared.contracts import RawRecord
 
 DEFAULT_PROTOCOLS_FILE = Path(__file__).with_name("tender_protocols.json")
+DEFAULT_DOWNLOAD_CACHE = Path(__file__).resolve().parents[1] / "data/processed/eis223"
 DOWNLOAD_TIMEOUT_SECONDS = 20
+DEFAULT_RETRY_SECONDS = 300
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 MAX_PDF_PAGES = 500
+
+
+class TenderRateLimited(OSError):
+    def __init__(self, url: str, retry_at: datetime, retry_after: str | None):
+        self.url = url
+        self.retry_at = retry_at
+        self.retry_after = retry_after
+        super().__init__(f"HTTP 429 от {url}. Повтор после {retry_at.isoformat()}")
+
+
+def _http_rate_limit(url: str, error: HTTPError) -> TenderRateLimited:
+    headers = error.headers or {}
+    retry_after = next((value.strip() for key, value in headers.items() if key.lower() == "retry-after"), None)
+    now = datetime.now(timezone.utc)
+    retry_at = now + timedelta(seconds=DEFAULT_RETRY_SECONDS)
+    if retry_after:
+        try:
+            if retry_after.isascii() and retry_after.isdecimal():
+                retry_at = now + timedelta(seconds=int(retry_after))
+            else:
+                date = parsedate_to_datetime(retry_after)
+                retry_at = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return TenderRateLimited(error.geturl() or url, max(retry_at, now + timedelta(seconds=1)), retry_after)
 
 
 class ProtocolSource(BaseModel):
@@ -123,12 +154,49 @@ def _manifest_text(spec: ProtocolSource, originals_dir: Path | None = None) -> s
     return _pdf_text(payload, url)
 
 
-def download(url: str) -> bytes:
+def download(url: str, *, cache_dir: Path | None = None) -> bytes:
+    """Keep the upstream pause across passes, including manifest downloads on the same host."""
+    cache_dir = cache_dir or Path(os.environ.get("GOSPLAN_CACHE_DIR") or DEFAULT_DOWNLOAD_CACHE)
+    host = urlsplit(url).hostname
+    if not host:
+        raise OSError("Не указан хост документа")
+    cache = cache_dir / ".http"
+    cache.mkdir(parents=True, exist_ok=True)
+    state = cache / f"{host}.json"
+    with state.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            saved = json.loads(state.read_bytes())
+        except FileNotFoundError:
+            saved = None
+        if saved:
+            retry_at = datetime.fromisoformat(saved["retry_at"])
+            if retry_at > datetime.now(timezone.utc):
+                raise TenderRateLimited(saved["url"], retry_at, saved["retry_after"])
+        try:
+            return _download(url)
+        except TenderRateLimited as exc:
+            temporary = state.with_suffix(".tmp")
+            temporary.write_text(json.dumps({
+                "url": exc.url,
+                "retry_at": exc.retry_at.isoformat(),
+                "retry_after": exc.retry_after,
+            }), encoding="utf-8")
+            temporary.replace(state)
+            raise
+
+
+def _download(url: str) -> bytes:
     try:
         with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
             data = response.read(MAX_DOWNLOAD_BYTES + 1)
     except HTTPError as exc:
-        raise OSError(f"Ошибка загрузки документа (HTTP {exc.code})") from exc
+        try:
+            if exc.code == 429:
+                raise _http_rate_limit(url, exc) from exc
+            raise OSError(f"Ошибка загрузки документа (HTTP {exc.code})") from exc
+        finally:
+            exc.close()
     except (OSError, HTTPException) as exc:
         raise OSError(f"Ошибка загрузки документа ({type(exc).__name__})") from exc
     if len(data) > MAX_DOWNLOAD_BYTES:

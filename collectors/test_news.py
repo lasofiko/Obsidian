@@ -1,10 +1,16 @@
 import json
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.models.contracts import RawDocument
-from collectors.news import SOURCES, Checkpoint, collect_documents, discover, poll_source, read_article, read_state, save_state
+from collectors.news import (
+    DEFAULT_SOURCES, SOURCES, Checkpoint, collect_documents, discover, poll_source, read_article, read_state,
+    sample_source, save_state,
+)
+from collectors.public_http import AccessDenied, PublicFetcher
 
 MSP = SOURCES["corpmsp"]
 FRP = SOURCES["frp"]
@@ -117,3 +123,120 @@ class CollectorTest(unittest.TestCase):
         found, frontier = discover(source, fetch, ("https://ria.ru/20261203/old-1234567890.html",))
         self.assertEqual(found, (url,))
         self.assertEqual(frontier, (url,))
+
+    def test_new_source_routes_and_extraction(self):
+        examples = {
+            "retail": ("/news/novyy-magazin-285147/", "contain___content"),
+            "krdv": ("/news/otkrytie-zavoda/", "detail-content"),
+            "mosreg": ("/sobytiya/novosti-ministerstva/otkrytie-zavoda", "news-item-content"),
+            "kommersant": ("/doc/6533205", "doc__body"),
+        }
+        for key, (path, body_class) in examples.items():
+            with self.subTest(source=key):
+                source = SOURCES[key]
+                url = source.origin + path
+                link_class = source.listing_link_class or ""
+                landing = (f'<a class="{link_class}" href="{path}?utm=x">Новость</a>'
+                           f'<a class="{link_class}" href="https://elsewhere.test{path}">Чужая новость</a>'
+                           f'<a href="{source.prefix}">Рубрика</a>')
+                body = f'<h1>Новая площадка</h1><div class="{body_class}"><p>{BODY} {BODY}</p></div>'
+                if key == "kommersant":
+                    body = ('<h1>Новая площадка</h1><div class="article_text_wrapper">'
+                            f'<div class="doc-content__text-block">{BODY} {BODY}</div></div>')
+                    landing += '<a class="k-link-stretched" href="/doc/9999999">Другая лента</a>'
+                pages = {source.page_url(1): landing, url: body}
+                document, = collect_documents(source, fetch=pages.__getitem__)
+                self.assertEqual(str(document.source.url), url)
+                self.assertEqual(document.text, f"Новая площадка\n\n{BODY} {BODY}")
+                self.assertEqual(key in DEFAULT_SOURCES, key in {"retail", "krdv", "kommersant"})
+
+    def test_sample_counts_only_saved_articles_and_stops_on_access_denied(self):
+        source = SOURCES["retail"]
+        links = "".join(f'<a class="news-card__title" href="/news/novost-{i}/">Статья {i}</a>'
+                        for i in range(1, 10))
+        page = f'<h1>Новая площадка</h1><div class="contain___content"><p>{BODY} {BODY}</p></div>'
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if url == source.page_url(1):
+                return links
+            if url.endswith("-1/"):
+                return "<h1>Укороченный анонс</h1>"
+            return page
+
+        output = StringIO()
+        self.assertEqual(sample_source(source, fetch, set(), output, limit=5, pages=1), 0)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual([row["source"]["url"].split("-")[-1] for row in rows], ["2/", "3/", "4/", "5/", "6/"])
+        self.assertTrue(all(row["status"] == "new" for row in rows))
+        self.assertEqual(len(calls), 7)
+
+        def blocked(url):
+            if url.endswith("-4/"):
+                raise AccessDenied("HTTP 403")
+            return fetch(url)
+
+        output = StringIO()
+        self.assertEqual(sample_source(source, blocked, set(), output, limit=5, pages=1), 1)
+        self.assertEqual(len(output.getvalue().splitlines()), 2)
+
+    def test_regional_sources_use_article_routes_and_extract_body(self):
+        examples = {
+            "abireg": ("/newsitem/119949-belgorodskaya-kompaniya/", '<div class="article-body">{}</div>'),
+            "kaluga": ("/media/news/novoe-proizvodstvo/", '<div class="media-content__news-detail">{}</div>'),
+            "lipetsk": ("/news/sez/v-oez-otkryli-zavod/", '<article class="news-detail__wrap"><div class="text-content">{}</div></article>'),
+            "realnoevremya": ("/news/412023-novost-biznesa", '<div class="detailCont"><article>{}</article></div>'),
+            "bashinform": ("/news/economy/2026-12-04/novyy-zavod-4673423", '<main><article>{}</article></main>'),
+            "perm": ("/news/2026/12/05/novyy-proekt", '<div id="material"><div class="full-text">{}</div></div>'),
+            "chelyabinsk": ("/news/n-9175/", '<div class="news-item__content">{}</div>'),
+            "air_nso": ("/ru/news/news-283", '<div class="news-item__description">{}</div>'),
+            "ksonline": ("/628345/novyy-podryadchik/", '<div class="td-post-content">{}</div>'),
+            "kuban": ("/articles/news/novoe-predpriyatie/", '<div class="news-detail__article"><article class="article-content">{}</article></div>'),
+        }
+        for key, (path, body_markup) in examples.items():
+            with self.subTest(source=key):
+                source = SOURCES[key]
+                url = source.origin + path
+                link_class = source.listing_link_class or ""
+                landing = (
+                    f'<a class="{link_class}" href="{path}?ref=feed#top">Материал</a>'
+                    f'<a class="{link_class}" href="{path}">Повтор</a>'
+                    f'<a class="{link_class}" href="https://elsewhere.test{path}">Чужая ссылка</a>'
+                    f'<a class="{link_class}" href="{source.prefix}">Рубрика</a>'
+                )
+                title = "<h1>Новая площадка</h1>"
+                if key == "air_nso":
+                    title = '<h3 class="news-item__title">Новая площадка</h3>'
+                elif key == "kaluga":
+                    title = '<h1>Новости</h1><meta property="og:title" content="Новая площадка">'
+                footer = "<footer><p>" + "Служебный текст нижнего меню. " * 12 + "</p></footer>"
+                body = footer + title + body_markup.format(f"<p>{BODY} {BODY}</p>")
+                pages = {source.page_url(1): landing, url: body}
+                document, = collect_documents(source, fetch=pages.__getitem__)
+                self.assertEqual(str(document.source.url), url)
+                self.assertEqual(document.text, f"Новая площадка\n\n{BODY} {BODY}")
+                self.assertEqual(document.document_id, source.document_id(url))
+                self.assertIn(key, DEFAULT_SOURCES)
+
+    def test_novosibirsk_pagination_finds_more_articles(self):
+        source = SOURCES["air_nso"]
+        pages = {
+            source.page_url(1): '<a href="/ru/news/news-283">Новая новость</a><a href="?page=2">2</a>',
+            source.page_url(2): '<a href="/ru/news/news-282">Предыдущая новость</a>',
+        }
+        urls, _ = discover(source, pages.__getitem__, initial_pages=2)
+        self.assertEqual(urls, (source.origin + "/ru/news/news-282", source.origin + "/ru/news/news-283"))
+
+    def test_robots_query_rule_does_not_forbid_clean_article_paths(self):
+        base = "https://example.test"
+        with PublicFetcher(base) as client:
+            rules = "User-agent: *\nDisallow: /?\nDisallow: /private\n"
+            with patch.object(client, "_request", return_value=(200, None, rules)) as request:
+                client._check_robots(base + "/regions/52")
+                with self.assertRaisesRegex(OSError, "запрещено robots"):
+                    client._check_robots(base + "/?page=2")
+                with self.assertRaisesRegex(OSError, "запрещено robots"):
+                    client._check_robots(base + "/private")
+                request.assert_called_once_with(base + "/robots.txt")

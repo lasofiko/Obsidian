@@ -1,15 +1,16 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 import pytest
 
-from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records, protocol_records_for_purchase
-from collectors.tenders import collect_documents
+from collectors.gosplan import API, MOSCOW, RAD, _protocols, collect_protocol_records, protocol_records_for_purchase
+from collectors.tenders import TenderRateLimited, collect_documents
 
 
 NUMBER = "32615933893"
@@ -38,7 +39,7 @@ def test_direct_lookup_checks_the_purchase_and_returns_final_and_cancellation():
                             kind="purchaseRejection", typeName="Протокол отмены")
     with patch("collectors.gosplan._get_json", return_value=purchase(document(), cancellation)) as get:
         records = protocol_records_for_purchase(NUMBER)
-    get.assert_called_once_with(f"{API}/{NUMBER}")
+    get.assert_called_once_with(f"{API}/{NUMBER}", cache_dir=None)
     assert [record.kind for record in records] == ["final", "cancellation"]
 
     with patch("collectors.gosplan._get_json", return_value={"purchase_number": NUMBER + "0"}):
@@ -118,8 +119,7 @@ class GosplanTest(unittest.TestCase):
         first = purchase(document())
         uncached = {**purchase(document(guid="uncached")), "purchase_number": "32615933894"}
         cached = {**purchase(document(guid="cached")), "purchase_number": "32615933895"}
-        error = OSError("Ошибка загрузки документа (HTTP 429)")
-        error.__cause__ = HTTPError(f"{API}/{NUMBER}", 429, "Too Many Requests", {}, None)
+        error = TenderRateLimited(f"{API}/{NUMBER}", datetime.now(timezone.utc) + timedelta(minutes=5), None)
         with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
             cache = Path(workdir)
             with patch("collectors.gosplan._get_json", side_effect=[[index_item(cached)], cached]):
@@ -166,6 +166,95 @@ class GosplanTest(unittest.TestCase):
         self.assertEqual(queued.collected_at, record.received_at)
         self.assertEqual(queued.metadata["protocol"]["revision"], "1")
         self.assertNotIn("received_at", queued.metadata["protocol"])
+
+
+def test_rad_attachment_limit_keeps_completed_purchase_and_resumes_after_retry(tmp_path, monkeypatch):
+    from collectors import tenders
+
+    completed = {**purchase(document(guid="complete")), "purchase_number": "32615933894"}
+    notice = document(kind="purchaseNotice", urlVSRZ=f"{RAD}/app/OfferCard/page?OfferCard.offerUUID=demo")
+    final = document(attachments={"document": {"fileName": "итоги.docx"}})
+    affected = purchase(notice, final)
+    items = [index_item(state) for state in (completed, affected)]
+    card_html = '<a value="итоги.docx" href="/etp/downloadppf?uuid=file">Итоги</a>'.encode()
+    attachment = f"{RAD}/etp/downloadppf?uuid=file"
+    requests = []
+    now = datetime.now(timezone.utc)
+    headers = {"Retry-After": "120"}
+    monkeypatch.setattr("collectors.gosplan.sleep", lambda _: None)
+    monkeypatch.setattr("collectors.gosplan._docx_text", lambda *_: "Скачанный исходный протокол")
+
+    def fetch(url, **_):
+        requests.append(url)
+        if url.startswith(f"{API}?"):
+            return BytesIO(json.dumps(items).encode())
+        if url.startswith(f"{API}/"):
+            state = completed if url.endswith(completed["purchase_number"]) else affected
+            return BytesIO(json.dumps(state).encode())
+        if url != attachment:
+            return BytesIO(card_html)
+        if headers:
+            raise HTTPError(url, 429, "Too Many Requests", headers, None)
+        return BytesIO(b"docx")
+
+    monkeypatch.setattr(tenders, "urlopen", fetch)
+    first = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    saved = next(first)
+    assert saved.purchase_number == completed["purchase_number"]
+    with pytest.raises(OSError, match=r"HTTP 429 от .*downloadppf"):
+        next(first)
+    pause_file = tmp_path / ".http/tender.lot-online.ru.json"
+    pause = json.loads(pause_file.read_bytes())
+    assert (pause["url"], pause["retry_after"]) == (attachment, "120")
+    assert datetime.fromisoformat(pause["retry_at"]) >= now + timedelta(seconds=120)
+    purchase_file = tmp_path / "5260200603" / f"{NUMBER}.json"
+    deferred = json.loads(purchase_file.read_bytes())
+    assert "records" not in deferred and deferred["deferred"]["retry_at"] == pause["retry_at"]
+
+    requests.clear()
+    during_pause = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    assert next(during_pause) == saved
+    with pytest.raises(OSError, match="HTTP 429"):
+        next(during_pause)
+    assert len(requests) == 1 and requests[0].startswith(f"{API}?")
+
+    headers.clear()
+    pause["retry_at"] = (now - timedelta(seconds=1)).isoformat()
+    pause_file.write_text(json.dumps(pause))
+    deferred["deferred"]["retry_at"] = pause["retry_at"]
+    purchase_file.write_text(json.dumps(deferred))
+    cached, resumed = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    assert cached == saved and resumed.representation == "docx"
+    assert str(resumed.raw_document.source.url) == attachment
+
+
+@pytest.mark.parametrize("retry_after", [None, "Sun, 06 Dec 2026 12:45:00 GMT"])
+def test_list_rate_limit_defers_network_without_extending_pause(tmp_path, monkeypatch, retry_after):
+    from collectors import tenders
+
+    fixed = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return fixed.astimezone(tz)
+
+    monkeypatch.setattr(tenders, "datetime", Clock)
+    fetches = []
+
+    def fetch(url, **_):
+        fetches.append(url)
+        headers = {"retry-after": retry_after} if retry_after else {}
+        raise HTTPError(url, 429, "Too Many Requests", headers, None)
+
+    monkeypatch.setattr(tenders, "urlopen", fetch)
+    for _ in range(2):
+        with pytest.raises(TenderRateLimited) as error:
+            list(collect_protocol_records(since=SINCE, cache_dir=tmp_path))
+        wait = timedelta(minutes=45 if retry_after else 5)
+        assert error.value.retry_at == fixed + wait
+        assert error.value.retry_after == retry_after
+    assert len(fetches) == 1
 
 
 def test_manifest_delivers_remaining_protocols_after_one_failure(tmp_path, monkeypatch):
