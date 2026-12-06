@@ -1,5 +1,6 @@
 """Server-ranked recommendation feed in the FactScope workspace."""
 from functools import partial
+from html import escape
 
 import streamlit as st
 
@@ -19,8 +20,9 @@ FACTORS = {"product": "Релевантность продукта", "significan
 REASONS = {"industry": "Неинтересная отрасль", "product": "Неподходящий продукт", "outdated": "Неактуальное событие",
            "unreliable": "Недостоверная информация", "already_working": "Компания уже в работе",
            "insufficient": "Недостаточно данных", "other": "Другое"}
-STAGES = {"verified": "Произошло", "completed": "Произошло", "in_progress": "В процессе",
-          "published": "Опубликовано", "review": "Требует проверки", "cancelled": "Отменено"}
+STAGES = {"verified": "Событие подтверждено", "completed": "Состоялось", "in_progress": "В процессе",
+          "published": "Опубликовано", "planned": "Запланировано", "announced": "Объявлено",
+          "review": "Требует проверки", "cancelled": "Отменено"}
 PREFERENCES = {"industries": "Отрасли", "products": "Банковские продукты", "regions": "Регионы",
                "categories": "Категории МСП", "event_types": "Типы событий"}
 
@@ -133,27 +135,26 @@ def _manager(options, label):
 
 
 def _featured(items):
+    if not items:
+        return
     st.header("Актуальные триггеры")
-    st.caption("Экспертная стартовая подборка FactScope для кейса ПСБ.")
-    for item in items:
-        with st.container(border=True, key=f"rec_featured_{item['trigger_id']}"):
-            info, action = st.columns([3, 1], gap="medium")
-            with info:
-                st.subheader(f"{item['rank']}. {item['name']}")
+    with st.container(key="rec_featured_grid"):
+        for item in sorted(items, key=lambda row: row["rank"]):
+            with st.container(border=True, key=f"rec_featured_card_{item['trigger_id']}"):
+                st.subheader(item["name"])
                 st.text(item["product"])
                 st.text(item["reason"])
+                counts = f"Компаний {item['companies']} · Событий {item['events']}"
+                if item.get("new_events") is not None:
+                    counts += f" · Новых событий {item['new_events']}"
+                st.caption(counts)
                 if item.get("ends_on"):
                     st.caption(f"Актуально до {format_date(item['ends_on'])}")
+                if item["companies"]:
+                    st.button("Показать компании", key=f"rec_pick_{item['trigger_id']}", type="primary",
+                              on_click=_pick_featured, args=(item["trigger_id"],))
                 if item.get("source_url"):
-                    source_link("Основание актуальности", item["source_url"])
-            with action:
-                st.metric("Подходящие компании", item["companies"])
-                counts = f"Актуальных событий · {item['events']}"
-                if item.get("new_events") is not None:
-                    counts += f" · Новых {item['new_events']}"
-                st.caption(counts)
-                st.button("Открыть подборку", key=f"rec_pick_{item['trigger_id']}", type="primary",
-                          on_click=_pick_featured, args=(item["trigger_id"],))
+                    source_link("Источник программы", item["source_url"])
 
 
 def _filter_form(options, label, featured):
@@ -216,6 +217,26 @@ def _risk_status(item):
     return "Недостаточно данных для полной оценки рисков"
 
 
+def _event_status(summary):
+    return STAGES.get(summary.get("status"), "Требует проверки")
+
+
+def _applicable_products(triggers, active_products):
+    products = {}
+    for trigger in triggers:
+        if trigger["type"] != "product":
+            continue
+        for product in (trigger, *trigger.get("additional", [])):
+            if product.get("product") and product.get("product_id") in active_products:
+                products.setdefault(product["product_id"], product)
+    return list(products.values())
+
+
+def _format_rubles(amount):
+    number = f"{amount:,.2f}".removesuffix(".00")
+    return number.replace(",", "\u00a0").replace(".", ",") + "\u00a0₽"
+
+
 def _score(item):
     st.markdown("#### Из чего складывается приоритет")
     if item.get("score") is None:
@@ -248,46 +269,40 @@ def _render_event(row, key, label):
     summary = row["summary"]
     st.subheader(label(summary["event_type"]))
     st.text(summary["description"])
-    st.caption(f"Дата события · {format_date(row.get('event_date'))} · Обнаружено · {format_date(row.get('detected_at'))}")
-    st.caption(STAGES.get(summary.get("status"), summary.get("status", "Требует проверки")))
+    st.caption(_event_status(summary))
+    for field, title in (("event_date", "Дата события"), ("detected_at", "Обнаружено"),
+                         ("deadline", "Срок по документу")):
+        if row.get(field):
+            st.text(f"{title} · {format_date(row[field])}")
     if row.get("amount") is not None:
-        st.text(f"Сумма контракта · {row['amount']} ₽")
-    if row.get("deadline"):
-        st.text(f"Срок · {format_date(row['deadline'])}")
+        st.text(f"Сумма контракта · {_format_rubles(row['amount'])}")
     for field, name in (("contract_status", "Статус контракта"), ("advance_rub", "Аванс, ₽"),
                         ("security_amount_rub", "Обеспечение, ₽"), ("store_address", "Адрес торговой точки")):
         if (value := summary.get("attributes", {}).get(field)) is not None:
             st.text(f"{name} · {value}")
-    if not row.get("eligible") and not row.get("risk") and summary.get("has_products"):
-        st.caption("Исторический сигнал или возможность требует проверки перед предложением.")
     show_evidence(row["evidence"], key, link_clicked=partial(_tracked_source, row["event_id"]) if _token() else None)
     if not row["evidence"]:
         for index, source in enumerate(summary.get("sources", [])):
             source_link(source.get("name"), source.get("url"), f"{key}_unverified_{index}")
     triggers = summary.get("triggers", [])
-    if not triggers:
-        st.caption("Банковские рекомендации отсутствуют.")
     for trigger in triggers:
-        for situation in trigger.get("situations") or [trigger.get("situation")]:
-            if situation:
-                st.text(situation)
-        if trigger.get("category"):
-            st.caption(trigger["category"])
         if trigger.get("type") == "risk":
             st.warning(trigger["reason"])
-            continue
-        if not row["evidence"]:
-            continue
-        st.markdown("**Банковские продукты и применимость**")
-        for product in [trigger, *trigger.get("additional", [])]:
-            if row.get("eligible") and product.get("product_id") not in row.get("active_products", []):
-                continue
-            st.text(product.get("product") or "Банковский продукт")
-            st.text(product.get("reason", ""))
-            for check in product.get("checks", []):
-                st.caption(check)
+    products = _applicable_products(triggers, row.get("active_products", [])) if row["evidence"] and row.get("eligible") else []
+    if products:
+        st.markdown("#### Что обсудить с компанией")
+        for product in products:
+            st.text(product["product"])
+            if product.get("reason"):
+                st.text(product["reason"])
+            if checks := product.get("checks", []):
+                st.caption("Что проверить перед обращением")
+                for check in checks:
+                    st.text(check)
             if product.get("limitation"):
                 st.caption(product["limitation"])
+    elif summary.get("has_products") and not row.get("risk"):
+        st.caption("По этому событию сейчас нет активной рекомендации.")
 
 
 def _actions(item):
@@ -335,23 +350,17 @@ def _company_detail(item, key, label):
         st.error(str(exc))
         return
 
-    st.markdown("#### Информация о компании")
-    company_facts(detail.get("company") or {}, inn)
-    st.caption("ИНН сверён с реестром МСП" if item["matched"] else "Идентификация требует проверки")
-    st.markdown("#### Почему рекомендована эта компания")
-    st.text(item["summary"]["description"])
-    if item.get("eligible"):
-        st.caption("Подтверждённое событие указывает на потенциальную потребность. Факты и условия по каждому продукту приведены ниже.")
-    else:
-        st.caption("Перед коммерческим предложением нужно проверить применимость события и статус риска.")
-    st.caption(_risk_status(detail))
-    _score(item)
+    with st.expander("Сведения о компании и приоритет"):
+        company_facts(detail.get("company") or {}, inn)
+        st.caption("ИНН сверён с реестром МСП" if item["matched"] else "Идентификация требует проверки")
+        _score(item)
+    if detail.get("hold") or detail.get("has_risk"):
+        st.warning(_risk_status(detail))
     if st.button("Объяснить с ИИ", key=f"{key}_ai", icon=":material/auto_awesome:"):
         agent_dialog({"company_id": inn, "inn": inn, "company_name": item["company_name"],
                       "recommendation_id": event_id, "event_id": event_id, "events": detail["events"],
                       "score": item.get("score"), "factors": item.get("factors"),
                       "has_risk": detail["has_risk"], "hold": detail["hold"]})
-    st.markdown("#### Бизнес-события и доказательства")
     for row in detail["events"]:
         with st.container(border=True):
             _render_event(row, f"{key}_{row['event_id']}", label)
@@ -367,39 +376,42 @@ def _card(item, label):
     event, inn = item["summary"], item["company_id"]
     key = f"rec_company_{inn}"
     triggers = event.get("triggers", [])
-    title = next((trigger["situation"] for trigger in triggers if trigger.get("situation")
-                  and item.get("selected_trigger") in [trigger["rule_id"], *trigger.get("matched_rule_ids", [])]), None)
-    title = title or next((t["situation"] for t in triggers if t.get("situation")), label(event["event_type"]))
+    is_commercial = item.get("eligible") and not item.get("hold")
+    matching = [trigger for trigger in triggers
+                if item.get("selected_trigger") in [trigger["rule_id"], *trigger.get("matched_rule_ids", [])]]
+    ordered = [*matching, *(trigger for trigger in triggers if trigger not in matching)]
+    title = next((trigger["situation"] for trigger in ordered if trigger.get("situation")), label(event["event_type"]))
     with st.container(border=True, key=f"{key}_shell"):
-        panel = expandable_card(f"{item['company_name']} · {title}", key)
+        st.html(f'<h3 class="rec-company-name">{escape(item["company_name"])}</h3>')
+        company = [f"ИНН {inn}", industry_label(item.get("okved")), item.get("region"), item.get("category")]
+        st.caption(" · ".join(filter(None, company)))
+        panel = expandable_card(f"Подробнее · {title}", key)
+        status = [_event_status(event), "ИНН сверён" if item["matched"] else "Идентификация требует проверки"]
+        if item.get("event_date"):
+            status.append("Дата события · " + format_date(item["event_date"]))
+        if item.get("score") is not None:
+            status.append(f"Приоритет {item['score']:g} из 100")
         if panel.open:
             with panel:
                 _company_detail(item, key, label)
         else:
-            company = [f"ИНН {inn}", industry_label(item.get("okved")), item.get("region"), item.get("category")]
-            st.caption(" · ".join(filter(None, company)))
             st.text(event["description"])
-            products = list(dict.fromkeys(
-                p["product"] for trigger in triggers if trigger["type"] == "product"
-                for p in (trigger, *trigger.get("additional", []))
-                if p.get("product") and p.get("product_id") in item.get("active_products", [])
-            ))
-            if item.get("eligible") and products:
-                st.text(" · ".join(products))
-            status = ["Дата " + format_date(item.get("event_date")), _risk_status(item),
-                      "ИНН сверён" if item["matched"] else "Идентификация требует проверки"]
-            trigger_count = len(item.get("active_rules", []) if item.get("eligible") else event.get("rule_ids", []))
-            if trigger_count > 1:
-                status.append(f"Дополнительные триггеры · {trigger_count - 1}")
-            if item.get("score") is not None:
-                status.insert(0, f"Приоритет {item['score']:g} / 100")
             st.caption(" · ".join(status))
+            if item.get("amount") is not None:
+                st.text(f"Сумма контракта · {_format_rubles(item['amount'])}")
+            if item.get("hold") or item.get("has_risk"):
+                st.warning(_risk_status(item))
+            if is_commercial and event.get("has_evidence"):
+                for product in _applicable_products(ordered, item.get("active_products", [])):
+                    name = escape(product["product"])
+                    reason = escape(product.get("reason") or "")
+                    st.html(f'<section class="rec-product"><h4>{name}</h4><p>{reason}</p></section>')
         _actions(item)
 
 
 def show_recommendations(label, pipeline_status, registry_search):
     st.title("Рекомендации для вас")
-    st.caption("Подборка компаний с наиболее перспективными бизнес-событиями и потенциальными потребностями в банковских продуктах")
+    st.caption("Компании и банковские продукты, подобранные по подтверждённым бизнес-событиям.")
     agent_panel()
     if st.query_params.get("assistant") == "1":
         agent_dialog()
@@ -425,17 +437,25 @@ def show_recommendations(label, pipeline_status, registry_search):
     except DataUnavailable as exc:
         featured = []
         st.warning(str(exc))
-    _featured(featured)
+    selected = st.session_state.get("rec_trigger")
+    selected_item = next((item for item in featured if item["trigger_id"] == selected), None)
+    if not selected:
+        _featured(featured)
     with st.container(key="rec_feed"):
-        selected = st.session_state.get("rec_trigger")
         if selected:
-            st.subheader(options.get("triggers", {}).get(selected, selected))
             st.button("Вернуться к рекомендациям", key="rec_clear_featured", on_click=_pick_featured, args=(None,))
-        view = st.pills("Раздел ленты", list(VIEWS), default="recommended", required=True, wrap=True,
-                        format_func=VIEWS.__getitem__, key="rec_view", disabled=bool(selected))
-        if st.button("Все события", key="rec_chronological", type="tertiary"):
-            st.query_params["page"] = "feed"
-            st.rerun()
+            st.header(selected_item["name"] if selected_item else options.get("triggers", {}).get(selected, "Подборка по триггеру"))
+            if selected_item:
+                st.text(selected_item["reason"])
+        else:
+            st.header("Компании")
+        view = "recommended"
+        if not selected:
+            view = st.pills("Раздел рекомендаций", list(VIEWS), default="recommended", required=True, wrap=True,
+                            format_func=VIEWS.__getitem__, key="rec_view")
+            if st.button("Все события", key="rec_chronological", type="tertiary"):
+                st.query_params["page"] = "feed"
+                st.rerun()
         if view in ("favorite", "working", "new") and not _token():
             st.info("Войдите, чтобы работать с этим разделом.")
             return
@@ -478,7 +498,8 @@ def show_recommendations(label, pipeline_status, registry_search):
             elif view == "new" and not page.get("previous_login_at"):
                 st.info("Список новых событий появится после следующего входа.")
             else:
-                st.info("Подходящих компаний нет.")
+                st.info("По этим фильтрам компаний нет. Измените условия или сбросьте фильтры."
+                        if st.session_state.get("rec_filters") else "Подходящих компаний пока нет.")
             pipeline_status()
         else:
             st.caption(f"Найдено компаний · {page['total']}")
