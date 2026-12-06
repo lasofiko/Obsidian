@@ -129,8 +129,6 @@ def _preferences(options, label):
 
 
 def _preference_fields(options, label):
-    st.html('<p class="v5-panel-intro">Выберите отрасли, продукты и регионы. '
-            'Пустое поле учитывает все значения.</p>')
     st.text(st.session_state.get("rec_manager", "Менеджер"))
     preferred = st.session_state.get("rec_preferences", {})
     generation = st.session_state.get("rec_preferences_generation", 0)
@@ -192,17 +190,15 @@ def show_featured(items, *, catalog=False):
     with st.container(horizontal=True, gap="small", key="v5_featured"):
         for item in items:
             trigger_id = item["trigger_id"]
-            with st.container(border=True, key=f"rec_featured_{trigger_id}"):
-                info, count = st.columns([3, 1], gap="small", vertical_alignment="center")
+            with st.container(key=f"rec_featured_{trigger_id}"):
+                info, count = st.columns([3, 1], gap="medium", vertical_alignment="top")
                 with info:
-                    st.button(item["name"], icon=":material/bolt:",
-                              key=f"rec_pick_{trigger_id}", type="tertiary", help=item["reason"],
+                    st.button(item["name"], key=f"rec_pick_{trigger_id}", type="tertiary", help=item["reason"],
                               on_click=open_catalog_rule if catalog else _pick_featured,
                               args=(trigger_id, "product") if catalog else (trigger_id,))
-                    st.caption(item["product"])
+                    st.text(item["product"])
                 with count:
-                    st.metric("Компании", item["companies"], label_visibility="collapsed")
-                    st.caption("комп.")
+                    st.metric("Компании", item["companies"])
                 if item.get("ends_on") or item.get("new_events") is not None or item.get("source_url"):
                     with st.expander("Об актуальности"):
                         st.text(item["reason"])
@@ -265,7 +261,6 @@ def _filter_dialog(options, label, featured):
     active = st.session_state.get("rec_filters", {})
     generation = st.session_state.get("rec_filter_generation", 0)
     with st.container(key="v5_filter_drawer"):
-        st.caption("Параметры применяются вместе. Выбранные условия видны в ленте.")
         with st.form(f"rec_filter_form_{generation}", border=False):
             values = {}
             st.subheader("Компания")
@@ -578,13 +573,10 @@ def show_recommendations(label, pipeline_status, registry_search):
         title, tools = st.columns([2, 1], vertical_alignment="center")
         with title:
             st.title("Рекомендации для вас")
-            st.caption("Компании с наиболее релевантными событиями и банковскими возможностями.")
         with tools:
             workspace_actions(label, options, open_assistant=st.query_params.get("assistant") == "1")
     if options_error:
         st.warning(options_error)
-    st.caption("Подборка учитывает настройки и действия менеджера." if _token()
-               else "Общая подборка. Войдите, чтобы сохранить действия и настроить рекомендации.")
     try:
         featured = _call("/api/triggers/featured")
     except ManagerAccessRequired as exc:

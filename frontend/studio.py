@@ -359,7 +359,6 @@ def filter_panel(options, *, quick=False):
 def event_filter_drawer(fields, choices, display, has_period):
     applied = st.session_state.get('studio_applied_filters', {})
     with st.container(key='v5_filter_drawer'):
-        st.caption('Параметры применяются вместе. Выбранные условия видны в ленте.')
         with st.form('studio_advanced_filters', border=False):
             values = {}
             columns = st.columns(2)

@@ -34,13 +34,11 @@ def _record(subject, decision, comment=""):
                        subject, decision, comment))
 
 
-def _document(title, context, quote):
-    with st.container(border=True, key=f"admin_doc_{title}"):
+def _document(key, title, context, quote):
+    with st.container(key=f"admin_doc_{key}"):
         st.subheader(title)
-        st.caption(context)
+        st.text(context)
         st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
-        with st.expander("Посмотреть учебный документ"):
-            st.text(quote)
 
 
 def _decision(key, company, confirm, actions):
@@ -50,7 +48,13 @@ def _decision(key, company, confirm, actions):
         return
     if outcome == "held":
         st.info(OUTCOMES[outcome])
-    with st.form(key + "_form"):
+    with st.container(key="v5_admin_decision"):
+        st.subheader("Решение")
+        _decision_form(key, company, confirm, actions)
+
+
+def _decision_form(key, company, confirm, actions):
+    with st.form(key + "_form", border=False):
         checked = st.checkbox(confirm)
         comment = st.text_area("Комментарий к решению", max_chars=500, placeholder="Укажите, что подтверждает решение")
         columns = st.columns(len(actions))
@@ -72,36 +76,32 @@ def _decision(key, company, confirm, actions):
 
 
 def _queue():
-    left, main = st.columns([1, 3], gap="medium")
-    with left, st.container(border=True, key="admin_queue_list"):
-        st.subheader("Спорные события")
-        st.text("ООО «Демо Кафе»")
-        st.caption("Открытие новой торговой точки")
-    with main, st.container(border=True, key="admin_queue_panel"):
+    with st.container(key="admin_case"):
         st.header("ООО «Демо Кафе»")
-        st.caption("Учебный ИНН 9900000006 · Торговый эквайринг")
-        first, second = st.columns(2)
-        with first:
-            _document("Исходное сообщение", "Учебная новость · 02.12.2026",
-                      "Компания «Демо Кафе» планирует открыть новую торговую точку.")
-        with second:
-            _document("Уточняющий документ", "Учебное подтверждение · 06.12.2026",
-                      "ООО «Демо Кафе», ИНН 9900000006, открыло новую торговую точку.")
+        st.text("Открытие новой торговой точки · ИНН 9900000006")
+        with st.container(key="v5_admin_documents"):
+            first, second = st.columns(2, gap="medium")
+            with first:
+                _document("initial", "Исходное сообщение", "Учебная новость · 02.12.2026",
+                          "Компания «Демо Кафе» планирует открыть новую торговую точку.")
+            with second:
+                _document("clarification", "Уточняющий документ", "Учебное подтверждение · 06.12.2026",
+                          "ООО «Демо Кафе», ИНН 9900000006, открыло новую торговую точку.")
         _decision("v5_admin_queue", "Демо Кафе", "Я сверил ИНН, роль компании и факт открытия", QUEUE_ACTIONS)
 
 
 def _recheck():
-    with st.container(border=True):
+    with st.container(key="admin_case"):
         st.header("ООО «Демо Монтаж»")
-        st.caption("Закупка УЧ-2026-03 · Лот 01 · Учебный ИНН 9900000003")
-        old, new = st.columns(2)
-        with old:
-            _document("Версия 1 · действовавшая", "04.12.2026 · Лот 01",
-                      "Победителем признано ООО «Демо Монтаж». Требуется обеспечение исполнения контракта.")
-        with new:
-            _document("Версия 2 · поступила", "06.12.2026 · Лот 01",
-                      "Результат определения победителя по лоту 01 отменён.")
-        st.info("Если подтвердить отмену, гарантия исполнения контракта исчезнет из учебной ленты.")
+        st.text("Закупка УЧ-2026-03 · Лот 01 · ИНН 9900000003")
+        with st.container(key="v5_admin_documents"):
+            old, new = st.columns(2, gap="medium")
+            with old:
+                _document("previous", "Версия 1 · прежний протокол", "04.12.2026 · Лот 01",
+                          "Победителем признано ООО «Демо Монтаж». Требуется обеспечение исполнения контракта.")
+            with new:
+                _document("current", "Версия 2 · новый протокол", "06.12.2026 · Лот 01",
+                          "Результат определения победителя по лоту 01 отменён.")
         _decision("v5_admin_revision", "Демо Монтаж", "Номер закупки и лот в обеих версиях совпадают", RECHECK_ACTIONS)
 
 
@@ -116,26 +116,29 @@ def _practice_feed():
 
 
 def _rules():
-    with st.container(border=True):
+    with st.container(key="admin_case"):
         st.header("Победа в тендере с обеспечением исполнения")
-        st.caption("Условие учебного правила — победа подтверждена и обеспечение прямо требуется.")
-        if st.button("Прогнать 3 документа", key="v5_admin_test", type="primary"):
-            st.session_state["v5_admin_tested"] = True
+        st.text("Подтверждена победа и требуется обеспечение контракта.")
         tested = st.session_state.get("v5_admin_tested", False)
-        for col, (title, quote, security, expected) in zip(st.columns(3), RULE_CASES):
-            with col, st.container(border=True):
-                st.subheader(title)
-                st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
-                st.caption("Ожидаемый результат · " + expected)
-                if tested:
-                    result = {True: "Гарантия исполнения контракта", False: "Правило не срабатывает",
-                              None: "Требуется проверка"}[security]
-                    st.text("Результат · " + result)
+        with st.container(key="v5_admin_documents"):
+            for index, (column, (title, quote, security, expected)) in enumerate(zip(st.columns(3, gap="medium"), RULE_CASES)):
+                with column, st.container(key=f"admin_doc_rule_{index}"):
+                    st.subheader(title)
+                    st.html(f'<blockquote class="studio-quote">{escape(quote)}</blockquote>')
+                    st.text("Ожидается: " + expected)
+                    if tested:
+                        result = {True: "Гарантия исполнения контракта", False: "Правило не срабатывает",
+                                  None: "Требуется проверка"}[security]
+                        st.success(result)
         enabled = st.session_state.get("v5_admin_enabled", False)
-        if st.button("Включить учебное правило", disabled=not tested or enabled, key="v5_admin_enable"):
-            st.session_state["v5_admin_enabled"] = True
-            _record("Обеспечение исполнения", "Учебное правило включено.")
-            st.rerun()
+        with st.container(horizontal=True, gap="medium"):
+            if st.button("Проверить 3 документа", key="v5_admin_test", type="primary"):
+                st.session_state["v5_admin_tested"] = True
+                st.rerun()
+            if st.button("Включить учебное правило", disabled=not tested or enabled, key="v5_admin_enable"):
+                st.session_state["v5_admin_enabled"] = True
+                _record("Обеспечение исполнения", "Учебное правило включено.")
+                st.rerun()
         if enabled:
             st.success("Учебное правило включено.")
 
@@ -146,11 +149,11 @@ def _journal():
         st.info("Пока нет решений. Они появятся после работы с учебными документами.")
     for when, subject, decision, comment in entries:
         with st.container(border=True):
-            st.caption(when)
             st.subheader(subject)
             st.text(decision)
             if comment:
                 st.text(comment)
+            st.text(when)
 
 
 def _published_activity(page):
@@ -190,18 +193,9 @@ def _published_activity(page):
 def show_admin(page):
     titles = {"admin-queue": "Очередь проверки", "admin-recheck": "Перепроверка сигналов",
               "admin-rules": "Тестирование правил", "admin-log": "Журнал решений"}
-    descriptions = {
-        "admin-queue": "Подтвердите принадлежность события компании перед публикацией.",
-        "admin-recheck": "Сопоставьте версии документа и проверьте, действует ли сигнал.",
-        "admin-rules": "Проверьте, как правило работает на документах с разными условиями.",
-        "admin-log": "Решения по учебным событиям и правилам.",
-    }
-    with st.container(key="v5_admin_head"):
-        st.html('<p class="v5-admin-eyebrow">Рабочее пространство администратора</p>')
-        st.title(titles[page])
-        st.caption(descriptions[page])
-    st.html('<p class="v5-admin-notice" role="note">Учебные документы и решения. '
-            'Изменения действуют только в текущей сессии.</p>')
+    st.title(titles[page])
+    st.html('<p class="v5-admin-notice" role="note"><strong>Учебный режим</strong>'
+            '<span>Решения сохраняются в текущей сессии.</span></p>')
     with st.container(key="v5_admin"):
         {"admin-queue": _queue, "admin-recheck": _recheck,
          "admin-rules": _rules, "admin-log": _journal}[page]()
