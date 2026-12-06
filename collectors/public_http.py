@@ -82,7 +82,7 @@ class PublicFetcher:
             if status in {404, 410}:
                 lines = []
             elif status == 200 and not re.search(r"<(?:html|!doctype)\b", body[:500], re.I):
-                lines = body.splitlines()
+                lines = body.lstrip("\ufeff").splitlines()
             else:
                 raise OSError(f"{robots}: robots.txt недоступен (HTTP {status})")
             policy.parse(lines)
