@@ -19,8 +19,9 @@ FACTORS = {"product": "Релевантность продукта", "significan
 REASONS = {"industry": "Неинтересная отрасль", "product": "Неподходящий продукт", "outdated": "Неактуальное событие",
            "unreliable": "Недостоверная информация", "already_working": "Компания уже в работе",
            "insufficient": "Недостаточно данных", "other": "Другое"}
-STAGES = {"verified": "Произошло", "completed": "Произошло", "in_progress": "В процессе",
-          "published": "Опубликовано", "review": "Требует проверки", "cancelled": "Отменено"}
+STAGES = {"verified": "Событие подтверждено", "completed": "Состоялось", "in_progress": "В процессе",
+          "published": "Опубликовано", "planned": "Запланировано", "announced": "Объявлено",
+          "review": "Требует проверки", "cancelled": "Отменено"}
 PREFERENCES = {"industries": "Отрасли", "products": "Банковские продукты", "regions": "Регионы",
                "categories": "Категории МСП", "event_types": "Типы событий"}
 
@@ -216,6 +217,25 @@ def _risk_status(item):
     return "Недостаточно данных для полной оценки рисков"
 
 
+def _applicable_products(triggers, active_products, active_rules):
+    products = {}
+    for trigger in triggers:
+        if trigger["type"] != "product":
+            continue
+        rule_ids = [trigger["rule_id"], *trigger.get("matched_rule_ids", [])]
+        if active_rules is not None and not any(rule_id in active_rules for rule_id in rule_ids):
+            continue
+        for product in (trigger, *trigger.get("additional", [])):
+            if product.get("product") and product.get("product_id") in active_products:
+                products.setdefault(product["product_id"], product)
+    return list(products.values())
+
+
+def _format_rubles(amount):
+    number = f"{amount:,.2f}".removesuffix(".00")
+    return number.replace(",", "\u00a0").replace(".", ",") + "\u00a0₽"
+
+
 def _score(item):
     st.markdown("#### Из чего складывается приоритет")
     if item.get("score") is None:
@@ -244,22 +264,20 @@ def _tracked_source(event_id, doc, key):
                  on_clicked_change=partial(_set_action, event_id, "source", quiet=True))
 
 
-def _render_event(row, key, label):
+def _render_event(row, key, label, *, hold):
     summary = row["summary"]
     st.subheader(label(summary["event_type"]))
     st.text(summary["description"])
     st.caption(f"Дата события · {format_date(row.get('event_date'))} · Обнаружено · {format_date(row.get('detected_at'))}")
-    st.caption(STAGES.get(summary.get("status"), summary.get("status", "Требует проверки")))
+    st.caption(STAGES.get(summary.get("status"), "Требует проверки"))
     if row.get("amount") is not None:
-        st.text(f"Сумма контракта · {row['amount']} ₽")
+        st.text(f"Сумма контракта · {_format_rubles(row['amount'])}")
     if row.get("deadline"):
         st.text(f"Срок · {format_date(row['deadline'])}")
     for field, name in (("contract_status", "Статус контракта"), ("advance_rub", "Аванс, ₽"),
                         ("security_amount_rub", "Обеспечение, ₽"), ("store_address", "Адрес торговой точки")):
         if (value := summary.get("attributes", {}).get(field)) is not None:
             st.text(f"{name} · {value}")
-    if not row.get("eligible") and not row.get("risk") and summary.get("has_products"):
-        st.caption("Исторический сигнал или возможность требует проверки перед предложением.")
     show_evidence(row["evidence"], key, link_clicked=partial(_tracked_source, row["event_id"]) if _token() else None)
     if not row["evidence"]:
         for index, source in enumerate(summary.get("sources", [])):
@@ -275,19 +293,20 @@ def _render_event(row, key, label):
             st.caption(trigger["category"])
         if trigger.get("type") == "risk":
             st.warning(trigger["reason"])
-            continue
-        if not row["evidence"]:
-            continue
+
+    products = (_applicable_products(triggers, row.get("active_products", []), row.get("active_rules"))
+                if row["evidence"] and row.get("eligible") and not hold else [])
+    if products:
         st.markdown("**Банковские продукты и применимость**")
-        for product in [trigger, *trigger.get("additional", [])]:
-            if row.get("eligible") and product.get("product_id") not in row.get("active_products", []):
-                continue
-            st.text(product.get("product") or "Банковский продукт")
+        for product in products:
+            st.text(product["product"])
             st.text(product.get("reason", ""))
             for check in product.get("checks", []):
                 st.caption(check)
             if product.get("limitation"):
                 st.caption(product["limitation"])
+    elif summary.get("has_products") and not row.get("risk"):
+        st.caption("По этому событию сейчас нет активной рекомендации.")
 
 
 def _actions(item):
@@ -354,7 +373,7 @@ def _company_detail(item, key, label):
     st.markdown("#### Бизнес-события и доказательства")
     for row in detail["events"]:
         with st.container(border=True):
-            _render_event(row, f"{key}_{row['event_id']}", label)
+            _render_event(row, f"{key}_{row['event_id']}", label, hold=detail["hold"])
     if offset and st.button("Первое событие", key=f"{key}_first"):
         st.session_state[f"{key}_offset"] = 0
         st.rerun()
@@ -379,13 +398,10 @@ def _card(item, label):
             company = [f"ИНН {inn}", industry_label(item.get("okved")), item.get("region"), item.get("category")]
             st.caption(" · ".join(filter(None, company)))
             st.text(event["description"])
-            products = list(dict.fromkeys(
-                p["product"] for trigger in triggers if trigger["type"] == "product"
-                for p in (trigger, *trigger.get("additional", []))
-                if p.get("product") and p.get("product_id") in item.get("active_products", [])
-            ))
-            if item.get("eligible") and products:
-                st.text(" · ".join(products))
+            if item.get("eligible") and not item.get("hold") and event.get("has_evidence"):
+                products = _applicable_products(triggers, item.get("active_products", []), item.get("active_rules"))
+                if products:
+                    st.text(" · ".join(dict.fromkeys(product["product"] for product in products)))
             status = ["Дата " + format_date(item.get("event_date")), _risk_status(item),
                       "ИНН сверён" if item["matched"] else "Идентификация требует проверки"]
             trigger_count = len(item.get("active_rules", []) if item.get("eligible") else event.get("rule_ids", []))
@@ -477,6 +493,8 @@ def show_recommendations(label, pipeline_status, registry_search):
                 st.info("Подборка обновляется из обработанных событий.")
             elif view == "new" and not page.get("previous_login_at"):
                 st.info("Список новых событий появится после следующего входа.")
+            elif st.session_state.get("rec_filters"):
+                st.info("По этим фильтрам компаний нет. Измените условия или сбросьте фильтры.")
             else:
                 st.info("Подходящих компаний нет.")
             pipeline_status()

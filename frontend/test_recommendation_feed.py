@@ -10,7 +10,7 @@ EVENT_ID = "c" * 64
 KEY = f"rec_company_{INN}"
 TRIGGERS = ["tender_winner_credit", "store_opening", "secured_tender_win"]
 EVENT = {"event_type": "construction_tender_won", "description": "Результат из контрольного протокола",
-         "rule_ids": [TRIGGERS[0]], "has_products": True,
+         "rule_ids": [TRIGGERS[0]], "status": "verified", "has_products": True, "has_evidence": True,
          "triggers": [{"type": "product", "rule_id": TRIGGERS[0], "situation": "Победа в строительном тендере",
                        "product_id": "contract_credit", "product": "Кредит на исполнение контракта",
                        "reason": "Проверочное основание", "checks": ["Уточнить статус контракта"]}]}
@@ -26,6 +26,7 @@ class Api:
     def __init__(self):
         self.calls = []
         self.failure = False
+        self.item = ITEM
 
     def __call__(self, path, *, method="GET", params=None, payload=None, token=None):
         self.calls.append((path, method, params, payload, token))
@@ -38,7 +39,9 @@ class Api:
         if path == "/api/recommendations":
             if self.failure:
                 raise DataUnavailable("Сервис рекомендаций недоступен.")
-            return {"items": [] if params.get("trigger_id") in TRIGGERS[1:] else [{**ITEM, "favorite": self.favorite}],
+            items = [] if params.get("trigger_id") in TRIGGERS[1:] or params.get("search") else [
+                {**self.item, "favorite": self.favorite}]
+            return {"items": items,
                     "total": 1, "next_cursor": None if params.get("cursor") else "page2"}
         if path.endswith("/interaction"):
             if payload["action"] == "favorite":
@@ -51,12 +54,14 @@ class Api:
         if path.endswith("/preferences"):
             return payload
         if path == f"/api/recommendations/{EVENT_ID}":
+            item = self.item
             proof = {"source_name": "ЕИС", "url": "https://example.test/protocol.pdf",
                      "fragments": [{"quote": "<script>цитата</script>"}], "structured": {"winner_inn": INN}}
             return {"company": {"name": "Сокр. компания", "full_name": "Полное юридическое наименование"},
-                    "has_risk": False, "hold": False,
-                    "events": [{"event_id": EVENT_ID, "summary": EVENT, "eligible": True, "active_products": ["contract_credit"],
-                                "evidence": [proof]}]}
+                    "has_risk": item["has_risk"], "hold": item["hold"],
+                    "events": [{"event_id": EVENT_ID, "summary": item["summary"], "eligible": item["eligible"],
+                                "active_products": item["active_products"], "active_rules": item["active_rules"],
+                                "amount": 1250000.50, "evidence": [proof] if item["summary"]["has_evidence"] else []}]}
         raise AssertionError(path)
 
 
@@ -82,9 +87,12 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
     assert any(params and params.get("trigger_id") == "store_opening" for _, _, params, _, _ in api.calls)
     page.button(key="rec_clear_featured").click().run()
     assert not page.exception and any(card.label.startswith("Компания из теста") for card in page.expander)
+    next(field for field in page.text_input if field.label == "Название или ИНН").set_value("Нет совпадений")
+    next(button for button in page.button if button.label == "Применить").click().run()
+    assert any("По этим фильтрам компаний нет" in item.value for item in page.info)
     api.failure = True
     page.run()
-    assert page.error and not any("Подходящих компаний нет" in item.value for item in page.info)
+    assert page.error and not any("компаний нет" in item.value.lower() for item in page.info)
 
 
 def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
@@ -97,11 +105,14 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
 
     monkeypatch.setattr(factscope_ai, "load_card_explanation", answer)
     page = setup(monkeypatch, Api())
+    assert any(item.value == "Кредит на исполнение контракта" for item in page.text)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
     assert any(c.value == INN for c in page.code)
     assert any("Полное юридическое наименование" in c.value for c in page.text)
+    assert any(c.value == "Событие подтверждено" for c in page.caption)
+    assert any("1\u00a0250\u00a0000,50\u00a0₽" in c.value for c in page.text)
     assert any("&lt;script&gt;цитата&lt;/script&gt;" in h.value for h in page.html)
     assert any("Структурированное доказательство" in c.value for c in page.caption)
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
@@ -118,6 +129,37 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
     page.session_state[KEY] = False
     page.run()
     assert not page.code
+
+
+def test_risk_hold_does_not_show_an_active_product(monkeypatch):
+    api = Api()
+    api.item = {**ITEM, "hold": True, "has_risk": True}
+    page = setup(monkeypatch, api)
+    assert not page.exception and any("предложение приостановлено" in item.value for item in page.caption)
+    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    page.session_state[KEY] = True
+    page.run()
+    assert not page.exception
+    assert any("нет активной рекомендации" in item.value for item in page.caption)
+    assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
+    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+
+
+def test_products_require_current_rules_and_evidence(monkeypatch):
+    api = Api()
+    api.item = {**ITEM, "active_rules": []}
+    page = setup(monkeypatch, api)
+    assert not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    page.session_state[KEY] = True
+    page.run()
+    assert not page.exception and not any(item.value == "Проверочное основание" for item in page.text)
+
+    api.item = {**ITEM, "summary": {**EVENT, "has_evidence": False}}
+    page.run()
+    assert not page.exception and not any(item.value == "Кредит на исполнение контракта" for item in page.text)
+    page.session_state[KEY] = False
+    page.run()
+    assert not page.exception and not any(item.value == "Кредит на исполнение контракта" for item in page.text)
 
 
 def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
