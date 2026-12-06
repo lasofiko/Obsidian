@@ -41,6 +41,19 @@ render_data_artifact(chart["artifact"], key="chart")
     assert chart["sources"] == [{"name": "Подборка рекомендаций FactScope"}]
 
 
+def test_empty_recommendations_explain_where_to_find_events(monkeypatch):
+    def api(path, *, params, token):
+        assert path == "/api/recommendations"
+        return {"items": [], "total": 0}
+
+    monkeypatch.setattr(assistant_data, "recommendation_api", api)
+    reply = assistant_data.make_data_reply("Покажи таблицу рекомендаций", {})
+
+    assert "нет активных коммерческих рекомендаций" in reply["text"]
+    assert "«Лента»" in reply["text"]
+    assert "artifact" not in reply
+
+
 def test_assistant_groups_card_follow_up_and_preserves_blocked_status():
     context = {
         "company_name": "Компания А", "inn": "1234567890", "hold": True,
