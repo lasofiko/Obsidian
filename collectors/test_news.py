@@ -182,6 +182,53 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(sample_source(source, blocked, set(), output, limit=5, pages=1), 1)
         self.assertEqual(len(output.getvalue().splitlines()), 2)
 
+    def test_regional_sources_use_article_routes_and_extract_body(self):
+        examples = {
+            "abireg": ("/newsitem/119949-belgorodskaya-kompaniya/", '<div class="article-body">{}</div>'),
+            "kaluga": ("/media/news/novoe-proizvodstvo/", '<div class="media-content__news-detail">{}</div>'),
+            "lipetsk": ("/news/sez/v-oez-otkryli-zavod/", '<article class="news-detail__wrap"><div class="text-content">{}</div></article>'),
+            "realnoevremya": ("/news/412023-novost-biznesa", '<div class="detailCont"><article>{}</article></div>'),
+            "bashinform": ("/news/economy/2026-12-04/novyy-zavod-4673423", '<main><article>{}</article></main>'),
+            "perm": ("/news/2026/12/05/novyy-proekt", '<div id="material"><div class="full-text">{}</div></div>'),
+            "chelyabinsk": ("/news/n-9175/", '<div class="news-item__content">{}</div>'),
+            "air_nso": ("/ru/news/news-283", '<div class="news-item__description">{}</div>'),
+            "ksonline": ("/628345/novyy-podryadchik/", '<div class="td-post-content">{}</div>'),
+            "kuban": ("/articles/news/novoe-predpriyatie/", '<div class="news-detail__article"><article class="article-content">{}</article></div>'),
+        }
+        for key, (path, body_markup) in examples.items():
+            with self.subTest(source=key):
+                source = SOURCES[key]
+                url = source.origin + path
+                link_class = source.listing_link_class or ""
+                landing = (
+                    f'<a class="{link_class}" href="{path}?ref=feed#top">Материал</a>'
+                    f'<a class="{link_class}" href="{path}">Повтор</a>'
+                    f'<a class="{link_class}" href="https://elsewhere.test{path}">Чужая ссылка</a>'
+                    f'<a class="{link_class}" href="{source.prefix}">Рубрика</a>'
+                )
+                title = "<h1>Новая площадка</h1>"
+                if key == "air_nso":
+                    title = '<h3 class="news-item__title">Новая площадка</h3>'
+                elif key == "kaluga":
+                    title = '<h1>Новости</h1><meta property="og:title" content="Новая площадка">'
+                footer = "<footer><p>" + "Служебный текст нижнего меню. " * 12 + "</p></footer>"
+                body = footer + title + body_markup.format(f"<p>{BODY} {BODY}</p>")
+                pages = {source.page_url(1): landing, url: body}
+                document, = collect_documents(source, fetch=pages.__getitem__)
+                self.assertEqual(str(document.source.url), url)
+                self.assertEqual(document.text, f"Новая площадка\n\n{BODY} {BODY}")
+                self.assertEqual(document.document_id, source.document_id(url))
+                self.assertIn(key, DEFAULT_SOURCES)
+
+    def test_novosibirsk_pagination_finds_more_articles(self):
+        source = SOURCES["air_nso"]
+        pages = {
+            source.page_url(1): '<a href="/ru/news/news-283">Новая новость</a><a href="?page=2">2</a>',
+            source.page_url(2): '<a href="/ru/news/news-282">Предыдущая новость</a>',
+        }
+        urls, _ = discover(source, pages.__getitem__, initial_pages=2)
+        self.assertEqual(urls, (source.origin + "/ru/news/news-282", source.origin + "/ru/news/news-283"))
+
     def test_robots_query_rule_does_not_forbid_clean_article_paths(self):
         base = "https://example.test"
         with PublicFetcher(base) as client:

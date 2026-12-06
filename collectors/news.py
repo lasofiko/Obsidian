@@ -110,9 +110,41 @@ SOURCES.update({
         NewsSource("kommersant", "Коммерсантъ — Нижний Новгород", "https://www.kommersant.ru",
                    "/regions/52", "", frozenset(), article_pattern=r"/doc/\d+/?$",
                    listing_link_class="docs__item", trailing_slash=False),
+        NewsSource("abireg", "Абирег", "https://abireg.ru",
+                   "/news/", "", frozenset(), article_pattern=r"/newsitem/\d+(?:-[^/]+)?/?"),
+        NewsSource("kaluga", "Инвестпортал Калужской области", "https://www.investkaluga.com",
+                   "/media/news/", "", frozenset(), article_pattern=r"/media/news/[^/]+/?",
+                   listing_link_class="post"),
+        NewsSource("lipetsk", "ОЭЗ «Липецк»", "https://www.sezlipetsk.ru",
+                   "/news/", "page", frozenset(),
+                   article_pattern=r"/news/(?:[a-z-]+/)?[a-z0-9]+(?:-[a-z0-9]+){2,}/?",
+                   listing_link_class="news-item"),
+        NewsSource("realnoevremya", "Реальное время — бизнес", "https://realnoevremya.ru",
+                   "/business", "", frozenset(), article_pattern=r"/(?:news|articles)/\d+-[^/]+/?",
+                   trailing_slash=False),
+        NewsSource("bashinform", "Башинформ — экономика", "https://www.bashinform.ru",
+                   "/rubric/economy", "", frozenset(), trailing_slash=False,
+                   article_pattern=r"/news/economy/\d{4}-\d{2}-\d{2}/[^/]+-\d+/?"),
+        NewsSource("perm", "Business Class — Пермь", "https://www.business-class.su",
+                   "/news", "", frozenset(), trailing_slash=False, listing_link_class="material",
+                   article_pattern=r"/news/\d{4}/\d{2}/\d{2}/[^/]+/?"),
+        NewsSource("chelyabinsk", "Инвестпортал Челябинской области", "https://investregion174.ru",
+                   "/news/", "PAGEN_2", frozenset(), article_pattern=r"/news/n-\d+/?",
+                   listing_link_class="news-card"),
+        NewsSource("air_nso", "Корпорация развития Новосибирской области", "https://air-nso.ru",
+                   "/ru/news/", "page", frozenset(), trailing_slash=False,
+                   article_pattern=r"/ru/news/(?:news-\d+|\d{4})/?"),
+        NewsSource("ksonline", "Континент Сибирь", "https://ksonline.ru",
+                   "/", "", frozenset(), article_pattern=r"/\d{5,}/[^/]+/?"),
+        NewsSource("kuban", "Инвестпортал Краснодарского края", "https://new.investkuban.ru",
+                   "/articles/", "", frozenset(), article_pattern=r"/articles/news/[^/]+/?"),
     )
 })
-DEFAULT_SOURCES = ("corpmsp", "frp", "rbc", "ria", "vedomosti", "retail", "krdv", "kommersant")
+DEFAULT_SOURCES = (
+    "corpmsp", "frp", "rbc", "ria", "vedomosti", "retail", "krdv", "kommersant",
+    "abireg", "kaluga", "lipetsk", "realnoevremya", "bashinform", "perm",
+    "chelyabinsk", "air_nso", "ksonline", "kuban",
+)
 
 
 def listing(page: Page, source: NewsSource, number: int) -> tuple[tuple[str, ...], bool]:
