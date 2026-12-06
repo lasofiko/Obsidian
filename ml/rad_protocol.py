@@ -50,7 +50,7 @@ def protocol_lots(protocol: dict) -> set[str]:
     return {normalize_lot(str(row["lot_number"])) for row in participants if row.get("lot_number")}
 
 
-def check_protocol_metadata(protocol: dict, facts: TenderFacts) -> None:
+def check_protocol_metadata(protocol: dict, facts: TenderFacts, *, resolved_inn: str | None = None) -> None:
     if protocol.get("purchase_number") not in (None, facts.purchase_number):
         raise ProtocolMetadataError("Номер закупки в документе противоречит metadata.protocol")
     lots = protocol_lots(protocol)
@@ -58,10 +58,11 @@ def check_protocol_metadata(protocol: dict, facts: TenderFacts) -> None:
         raise ProtocolMetadataError("Лот в документе противоречит metadata.protocol")
     if facts.outcome != "won":
         return
+    inn = resolved_inn or facts.inn
     names = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
     if any(
         row.get("role") == "winner" and (
-            row.get("inn") and facts.inn and row["inn"] != facts.inn
+            row.get("inn") and inn and row["inn"] != inn
             or row.get("name") and company_name_key(row["name"]) not in names
         )
         for row in protocol.get("participants", [])

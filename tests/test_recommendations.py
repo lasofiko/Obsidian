@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from backend.main import app
 from backend.models.contracts import Candidate
-from backend.pipeline import build_event
+from backend.pipeline import build_event, event_id_for
 from backend.processing import legacy_document, process_queue
 from backend.recommendation_managers import token_hash
 from backend.recommendation_policy import load_recommendation_policy
@@ -253,3 +253,46 @@ def test_critical_risk_removes_offer_before_projection_catches_up(isolated_db):
     refresh_recommendations()
     risk, = client.get("/api/recommendations", params={"view": "risk"}).json()["items"]
     assert risk["hold"] and risk["score"] is None
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("changes_pct", None),
+    ("contract_status", []),
+    ("financial_periods", [{"year": 2024}, {"year": 2025}]),
+])
+def test_invalid_projection_does_not_block_other_recommendations(isolated_db, field, value):
+    registry.import_companies([Company(inn=inn, name=NAME, as_of=TODAY) for inn in (INN, OTHER)],
+                              control_dataset=True)
+    original, candidate = record_and_candidate(key="eis:32616569648:1")
+    event_id = event_id_for(candidate.event_key)
+    client = TestClient(app)
+    _publish([(original, candidate)])
+    assert client.get(f"/api/recommendations/{event_id}").status_code == 200
+
+    invalid = original.model_copy(update={"source_record_id": "bad-update"})
+    broken = candidate.model_copy(update={"revision": 2, "attributes": {field: value}})
+    good, other = record_and_candidate(OTHER, key="eis:32616569649:1")
+    decisions = {invalid.source_record_id: broken, good.source_record_id: other}
+    assert process_queue(lambda: [invalid, good], lambda _, raw: decisions[raw.source_record_id])["state"] == "finished"
+    assert refresh_recommendations() == 2
+    assert refresh_recommendations() == 0
+
+    page = client.get("/api/recommendations")
+    assert page.status_code == 200, page.text
+    assert not page.json()["updating"]
+    card, = page.json()["items"]
+    assert card["company_id"] == OTHER
+    assert client.get(f"/api/recommendations/{event_id}").status_code == 404
+    assert client.get(f"/api/events/{event_id}").status_code == 200
+    with registry.engine.connect() as conn:
+        failed, reason = conn.exec_driver_sql(
+            "SELECT event_id, reason FROM recommendation_projection_errors"
+        ).one()
+    assert failed == event_id and reason.startswith(f"{field}:")
+
+    corrected = original.model_copy(update={"source_record_id": "corrected-update"})
+    _publish([(corrected, candidate.model_copy(update={"revision": 3}))])
+    assert client.get(f"/api/recommendations/{event_id}").status_code == 200
+    assert client.get("/api/recommendations").json()["total"] == 2
+    with registry.engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM recommendation_projection_errors").scalar_one() == 0

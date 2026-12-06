@@ -5,10 +5,11 @@ from fastapi.testclient import TestClient
 
 from backend import ml_integration
 from backend.main import app
+from backend.pipeline import event_id_for
 from backend.processing import process_queue
 from backend.repositories import registry
 from ml.llm_adapter import GatewayError
-from ml.test_extractor import COMPANY, INN, PURCHASE, TEXT, facts
+from ml.test_extractor import COMPANY, INN, PURCHASE, SCOPE, TEXT, facts
 from shared.contracts import Company, RawRecord
 from test_backend import isolated_db
 
@@ -90,3 +91,62 @@ def test_unrelated_cancellation_allows_publication(protocols, monkeypatch, diffe
     client = TestClient(app)
     assert len(client.get("/events").json()) == 1
     assert [row["kind"] for row in client.get("/notifications").json()] == ["published"]
+
+
+@pytest.mark.parametrize("with_mirror", [False, True])
+def test_late_cancellation_with_two_active_lots(protocols, monkeypatch, with_mirror):
+    final, cancellation = protocols
+    lot_five_scope = SCOPE.replace("Лот №4", "Лот №5")
+    lot_five = final.model_copy(update={
+        "source_record_id": "final-five",
+        "text": final.text.replace(SCOPE, lot_five_scope),
+        "metadata": {"protocol": {**final.metadata["protocol"], "protocol_number": "TEST-05"}},
+    })
+    records = [final, lot_five]
+    if with_mirror:
+        # A mirror may spell the same protocol number with different case.
+        records.append(final.model_copy(update={
+            "source_record_id": "final-mirror",
+            "metadata": {"protocol": {**final.metadata["protocol"], "protocol_number": "test-01"}},
+        }))
+
+    def classify(text):
+        return facts(lot="5", scope_evidence=lot_five_scope) if lot_five_scope in text else facts()
+
+    monkeypatch.delenv("TENDER_LOCAL_ONLY", raising=False)
+    monkeypatch.setattr(ml_integration, "classify_protocol", classify)
+    four = event_id_for(f"eis:{PURCHASE}:4")
+    five = event_id_for(f"eis:{PURCHASE}:5")
+    client = TestClient(app)
+    initial = process_queue(lambda: records)
+    assert (initial["state"], initial["published"]) == ("finished", 2)
+    assert {event["event_id"] for event in client.get("/events").json()} == {four, five}
+
+    ambiguous = cancellation.model_copy(update={
+        "source_record_id": "ambiguous-cancellation",
+        "text": cancellation.text + "\n" + cancellation.text.replace("TEST-01", "TEST-05").replace("№4", "№5"),
+    })
+    rejected = process_queue(lambda: [ambiguous])
+    assert (rejected["state"], rejected["published"]) == ("finished", 0)
+    assert {event["event_id"] for event in client.get("/events").json()} == {four, five}
+    decisions = {row["document_id"]: row for row in client.get("/candidates").json()}
+    assert decisions["ambiguous-cancellation"]["outcome"] == "unverified"
+    initial_notices = client.get("/notifications").json()
+    assert [(row["event_id"], row["kind"]) for row in initial_notices] == [(four, "published"), (five, "published")]
+
+    result = process_queue(lambda: [cancellation])
+    assert (result["state"], result["processed"], result["published"]) == ("finished", 1, 0)
+    assert [event["event_id"] for event in client.get("/events").json()] == [five]
+    assert client.get(f"/api/events/{four}").status_code == 404
+    decisions = {row["document_id"]: row for row in client.get("/candidates").json()}
+    assert decisions["cancellation"]["outcome"] == "cancelled"
+    assert decisions["cancellation"]["candidate"]["revision"] == 2
+    assert decisions["cancellation"]["candidate"]["evidence"] == cancellation.text
+    notice, = client.get("/notifications", params={"after": initial_notices[-1]["id"]}).json()
+    assert (notice["event_id"], notice["kind"], notice["revision"]) == (four, "cancelled", 2)
+
+    # Exact replay is ignored and a newly delivered copy of the old final is stale.
+    replay = final.model_copy(update={"source_record_id": "final-replay"})
+    assert process_queue(lambda: [cancellation, replay])["published"] == 0
+    assert [event["event_id"] for event in client.get("/events").json()] == [five]
+    assert client.get("/notifications", params={"after": notice["id"]}).json() == []
