@@ -22,7 +22,9 @@ def build_event(document, candidate, rules):
     return Event(event_id=event_id_for(candidate.event_key), inn=candidate.inn,
                  company_name=candidate.company_name, event_type=candidate.event_type,
                  description=candidate.description, verification_status="verified",
-                 sources=[document.source], triggers=triggers)
+                 sources=[document.source], triggers=triggers,
+                 confidence="evidence_and_registry", identification="matched",
+                 attributes=candidate.attributes)
 
 
 def run_once(*, collect=None, extract=None, save=None, rules=None):
@@ -31,8 +33,8 @@ def run_once(*, collect=None, extract=None, save=None, rules=None):
         from collectors.tenders import collect_documents
         collect = collect_documents
     if extract is None:
-        from ml.extractor import extract_candidate
-        extract = extract_candidate
+        from backend.ml_integration import extract_registered
+        extract = extract_registered
     if save is None:
         from backend.database.events import save_result
         save = save_result
@@ -60,7 +62,7 @@ def run_once(*, collect=None, extract=None, save=None, rules=None):
             continue
         try:
             candidate = Candidate.model_validate(extract(document))
-            if candidate.evidence and candidate.evidence not in document.text:
+            if not candidate.evidence_matches(document):
                 candidate = Candidate(status="unverified", reason="Цитата отсутствует в документе")
         except ValidationError as exc:
             candidate = Candidate(status="unverified", reason=f"Ошибка формата кандидата: {exc}")

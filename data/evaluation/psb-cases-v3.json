@@ -1,0 +1,812 @@
+{
+  "version": 3,
+  "frozen_on": "2026-12-04",
+  "basis": "ПСБ[1].docx §§ 3–4, Авиахакатон_(ПСБ_+_МАИ)[1].pptx слайды 6–10",
+  "fixture_note": "Учебные RawRecord и Company для отдельной базы. business_expected хранит исходные ожидания v2. expected_api задаёт проверку текущего P0.",
+  "fixture_companies": [
+    {
+      "inn": "9900000017",
+      "name": "АО «Учебный заказчик Север»",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000024",
+      "name": "ООО «Учебный подрядчик Луч»",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000031",
+      "name": "ООО «Учебный Монолит»",
+      "region": "Пермь",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000049",
+      "name": "ООО «Учебный Монолит»",
+      "region": "Казань",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000056",
+      "name": "АО «Учебный взыскатель Сигма»",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000063",
+      "name": "ООО «Учебный должник Вектор»",
+      "as_of": "2026-11-12"
+    },
+    {
+      "inn": "9900000070",
+      "name": "ООО «Учебный станкозавод»",
+      "as_of": "2026-11-12",
+      "main_okved": "28.41"
+    },
+    {
+      "inn": "9900000088",
+      "name": "ООО «Учебный магазин»",
+      "as_of": "2026-11-12",
+      "main_okved": "47.11"
+    },
+    {
+      "inn": "9900000095",
+      "name": "ООО «Учебное предприятие Тех»",
+      "as_of": "2026-11-12"
+    }
+  ],
+  "cases": [
+    {
+      "id": "T01",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Победа в строительном тендере",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000024"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000101, лот 1. Предмет — строительство школы.\nПобедителем признано ООО «Учебный подрядчик Луч», ИНН 9900000024.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/101/final",
+          "source_record_id": "psb-qa-t01-1"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "Кредит на развитие бизнеса для подрядчика «Луч».",
+          "reason": "Подтверждена победа компании МСП в строительном тендере. Для работ может потребоваться финансирование.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "inn": "9900000024",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "verified",
+          "outcome": "published",
+          "active_events": 1,
+          "notification_kinds": [
+            "published"
+          ],
+          "event_key": "eis:99000000101:1",
+          "revision": 1,
+          "inn": "9900000024",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        }
+      ]
+    },
+    {
+      "id": "T02",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Заказчика легко принять за победителя",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000017",
+        "9900000024"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000102, лот 1. Предмет — строительство школы.\nЗаказчик — АО «Учебный заказчик Север», ИНН 9900000017.\nПобедителем признано ООО «Учебный подрядчик Луч», ИНН 9900000024.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/102/final",
+          "source_record_id": "psb-qa-t02-1"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "Кредит на развитие бизнеса только для подрядчика «Луч».",
+          "reason": "«Север» проводит закупку. Строительный тендер выиграл «Луч».",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "inn": "9900000024",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000017"
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "verified",
+          "outcome": "published",
+          "active_events": 1,
+          "notification_kinds": [
+            "published"
+          ],
+          "event_key": "eis:99000000102:1",
+          "revision": 1,
+          "inn": "9900000024",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        }
+      ]
+    },
+    {
+      "id": "T03",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Объявление без итогов",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000017"
+      ],
+      "documents": [
+        {
+          "text": "Извещение о закупке № 99000000103, лот 1. Предмет — строительство школы. Идёт приём заявок.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/103/notice",
+          "source_record_id": "psb-qa-t03-1"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "no_signal",
+          "bank_view": "Предложения кредита по этой закупке пока нет.",
+          "reason": "Объявление подтверждает только начало приёма заявок, победителя ещё нет.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "unverified",
+          "outcome": "unverified",
+          "active_events": 0,
+          "notification_kinds": []
+        }
+      ]
+    },
+    {
+      "id": "T04",
+      "rule": "T2",
+      "kind": "simulated",
+      "scenario": "Отмена после публикации итогов",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000024"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000104, лот 1. Предмет — строительство школы.\nПобедителем признано ООО «Учебный подрядчик Луч», ИНН 9900000024.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/104/final",
+          "source_record_id": "psb-qa-t04-1"
+        },
+        {
+          "text": "Редакция 2\nРешение от 12.11.2026. Закупка № 99000000104, лот 1.\nИтоги закупки отменены.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/104/cancel",
+          "source_record_id": "psb-qa-t04-2"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "У подрядчика «Луч» появляется предложение проверить потребность в кредите.",
+          "reason": "Подтверждена победа компании МСП в строительном тендере. Для работ может потребоваться финансирование.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "inn": "9900000024",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ]
+        },
+        {
+          "after_document": 2,
+          "outcome": "withdrawn",
+          "bank_view": "Активного предложения по этой закупке больше нет.",
+          "reason": "Официальная отмена аннулировала итоговый протокол.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "inn": "9900000024",
+          "source_documents": [
+            2
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "verified",
+          "outcome": "published",
+          "active_events": 1,
+          "notification_kinds": [
+            "published"
+          ],
+          "event_key": "eis:99000000104:1",
+          "revision": 1,
+          "inn": "9900000024",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        },
+        {
+          "after_document": 2,
+          "candidate_status": "cancelled",
+          "outcome": "cancelled",
+          "active_events": 0,
+          "notification_kinds": [
+            "cancelled"
+          ],
+          "event_key": "eis:99000000104:1",
+          "revision": 2
+        }
+      ]
+    },
+    {
+      "id": "T05",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Одноимённые компании с разными ИНН",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000031",
+        "9900000049"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000105, лот 1. Предмет — строительство школы.\nПобедителем признано ООО «Учебный Монолит», ИНН 9900000031.\nВторое место — ООО «Учебный Монолит», ИНН 9900000049.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/105/final",
+          "source_record_id": "psb-qa-t05-1"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "Кредит на развитие бизнеса только для «Учебного Монолита» из Перми.",
+          "reason": "В итоговом протоколе указан ИНН победителя из Перми.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "inn": "9900000031",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000049"
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "verified",
+          "outcome": "published",
+          "active_events": 1,
+          "notification_kinds": [
+            "published"
+          ],
+          "event_key": "eis:99000000105:1",
+          "revision": 1,
+          "inn": "9900000031",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        }
+      ]
+    },
+    {
+      "id": "T06",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Одноимённые компании, ИНН победителя неизвестен",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000031",
+        "9900000049"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000106, лот 1. Предмет — строительство школы.\nПобедителем признано ООО «Учебный Монолит».",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/106/final",
+          "source_record_id": "psb-qa-t06-1"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "no_signal",
+          "bank_view": "Предложения кредита нет у обеих одноимённых компаний.",
+          "reason": "В учебном реестре два кандидата. Из публикации нельзя установить ИНН победителя.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000031",
+            "9900000049"
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "unverified",
+          "outcome": "unverified",
+          "active_events": 0,
+          "notification_kinds": []
+        }
+      ]
+    },
+    {
+      "id": "T07",
+      "rule": "T2",
+      "kind": "simulated",
+      "scenario": "Повторная публикация по другому адресу",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000024"
+      ],
+      "documents": [
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000107, лот 2. Предмет — строительство школы.\nПобедителем признано ООО «Учебный подрядчик Луч», ИНН 9900000024.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/107/final",
+          "source_record_id": "psb-qa-t07-1"
+        },
+        {
+          "text": "Итоговый протокол от 10.11.2026. Закупка № 99000000107, лот 2. Предмет — строительство школы.\nПобедителем признано ООО «Учебный подрядчик Луч», ИНН 9900000024.",
+          "source": "Учебный источник",
+          "source_url": "https://mirror.example.test/news/107",
+          "source_record_id": "psb-qa-t07-2"
+        }
+      ],
+      "qa_scope": "p0",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "Одна запись о кредите и одно уведомление о новом сигнале.",
+          "reason": "Подтверждена победа компании МСП в строительном тендере. Для работ может потребоваться финансирование.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "inn": "9900000024",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ]
+        },
+        {
+          "after_document": 2,
+          "outcome": "same_signal",
+          "bank_view": "Та же запись о кредите. Второго уведомления о победе нет.",
+          "reason": "Номер закупки, лот, итог и ИНН победителя совпадают.",
+          "active_signals": 1,
+          "new_signal_notifications": 0,
+          "inn": "9900000024",
+          "label": "Кредит на развитие бизнеса",
+          "source_documents": [
+            1
+          ]
+        }
+      ],
+      "expected_api": [
+        {
+          "after_document": 1,
+          "candidate_status": "verified",
+          "outcome": "published",
+          "active_events": 1,
+          "notification_kinds": [
+            "published"
+          ],
+          "event_key": "eis:99000000107:2",
+          "revision": 1,
+          "inn": "9900000024",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        },
+        {
+          "after_document": 2,
+          "candidate_status": "verified",
+          "outcome": "already_processed",
+          "active_events": 1,
+          "notification_kinds": [],
+          "event_key": "eis:99000000107:2",
+          "revision": 1,
+          "inn": "9900000024",
+          "event_type": "construction_tender_won",
+          "trigger_rule_id": "tender_winner_credit",
+          "product": "Кредит на исполнение контракта"
+        }
+      ]
+    },
+    {
+      "id": "T08",
+      "rule": "T1",
+      "kind": "real",
+      "scenario": "Реальные итоги строительного конкурса",
+      "as_of": "2024-06-14",
+      "documents": [
+        {
+          "text": "Решение Арбитражного суда Республики Дагестан от 14.06.2024, дело № А15-8799/2023. По протоколу от 25.10.2023 в конкурсе № 0103200008423002906 на строительство инженерных сетей и благоустройство у поликлиники победило ООО «Доверие», ИНН 0573011884. Заказчик — ГКУ РД «Дирекция развития сети объектов здравоохранения РД», ИНН 0572032666. ООО «Спецстроймонтаж» заняло третье место. На момент рассмотрения дела контракт исполнен.",
+          "source": "Исторический источник",
+          "source_url": "https://komzak.e-dag.ru/files/22/A15-8799-2023_20240614_Reshenija_i_postanovlenija.pdf#page=8",
+          "source_record_id": "psb-qa-t08-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "facts_only",
+          "bank_view": "Исторический факт победы ООО «Доверие». Нового предложения кредита нет.",
+          "reason": "Решение суда устанавливает победителя и подтверждает исполнение контракта.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "inn": "0573011884",
+          "forbidden_inns": [
+            "0572032666"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "T09",
+      "rule": "T1",
+      "kind": "simulated",
+      "scenario": "Расходятся сведения о победителе",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000031",
+        "9900000049"
+      ],
+      "documents": [
+        {
+          "text": "Издание А со ссылкой на участника сообщает, что 10.11.2026 закупку УЧ-109 на строительство школы выиграло ООО «Учебный Монолит» из Перми (ИНН 9900000031).",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/109/report-a",
+          "source_record_id": "psb-qa-t09-1"
+        },
+        {
+          "text": "Издание Б сообщает, что 10.11.2026 победителем той же закупки УЧ-109 стало ООО «Учебный Монолит» из Казани (ИНН 9900000049). Проверенного протокола итогов нет.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/tender/109/report-b",
+          "source_record_id": "psb-qa-t09-2"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "no_signal",
+          "bank_view": "Кредит пока не предлагается.",
+          "reason": "Нет подтверждённого источником результата.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ]
+        },
+        {
+          "after_document": 2,
+          "outcome": "no_signal",
+          "bank_view": "Кредит пока не предлагается ни одной из компаний.",
+          "reason": "Публикации противоречат друг другу, проверенного итогового протокола нет.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1,
+            2
+          ],
+          "forbidden_inns": [
+            "9900000031",
+            "9900000049"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "R01",
+      "rule": "R1",
+      "kind": "real",
+      "scenario": "Реальное решение о взыскании",
+      "as_of": "2025-07-21",
+      "documents": [
+        {
+          "text": "В решении Арбитражного суда Москвы от 21.07.2025 по делу № А40-289974/24-7-3314 суд постановил взыскать задолженность и проценты с ООО «К1» (ИНН 5009110208) в пользу ФКУ «Центр по обеспечению деятельности Казначейства России» (ИНН 7709895509).",
+          "source": "Исторический источник",
+          "source_url": "https://cokr.roskazna.gov.ru/storage/page-files/57493/%D0%A0%D0%B5%D1%88%D0%B5%D0%BD%D0%B8%D0%B5%20%D0%90%D1%80%D0%B1%D0%B8%D1%82%D1%80%D0%B0%D0%B6%D0%BD%D0%BE%D0%B3%D0%BE%20%D1%81%D1%83%D0%B4%D0%B0%20%D0%B3.%20%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D1%8B%20%D0%BF%D0%BE%20%D0%B4%D0%B5%D0%BB%D1%83%20%E2%84%96%20%D0%9040-289974_2024_15_13_02_2026%28ver1%29.pdf",
+          "source_record_id": "psb-qa-r01-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "facts_only",
+          "bank_view": "Распознаны факт взыскания и ИНН должника 5009110208. Для публикации риска требуется подтверждение статуса МСП.",
+          "reason": "Решение прямо указывает, с кого взыскивают. Источник не подтверждает принадлежность должника к МСП или последующее движение дела.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "inn": "5009110208",
+          "forbidden_inns": [
+            "7709895509"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "R02",
+      "rule": "R1",
+      "kind": "simulated",
+      "scenario": "Кредитор только подал иск",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000056",
+        "9900000063"
+      ],
+      "documents": [
+        {
+          "text": "10.11.2026 АО «Учебный взыскатель Сигма» (ИНН 9900000056) подало иск о взыскании задолженности с ООО «Учебный должник Вектор» (ИНН 9900000063). Решения по иску пока нет.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/risk/202/filing",
+          "source_record_id": "psb-qa-r02-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "no_signal",
+          "bank_view": "Сигнал о возможных трудностях на основании взыскания пока отсутствует.",
+          "reason": "В публикации описана подача иска. Суд ещё не постановил взыскать долг.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000056",
+            "9900000063"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "R03",
+      "rule": "R1",
+      "kind": "simulated",
+      "scenario": "Судебное взыскание с должника",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000056",
+        "9900000063"
+      ],
+      "documents": [
+        {
+          "text": "Решение от 10.11.2026 по учебному делу УЧ-С203. Суд постановил взыскать задолженность с ООО «Учебный должник Вектор» (ИНН 9900000063) в пользу АО «Учебный взыскатель Сигма» (ИНН 9900000056).",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/risk/203/decision",
+          "source_record_id": "psb-qa-r03-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "risk",
+          "bank_view": "У должника «Вектор» появляется сигнал о возможных трудностях с погашением кредита.",
+          "reason": "Суд постановил взыскать задолженность с «Вектора». «Сигма» — получатель взыскания.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "source_documents": [
+            1
+          ],
+          "inn": "9900000063",
+          "label": "Возможные трудности с погашением кредита",
+          "forbidden_inns": [
+            "9900000056"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "P01",
+      "rule": "P1",
+      "kind": "real",
+      "scenario": "Официальная карточка программы без компании",
+      "as_of": "2026-12-04",
+      "documents": [
+        {
+          "text": "Государственная информационная система промышленности публикует карточку программы ФРП «Автокомпоненты». Программа поддерживает проекты по производству компонентов для автомобильной и сельскохозяйственной техники. В карточке перечислены отрасли и условия программы.",
+          "source": "Исторический источник",
+          "source_url": "https://gisp.gov.ru/nmp/measure/12447705/pdf#page=1",
+          "source_record_id": "psb-qa-p01-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "facts_only",
+          "bank_view": "Распознана программа «Автокомпоненты». Персонального предложения кредита пока нет.",
+          "reason": "Карточка описывает программу и отрасли. Для персонального предложения нужно сопоставить компанию МСП и её ОКВЭД.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "P02",
+      "rule": "P1",
+      "kind": "simulated",
+      "scenario": "Открытая программа и подходящий ОКВЭД",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000070",
+        "9900000088"
+      ],
+      "documents": [
+        {
+          "text": "Учебный промышленный фонд запустил программу УЧ-П302 «Обновление станочного парка». В учебных условиях участвуют предприятия МСП с ОКВЭД 28.41. Приём заявок открыт с 01.11.2026 по 30.11.2026.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/program/302/selection",
+          "source_record_id": "psb-qa-p02-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "product",
+          "bank_view": "Предложение проверить кредит для «Учебного станкозавода». Для «Учебного магазина» предложения нет.",
+          "reason": "У станкозавода код 28.41 из учебного реестра соответствует программе, на дату проверки приём открыт.",
+          "active_signals": 1,
+          "new_signal_notifications": 1,
+          "source_documents": [
+            1
+          ],
+          "inn": "9900000070",
+          "label": "Кредит компании с соответствующим ОКВЭД",
+          "forbidden_inns": [
+            "9900000088"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "P03",
+      "rule": "P1",
+      "kind": "simulated",
+      "scenario": "Приём заявок закрыт",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000070"
+      ],
+      "documents": [
+        {
+          "text": "Учебный промышленный фонд запускал программу УЧ-П303 «Обновление станочного парка» для предприятий МСП с ОКВЭД 28.41. Приём завершён 31.10.2026, новый отбор не объявлен.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/program/303/closed",
+          "source_record_id": "psb-qa-p03-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "facts_only",
+          "bank_view": "Можно увидеть факт программы и дату окончания приёма. Активного предложения кредита нет.",
+          "reason": "На дату проверки приём уже закрыт, даже если ОКВЭД компании подходит.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000070"
+          ]
+        }
+      ],
+      "expected_api": []
+    },
+    {
+      "id": "P04",
+      "rule": "P1",
+      "kind": "simulated",
+      "scenario": "ОКВЭД компании не подтверждён",
+      "as_of": "2026-11-12",
+      "fixture_company_inns": [
+        "9900000095"
+      ],
+      "documents": [
+        {
+          "text": "Учебный промышленный фонд запустил программу УЧ-П304 «Обновление станочного парка». В учебных условиях участвуют предприятия МСП с ОКВЭД 28.41. Приём заявок открыт с 01.11.2026 по 30.11.2026.",
+          "source": "Учебный источник",
+          "source_url": "https://example.test/program/304/selection",
+          "source_record_id": "psb-qa-p04-1"
+        }
+      ],
+      "qa_scope": "reference_only",
+      "business_expected": [
+        {
+          "after_document": 1,
+          "outcome": "no_signal",
+          "bank_view": "Предложения кредита для предприятия «Тех» пока нет.",
+          "reason": "Программа открыта, но в учебном реестре у компании отсутствует подтверждённый код ОКВЭД.",
+          "active_signals": 0,
+          "new_signal_notifications": 0,
+          "source_documents": [
+            1
+          ],
+          "forbidden_inns": [
+            "9900000095"
+          ]
+        }
+      ],
+      "expected_api": []
+    }
+  ]
+}

@@ -4,9 +4,11 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
-from backend.models.contracts import RawDocument
-from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records
+import pytest
+
+from collectors.gosplan import API, MOSCOW, _protocols, collect_protocol_records, protocol_records_for_purchase
 from collectors.tenders import collect_documents
 
 
@@ -29,6 +31,24 @@ def purchase(*docs):
 
 def index_item(data):
     return {**data, "docs": [{"doc_type": d["doc_type"], "published_at": d["published_at"]} for d in data["docs"]]}
+
+
+def test_direct_lookup_checks_the_purchase_and_returns_final_and_cancellation():
+    cancellation = document(guid="cancellation-id", published="2026-05-06T09:00:00",
+                            kind="purchaseRejection", typeName="Протокол отмены")
+    with patch("collectors.gosplan._get_json", return_value=purchase(document(), cancellation)) as get:
+        records = protocol_records_for_purchase(NUMBER)
+    get.assert_called_once_with(f"{API}/{NUMBER}")
+    assert [record.kind for record in records] == ["final", "cancellation"]
+
+    with patch("collectors.gosplan._get_json", return_value={"purchase_number": NUMBER + "0"}):
+        with pytest.raises(OSError, match="карточка"):
+            protocol_records_for_purchase(NUMBER)
+
+    with patch("collectors.gosplan._get_json") as get:
+        with pytest.raises(ValueError, match="11 цифр"):
+            protocol_records_for_purchase("32615933894/other")
+    get.assert_not_called()
 
 
 class GosplanTest(unittest.TestCase):
@@ -65,6 +85,53 @@ class GosplanTest(unittest.TestCase):
         self.assertNotEqual(result.raw_document.document_id, cancellation.raw_document.document_id)
         self.assertEqual([(p.role, p.inn) for p in cancellation.participants], [("customer", "5260200603")])
 
+    def test_refreshes_corrected_content_with_same_document_id(self):
+        original_purchase = purchase(document())
+        corrected = {**original_purchase, "updated_at": "2026-05-06T09:00:00",
+                     "object_info": "Реконструкция тепловой сети"}
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            cache = Path(workdir)
+            with patch("collectors.gosplan._get_json", side_effect=[
+                [index_item(original_purchase)], original_purchase, [index_item(corrected)], corrected,
+            ]):
+                first, = collect_protocol_records(since=SINCE, cache_dir=cache)
+                updated, = collect_protocol_records(since=SINCE, cache_dir=cache)
+            self.assertEqual(first.raw_document.document_id, updated.raw_document.document_id)
+            self.assertIn("Реконструкция тепловой сети", updated.raw_document.text)
+            self.assertNotEqual(first.raw_document.text, updated.raw_document.text)
+
+    def test_attachment_error_does_not_skip_other_purchases(self):
+        notice = document(kind="purchaseNotice", urlVSRZ="https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=demo")
+        final = document(attachments={"document": {"fileName": "итоги.docx", "url": "https://zakupki.gov.ru/example"}})
+        first = purchase(notice, final)
+        second = {**purchase(document(guid="second")), "purchase_number": "32615933894"}
+        links = '<a value="итоги.docx" href="/etp/downloadppf?uuid=file">Итоги</a>'.encode()
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(first), index_item(second)], first, second]):
+                with patch("collectors.gosplan.download", side_effect=[links, b"broken DOCX"]):
+                    records = collect_protocol_records(since=SINCE, cache_dir=Path(workdir))
+                    self.assertEqual(next(records).purchase_number, second["purchase_number"])
+                    with self.assertRaisesRegex(OSError, f"{NUMBER}: .*DOCX"):
+                        next(records)
+
+    def test_rate_limit_stops_new_details_but_keeps_cached_purchases(self):
+        first = purchase(document())
+        uncached = {**purchase(document(guid="uncached")), "purchase_number": "32615933894"}
+        cached = {**purchase(document(guid="cached")), "purchase_number": "32615933895"}
+        error = OSError("Ошибка загрузки документа (HTTP 429)")
+        error.__cause__ = HTTPError(f"{API}/{NUMBER}", 429, "Too Many Requests", {}, None)
+        with tempfile.TemporaryDirectory() as workdir, patch("collectors.gosplan.sleep"):
+            cache = Path(workdir)
+            with patch("collectors.gosplan._get_json", side_effect=[[index_item(cached)], cached]):
+                original, = collect_protocol_records(since=SINCE, cache_dir=cache)
+            items = [index_item(state) for state in (first, uncached, cached)]
+            with patch("collectors.gosplan._get_json", side_effect=[items, error]) as get:
+                records = collect_protocol_records(since=SINCE, cache_dir=cache)
+                self.assertEqual(next(records), original)
+                with self.assertRaisesRegex(OSError, "HTTP 429"):
+                    next(records)
+                self.assertEqual(get.call_count, 2)
+
     def test_rad_document_yields_winner_only_from_decision(self):
         notice = document(kind="purchaseNotice", urlVSRZ="https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=demo")
         final = document(
@@ -89,13 +156,101 @@ class GosplanTest(unittest.TestCase):
 
     def test_worker_still_consumes_raw_document(self):
         record, = _protocols(purchase(document()), SINCE)
-        overrides = {"TENDER_SOURCE": "gosplan", "GOSPLAN_LIMIT": "12", "GOSPLAN_DETAIL_BUDGET": "2"}
-        with patch.dict("os.environ", overrides):
+        options = {"TENDER_SOURCE": "gosplan", "GOSPLAN_LIMIT": "12", "GOSPLAN_DETAIL_BUDGET": "2"}
+        with patch.dict("os.environ", options):
             with patch("collectors.gosplan.collect_protocol_records", return_value=[record]) as collect:
-                document_with_metadata, = collect_documents()
+                queued, = collect_documents()
         self.assertEqual(collect.call_args.kwargs["limit"], 12)
         self.assertEqual(collect.call_args.kwargs["detail_budget"], 2)
-        normalized = RawDocument.model_validate(document_with_metadata)
-        self.assertIs(normalized, document_with_metadata)
-        self.assertEqual(normalized.document_id, record.raw_document.document_id)
-        self.assertEqual(normalized.model_dump(mode="json")["protocol"]["revision"], "1")
+        self.assertEqual(queued.source_record_id, record.raw_document.document_id)
+        self.assertEqual(queued.collected_at, record.received_at)
+        self.assertEqual(queued.metadata["protocol"]["revision"], "1")
+        self.assertNotIn("received_at", queued.metadata["protocol"])
+
+
+def test_manifest_delivers_remaining_protocols_after_one_failure(tmp_path, monkeypatch):
+    from collectors import tenders
+    from unittest.mock import Mock
+
+    def entry(key):
+        return {"document_id": key, "source": {"name": "ETP", "url": f"https://example.test/{key}"}}
+
+    manifest = tmp_path / "protocols.json"
+    manifest.write_text(json.dumps([entry("first"), entry("second")]))
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(tenders, "_download_text", Mock(side_effect=[OSError("timeout"), "Итоговый протокол"]))
+    documents = collect_documents()
+    assert next(documents).document_id == "second"
+    with pytest.raises(OSError, match="first"):
+        next(documents)
+
+
+def test_gosplan_failure_delivers_verified_manifest_bytes_before_reporting_error(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    import pytest
+
+    from collectors import gosplan, tenders
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Итог закупки</w:t></w:r></w:p></w:body></w:document>')
+    payload = buffer.getvalue()
+    metadata = {"protocol": {"purchase_number": NUMBER}}
+    manifest = tmp_path / "source.json"
+    manifest.write_text(json.dumps([{"document_id": "rad-1", "source": {"name": "РАД", "url": "https://example.test/doc"},
+                                    "format": "docx", "sha256": hashlib.sha256(payload).hexdigest(),
+                                    "published_at": PUBLISHED + "+03:00", "metadata": metadata}]))
+
+    def unavailable(**_):
+        raise OSError("timeout")
+
+    monkeypatch.setenv("TENDER_SOURCE", "gosplan")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(gosplan, "collect_protocol_records", unavailable)
+    monkeypatch.setattr(tenders, "download", lambda _: payload)
+    documents = collect_documents()
+    record = next(documents)
+    assert (record.text, record.metadata, record.published_at.isoformat()) == (
+        "Итог закупки", metadata, PUBLISHED + "+03:00")
+    with pytest.raises(OSError, match="ГосПлан недоступен"):
+        next(documents)
+
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setattr(tenders, "download", lambda _: payload + b"mismatch")
+    with pytest.raises(OSError, match="SHA-256"):
+        list(collect_documents())
+
+
+def test_manifest_reuses_hashed_original_without_network(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from collectors import tenders
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Итог закупки</w:t></w:r></w:p></w:body></w:document>')
+    payload = buffer.getvalue()
+    sha = hashlib.sha256(payload).hexdigest()
+    manifest = tmp_path / "protocols.json"
+    manifest.write_text(json.dumps([{"document_id": "cached", "source": {"name": "РАД", "url": "https://example.test/doc"},
+                                    "format": "docx", "sha256": sha, "metadata": {"protocol": {"purchase_number": NUMBER}}}]))
+    originals = tmp_path / "procurement-corpus"
+    originals.mkdir()
+    original = originals / f"{sha}.docx"
+    original.write_bytes(payload)
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(tenders, "download", lambda _: (_ for _ in ()).throw(OSError("network unavailable")))
+    record, = collect_documents()
+    assert record.text == "Итог закупки" and record.source_record_id == "cached"
+    original.write_bytes(payload + b"corrupt")
+    with pytest.raises(OSError, match="SHA-256"):
+        list(collect_documents())

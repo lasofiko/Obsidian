@@ -1,0 +1,50 @@
+weights:
+  product: 25
+  significance: 20
+  recency: 15
+  evidence: 15
+  preference: 10
+  potential: 10
+  independence: 5
+default_days: 90
+event_days:
+  construction_tender_won: 30
+  tender_won: 30
+  large_contract_signed: 60
+  business_opening: 90
+  hiring_growth: 45
+  production_expansion: 180
+rule_days:
+  marketplace_entry: 60
+  equipment_purchase: 90
+  production_complex: 365
+urgency_days: 14
+max_featured_bonus: 10
+feedback:
+  shown: 0
+  opened: 1
+  source: 2
+  favorite: 4
+  relevant: 5
+  working: 7
+  irrelevant: -5
+  hidden: 0
+featured_triggers:
+  - trigger_id: tender_winner_credit
+    enabled: true
+    rank: 1
+    priority_boost: 8
+    reason: Победа в строительной закупке может создать потребность в финансировании исполнения контракта.
+    relevance_type: expert_priority
+  - trigger_id: store_opening
+    enabled: true
+    rank: 2
+    priority_boost: 7
+    reason: Новая розничная точка может потребовать организации приёма платежей.
+    relevance_type: expert_priority
+  - trigger_id: secured_tender_win
+    enabled: true
+    rank: 3
+    priority_boost: 6
+    reason: Подтверждённое обеспечение исполнения может потребовать независимой гарантии.
+    relevance_type: expert_priority

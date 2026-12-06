@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 from typing import Literal
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from zipfile import BadZipFile, ZipFile
 
@@ -21,6 +22,7 @@ from pydantic import BaseModel
 from backend.models.contracts import RawDocument
 from backend.models.event import Source
 from collectors.tenders import _pdf_text, download
+from shared.contracts import RawRecord
 
 API = "https://v2test.gosplan.info/fz223/purchases"
 RAD = "https://tender.lot-online.ru"
@@ -49,7 +51,8 @@ class Participant(BaseModel):
     rank: str | None = None
 
 
-class ProtocolMetadata(BaseModel):
+class ProtocolRecord(BaseModel):
+    raw_document: RawDocument
     source_id: str
     purchase_number: str
     protocol_number: str | None
@@ -63,17 +66,15 @@ class ProtocolMetadata(BaseModel):
     attachment_urls: list[str]
     representation: Literal["pdf", "docx", "structured"]
 
-
-class ProcurementDocument(RawDocument):
-    protocol: ProtocolMetadata
-
-
-class ProtocolRecord(ProtocolMetadata):
-    raw_document: RawDocument
-
-    def as_worker_document(self) -> ProcurementDocument:
-        metadata = ProtocolMetadata.model_validate(self.model_dump(exclude={"raw_document"}))
-        return ProcurementDocument(**self.raw_document.model_dump(), protocol=metadata)
+    def as_queue_record(self) -> RawRecord:
+        document = self.raw_document
+        metadata = self.model_dump(mode="json", exclude={"raw_document", "received_at"})
+        winners = {p.inn for p in self.participants if p.role == "winner" and p.inn}
+        return RawRecord(
+            source=document.source.name, source_url=document.source.url, source_record_id=document.document_id,
+            text=document.text, published_at=self.published_at, collected_at=self.received_at,
+            inn=next(iter(winners)) if len(winners) == 1 else None, metadata={"protocol": metadata},
+        )
 
 
 class _AttachmentLinks(HTMLParser):
@@ -100,6 +101,15 @@ def _get_json(url: str):
         raise OSError(f"Некорректный JSON от {url}") from exc
 
 
+def _purchase_details(number: str) -> dict:
+    if not re.fullmatch(r"[0-9]{11}", number):
+        raise ValueError("Номер закупки 223-ФЗ должен содержать 11 цифр")
+    purchase = _get_json(f"{API}/{number}")
+    if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
+        raise OSError("Неверная карточка закупки")
+    return purchase
+
+
 def _objects(value) -> list[dict]:
     if isinstance(value, dict):
         return [value]
@@ -118,7 +128,10 @@ def _rad_card(docs: list[dict]) -> str | None:
 def _docx_text(payload: bytes, url: str) -> str:
     try:
         with ZipFile(BytesIO(payload)) as archive:
-            root = ET.fromstring(archive.read("word/document.xml"))
+            item = archive.getinfo("word/document.xml")
+            if item.file_size > 16 * 1024 * 1024:
+                raise OSError("XML протокола DOCX превышает 16 МиБ")
+            root = ET.fromstring(archive.read(item))
     except (BadZipFile, ET.ParseError, KeyError) as exc:
         raise OSError(f"Не удалось прочитать DOCX-протокол {url}") from exc
     lines = ("".join(node.text or "" for node in p.iter(DOCX + "t")).strip() for p in root.iter(DOCX + "p"))
@@ -240,6 +253,14 @@ def _protocols(purchase: dict, received_at: datetime) -> list[ProtocolRecord]:
     return sorted(unique.values(), key=lambda record: (record.published_at, record.raw_document.document_id))
 
 
+def protocol_records_for_purchase(number: str) -> list[ProtocolRecord]:
+    """Получить протоколы по номеру закупки, включая опубликованные отмены."""
+    purchase = _purchase_details(number)
+    if not isinstance(purchase.get("docs"), (list, dict)):
+        raise OSError(f"ГосПлан не вернул документы закупки {number}")
+    return _protocols(purchase, datetime.now(timezone.utc))
+
+
 def _cache_write(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
@@ -273,12 +294,15 @@ def collect_protocol_records(
     if not isinstance(items, list):
         raise OSError("ГосПлан вернул неожиданный формат списка закупок")
     used = 0
+    failures = []
     for item in items:
         if not isinstance(item, dict):
-            raise OSError("ГосПлан вернул некорректную запись закупки")
+            failures.append("некорректная запись закупки")
+            continue
         number = item.get("purchase_number", "")
         if not isinstance(number, str) or not re.fullmatch(r"[0-9]{11}", number):
-            raise OSError("ГосПлан вернул некорректный номер закупки")
+            failures.append("некорректный номер закупки")
+            continue
         stamp = [item.get("updated_at"), item.get("docs")]
         if not any(d.get("doc_type") in PROTOCOL_TYPES and d.get("published_at")
                    and _source_datetime(d["published_at"]) >= since for d in _objects(stamp[1])):
@@ -293,18 +317,34 @@ def collect_protocol_records(
             if delay > 0:
                 sleep(delay)
             last_request = monotonic()
-            purchase = _get_json(f"{API}/{number}")
-            if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
-                raise OSError(f"ГосПлан вернул некорректную карточку закупки {number}")
+            try:
+                purchase = _purchase_details(number)
+            except OSError as exc:
+                failures.append(f"{number}: {exc}")
+                if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 429:
+                    # The remaining cached purchases can still be emitted without API requests.
+                    used = detail_budget
+                continue
             if purchase.get("updated_at") != item.get("updated_at"):
                 continue  # Список и карточка обновились в разные моменты. Повторить на следующем проходе.
-            fresh = _protocols(purchase, received_at)
+            try:
+                fresh = _protocols(purchase, received_at)
+            except OSError as exc:
+                failures.append(f"{number}: {exc}")
+                continue
             old = {r["raw_document"]["document_id"]: ProtocolRecord.model_validate(r) for r in cached.get("records", [])}
-            records = [old.get(r.raw_document.document_id, r) for r in fresh]
+            records = []
+            for record in fresh:
+                previous = old.get(record.raw_document.document_id)
+                if previous and record.model_copy(update={"received_at": previous.received_at}) == previous:
+                    record = previous
+                records.append(record)
             _cache_write(path, {"stamp": stamp, "records": [record.model_dump(mode="json") for record in records]})
         else:
             continue
         yield from (record for record in records if record.published_at >= since)
+    if failures:
+        raise OSError("Не получены протоколы ГосПлана: " + "; ".join(failures[:5]))
 
 
 def main() -> None:

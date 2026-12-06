@@ -1,4 +1,4 @@
-"""Adopt the existing Obsidian schema, including pre-Alembic volumes."""
+"""Adopt the existing FactScope schema, including pre-Alembic volumes."""
 from alembic import op
 
 revision = "0001"
