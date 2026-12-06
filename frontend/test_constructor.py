@@ -93,6 +93,10 @@ def test_landing_opens_without_api(monkeypatch, theme, other_theme, image_suffix
         assert first_link["href"] == f"?page=recommendations&theme={theme}"
         assert markup.select_one(".landing-actions a[href='#case']").text == "О проекте"
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
+        assert markup.select_one(".landing-theme")["aria-label"] == (
+            "Включить светлую тему" if theme == "dark" else "Включить тёмную тему"
+        )
+        assert markup.select_one(".landing-caption, .district-counter") is None
         assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
             f"business-district-mobile{image_suffix}.webp")
         assert markup.select_one('.landing-sponsor img')["src"] == f"app/static/psb-{theme}.svg"
@@ -136,12 +140,13 @@ def test_api_success(monkeypatch):
         page = AppTest.from_file("app.py")
         page.query_params["page"] = "feed"
         page.run()
-        page.button(key="studio_apply").click().run()
-        assert not page.exception and any(card.label == "Учебная компания" for card in page.expander)
-        assert get.call_args.args[0].endswith("/api/selection")
-        assert get.call_args.kwargs["params"] == {}
+        page.button(key="studio_open_filters").click().run()
+        next(button for button in page.button if button.label == "Применить").click().run()
+        assert not page.exception and any(card.label == "Событие и доказательства" for card in page.expander)
+        assert any(call.args[0].endswith("/api/selection") and call.kwargs["params"] == {}
+                   for call in get.call_args_list)
         assert not page.warning
-        assert any("ИНН 9900000001" in c.value for c in page.caption)
+        assert any("ИНН 9900000001" in card.value for card in page.html)
         page.segmented_control(key="studio_nav").set_value("analytics").run()
         assert not page.exception
         assert page.query_params["page"] == "analytics"
@@ -229,11 +234,12 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     page.query_params["page"] = "feed"
     page.run()
     page.text_input(key="studio_filter_search").set_value("Учебная").run()
-    page.selectbox(key="studio_filter_event_type").select(event_type).run()
-    page.button(key="studio_apply").click().run()
+    page.button(key="studio_open_filters").click().run()
+    page.selectbox(key="studio_drawer_event_type").select(event_type)
+    next(button for button in page.button if button.label == "Применить").click().run()
     applied_filters = {"search": "Учебная", "event_type": event_type}
     assert page.session_state["studio_applied_filters"] == applied_filters
-    assert any("9900000001" in c.value for c in page.caption)
+    assert any("9900000001" in card.value for card in page.html)
     current.clear()
     page.run()
     assert not page.exception

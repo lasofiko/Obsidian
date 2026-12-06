@@ -1,6 +1,8 @@
 import unittest
+from subprocess import CompletedProcess
+from unittest.mock import Mock, call
 
-from live_stack import validate_config, validate_mount, validate_publication
+from live_stack import backup_before_migration, validate_config, validate_mount, validate_publication
 
 
 class LiveStackTests(unittest.TestCase):
@@ -66,14 +68,31 @@ class LiveStackTests(unittest.TestCase):
 
     def test_publication_not_empty_or_stale(self):
         before = {"companies": 6895102, "events": 2}
-        validate_publication(before, {"companies": 6895102, "events": 2}, 2, 64)
+        validate_publication(before, {"companies": 6895102, "events": 2}, 2, 74)
         for stats, selection_count, rules in (
-            ({"companies": 0, "events": 0}, 0, 64),
-            ({"companies": 6895102, "events": 2}, 0, 64),
+            ({"companies": 0, "events": 0}, 0, 74),
+            ({"companies": 6895102, "events": 2}, 0, 74),
             ({"companies": 6895102, "events": 2}, 2, 14),
         ):
             with self.assertRaises(ValueError):
                 validate_publication(before, stats, selection_count, rules)
+
+    def test_backup_failure_resumes_only_previously_running_services(self):
+        dc = Mock(return_value=CompletedProcess([], 0, stdout="api\nsources\n"))
+        backup = Mock(side_effect=ValueError("Invalid backup"))
+        with self.assertRaisesRegex(ValueError, "Invalid backup"):
+            backup_before_migration(dc, backup)
+        self.assertEqual(dc.call_args_list, [
+            call("ps", "--status", "running", "--services", "worker", "api", "frontend", "sources", capture=True),
+            call("stop", "api", "sources"),
+            call("start", "api", "sources"),
+        ])
+
+    def test_verified_backup_keeps_services_stopped_for_migration(self):
+        dc = Mock(return_value=CompletedProcess([], 0, stdout="api\n"))
+        counts = {"companies": 1, "events": 2}
+        self.assertEqual(backup_before_migration(dc, lambda: counts), counts)
+        self.assertEqual(dc.call_args_list[-1], call("stop", "api"))
 
 
 if __name__ == "__main__":

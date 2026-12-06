@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from frontend.company_card import expandable_card
+from frontend.company_contacts import company_contacts
 from frontend.data_provider import DataUnavailable, load_sector_companies, load_sector_programs
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -94,6 +95,7 @@ def _show_companies(program):
                         with st.expander("Что ещё проверить"):
                             for check in company.checks:
                                 st.text(check)
+                    company_contacts(company.inn, f"sector_{program.program_id}_{page}_{index}")
 
 
 def _show_program(program):
@@ -119,9 +121,10 @@ def _show_program(program):
 
 def show_sector_radar():
     with st.container(key="studio_page_head"):
-        heading, actions = st.columns([4, 1], vertical_alignment="center")
+        heading, actions = st.columns([2, 1], vertical_alignment="center")
         with heading:
             st.title("Отраслевой радар")
+            st.caption("Программы поддержки, условия участия и предварительные подборки компаний.")
         with actions:
             st.button("Обновить данные", key="studio_refresh")
     try:

@@ -49,7 +49,7 @@ def projection(raw, candidate, proof_update=None):
 
 
 def test_featured_configuration_and_windows():
-    assert len(RULES) == 64
+    assert len(RULES) == 74
     assert [item.trigger_id for item in POLICY.active(TODAY)] == [
         "tender_winner_credit", "store_opening", "secured_tender_win"
     ]
@@ -73,6 +73,27 @@ def test_one_procurement_can_document_two_products_and_expire_them_separately():
     assert proof["fragments"][0]["quote"] == QUOTE
     assert proof["structured"]["winner_inn"] == INN
     assert proof["structured"]["purchase_number"] == "32616569648"
+
+
+@pytest.mark.parametrize("event_type,rule_id,product,role,days,quote", [
+    ("deferred_supply_delivered", "delivered_supply_factoring", "factoring", "supplier", 30,
+     "Компания отгрузила товар, покупатель принял поставку с отсрочкой оплаты."),
+    ("customs_security_required", "customs_payment_security", "customs_guarantee", "main_company", 14,
+     "Компания подала таможенную декларацию. Требуется обеспечение таможенных платежей."),
+    ("vat_refund_requested", "early_vat_refund_security", "vat_refund_guarantee", "main_company", 14,
+     "Компания подала заявление на возмещение НДС в заявительном порядке. Требуется банковская гарантия."),
+])
+def test_new_psb_rules_keep_proof_and_recommendation_window(event_type, rule_id, product, role, days, quote):
+    raw, candidate = record_and_candidate(rule=event_type, quote=quote,
+                                          attributes={"channel": "news", "stage": "completed", "company_role": role})
+    projected = projection(raw, candidate)
+    summary = projected["summary"].obj
+    assert not projected["needs_review"]
+    assert summary["rule_products"] == {rule_id: [product]}
+    assert summary["rule_windows"] == {rule_id: (TODAY + timedelta(days=days)).isoformat()}
+    proof, = projected["evidence"].obj
+    assert proof["url"] == str(raw.source_url)
+    assert proof["fragments"][0]["quote"] == quote
 
 
 def test_retail_trigger_requires_a_shop_instead_of_any_new_branch():

@@ -10,6 +10,7 @@ from ml.test_extractor import COMPANY, INN, RAD_TEXT
 from ml.validator import CancellationTarget
 from shared.contracts import Company, EventCandidate, LocatedEvidence, RawRecord
 from test_backend import isolated_db
+from legacy_court_fixture import seed_court_0011
 
 
 DEBTOR = "ООО «Должник»"
@@ -92,15 +93,14 @@ def test_verified_court_signal_reaches_bank_once(isolated_db):
 
 
 @pytest.mark.parametrize("isolated_db", ["0011"], indirect=True)
-def test_previously_diagnostic_court_act_enters_feed_after_upgrade(isolated_db, monkeypatch):
+def test_previously_diagnostic_court_act_enters_feed_after_upgrade(isolated_db):
     from alembic import command
     from alembic.config import Config
-    from backend import processing
+    from backend.ml_integration import extract_registered
 
     import_companies([Company(inn=DEBTOR_INN, name=DEBTOR, as_of="2026-12-05")], control_dataset=True)
-    with monkeypatch.context() as prior:
-        prior.setattr(processing, "load_rules", lambda: [])
-        assert process_queue(lambda: [court_record()])["processed"] == 1
+    record = court_record()
+    seed_court_0011(record, extract_registered(legacy_document(record), classify=no_model))
     client = TestClient(app)
     assert client.get("/candidates").json()[0]["outcome"] == "no_matching_rule"
     command.upgrade(Config("alembic.ini"), "head")

@@ -80,13 +80,24 @@ class PublicFetcher:
                 robots = urljoin(robots, location)
             policy = RobotFileParser(robots)
             if status in {404, 410}:
-                policy.parse([])
+                lines = []
             elif status == 200 and not re.search(r"<(?:html|!doctype)\b", body[:500], re.I):
-                policy.parse(body.splitlines())
+                lines = body.splitlines()
             else:
                 raise OSError(f"{robots}: robots.txt недоступен (HTTP {status})")
-            self.robots[origin] = policy
-        policy = self.robots[origin]
+            policy.parse(lines)
+            # urllib reduces the robots rule '/?' to '/', although it only matches query URLs.
+            clean_lines = [line for line in lines if not re.fullmatch(
+                r"\s*(?:disallow|allow)\s*:\s*/\?\s*(?:#.*)?", line, re.I,
+            )]
+            clean_policy = policy
+            if clean_lines != lines:
+                clean_policy = RobotFileParser(robots)
+                clean_policy.parse(clean_lines)
+            self.robots[origin] = (policy, clean_policy)
+        policy, clean_policy = self.robots[origin]
+        if "?" not in url.split("#", 1)[0]:
+            policy = clean_policy
         if not policy.can_fetch(AGENT, url):
             raise OSError(f"{url}: запрещено robots.txt")
         delay = policy.crawl_delay(AGENT) or policy.crawl_delay("*") or 0

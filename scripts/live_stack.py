@@ -55,13 +55,30 @@ def validate_config(config, project, database, volume):
             raise ValueError("Новостной ML включён, но настройки модели отсутствуют в sources")
 
 
-def validate_publication(before, after, selection_count, rules, expected_rules=64):
+def validate_publication(before, after, selection_count, rules, expected_rules=74):
     if before["companies"] <= 0 or after["companies"] != before["companies"]:
         raise ValueError("Число компаний изменилось после обновления")
     if after["events"] != before["events"] or selection_count != after["events"]:
         raise ValueError("Сохранённые события не совпадают с выдачей API")
     if rules != expected_rules:
         raise ValueError("API использует неактуальный каталог триггеров")
+
+
+def backup_before_migration(dc, backup):
+    services = ("worker", "api", "frontend", "sources")
+    running = dc("ps", "--status", "running", "--services", *services, capture=True).stdout.split()
+    try:
+        if running:
+            dc("stop", *running)
+        return backup()
+    except Exception:
+        if running:
+            try:
+                # Resume the same containers. A new image may already have the project tag.
+                dc("start", *running)
+            except (subprocess.CalledProcessError, OSError):
+                print("Не удалось запустить прежние сервисы после сбоя резервного копирования.", file=sys.stderr)
+        raise
 
 
 def upgrade(args):
@@ -142,23 +159,24 @@ def upgrade(args):
     before = probe_db()
     print(f"Подключение подтверждено: {before['companies']} компаний, {before['events']} событий", flush=True)
 
-    # Freeze application writes, then record the actual counts being backed
-    # up. A failed backup leaves its file and the previous containers intact.
-    dc("stop", "worker", "api", "frontend", "sources")
-    before = probe_db()
-    backup_dir = ROOT / "backups"
-    backup_dir.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.NamedTemporaryFile(prefix=f"{project}.", dir=backup_dir, delete=False) as file:
-        backup = Path(file.name)
-        run(["docker", "exec", "-i", container, "sh", "-ec",
-             'exec pg_dump -U "$POSTGRES_USER" -d "$1" -Fc', "backup", database], stdout=file)
-    with backup.open("rb") as file:
-        toc = run(["docker", "exec", "-i", container, "pg_restore", "-l"], capture=True, stdin=file).stdout
-    if f"dbname: {database}" not in toc or not all(f"TABLE DATA public {t} " in toc
-                                                   for t in ("companies", "events", "raw_records", "triggers")):
-        raise ValueError("Резервная копия не содержит ожидаемую БД и таблицы")
-    backup.rename(backup.with_suffix(backup.suffix + ".dump"))
-    print(f"Резервная копия: {backup.name}.dump", flush=True)
+    def save_backup():
+        counts = probe_db()
+        backup_dir = ROOT / "backups"
+        backup_dir.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=f"{project}.", dir=backup_dir, delete=False) as file:
+            backup = Path(file.name)
+            run(["docker", "exec", "-i", container, "sh", "-ec",
+                 'exec pg_dump -U "$POSTGRES_USER" -d "$1" -Fc', "backup", database], stdout=file)
+        with backup.open("rb") as file:
+            toc = run(["docker", "exec", "-i", container, "pg_restore", "-l"], capture=True, stdin=file).stdout
+        if f"dbname: {database}" not in toc or not all(f"TABLE DATA public {t} " in toc
+                                                       for t in ("companies", "events", "raw_records", "triggers")):
+            raise ValueError("Резервная копия не содержит ожидаемую БД и таблицы")
+        backup.rename(backup.with_suffix(backup.suffix + ".dump"))
+        print(f"Резервная копия: {backup.name}.dump", flush=True)
+        return counts
+
+    before = backup_before_migration(dc, save_backup)
 
     # Run migration explicitly; --no-deps prevents any change to the DB
     # container. Likewise start only the newly built application services.
@@ -191,7 +209,7 @@ def main():
     parser.add_argument("--project", default="factscope-live")
     parser.add_argument("--database", default="factscope_live")
     parser.add_argument("--volume", default="factscope-live_pgdata")
-    parser.add_argument("--expected-rules", type=int, default=64)
+    parser.add_argument("--expected-rules", type=int, default=74)
     parser.add_argument("--password-from-db", action="store_true")
     parser.add_argument("--proxy", action="store_true", help="Use the real-data Caddy overlay")
     args = parser.parse_args()

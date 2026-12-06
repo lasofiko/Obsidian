@@ -38,3 +38,13 @@ SIGNAL_COLUMNS = {
     "event_date": "Дата события", "source": "Источник",
     "source_count": "Количество независимых подтверждений",
 }
+PAYMENT_EVENT_LABELS = {
+    "deferred_supply_delivered": "Принятая поставка с отсрочкой оплаты",
+    "customs_security_required": "Обеспечение таможенных платежей",
+    "vat_refund_requested": "Заявительное возмещение НДС",
+    "business_loan_refinancing": "Отбор банка для рефинансирования",
+    "domestic_letter_of_credit_required": "Договор с расчётом через аккредитив",
+    "paid_mobile_app_launched": "Платные заказы в мобильном приложении",
+    "social_sales_launched": "Продажи через соцсети или мессенджеры",
+    "procurement_contract_terms": "Условия исполнения контракта",
+}

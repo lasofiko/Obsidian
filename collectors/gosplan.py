@@ -13,7 +13,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 from typing import Literal
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from zipfile import BadZipFile, ZipFile
 
@@ -21,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.models.contracts import RawDocument
 from backend.models.event import Source
-from collectors.tenders import _pdf_text, download
+from collectors.tenders import DEFAULT_DOWNLOAD_CACHE, TenderRateLimited, _pdf_text, download
 from shared.contracts import RawRecord
 
 API = "https://v2test.gosplan.info/fz223/purchases"
@@ -29,7 +28,7 @@ RAD = "https://tender.lot-online.ru"
 EIS_CARD = "https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html"
 MOSCOW = timezone(timedelta(hours=3))
 CUSTOMER = "5260200603"
-DEFAULT_CACHE = Path(__file__).resolve().parents[1] / "data/processed/eis223"
+DEFAULT_CACHE = DEFAULT_DOWNLOAD_CACHE
 PROTOCOL_TYPES = {"purchaseProtocol", "purchaseRejection"}
 DOCX = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 RAD_DECISION = re.compile(
@@ -94,17 +93,17 @@ def _source_datetime(value: str) -> datetime:
     return observed if observed.tzinfo else observed.replace(tzinfo=MOSCOW)
 
 
-def _get_json(url: str):
+def _get_json(url: str, *, cache_dir: Path | None = None):
     try:
-        return json.loads(download(url))
+        return json.loads(download(url, cache_dir=cache_dir))
     except (ValueError, UnicodeError) as exc:
         raise OSError(f"Некорректный JSON от {url}") from exc
 
 
-def _purchase_details(number: str) -> dict:
+def _purchase_details(number: str, *, cache_dir: Path | None = None) -> dict:
     if not re.fullmatch(r"[0-9]{11}", number):
         raise ValueError("Номер закупки 223-ФЗ должен содержать 11 цифр")
-    purchase = _get_json(f"{API}/{number}")
+    purchase = _get_json(f"{API}/{number}", cache_dir=cache_dir)
     if not isinstance(purchase, dict) or purchase.get("purchase_number") != number:
         raise OSError("Неверная карточка закупки")
     return purchase
@@ -185,7 +184,7 @@ def _participants(source: dict, purchase: dict, kind: str, original_text: str | 
 
 
 def _record(purchase: dict, doc: dict, received_at: datetime, card: str | None,
-            links: dict[str, str]) -> ProtocolRecord:
+            links: dict[str, str], cache_dir: Path | None) -> ProtocolRecord:
     number, source = purchase["purchase_number"], doc["source"]
     source_id = source["guid"]
     revision = str(source["version"]) if source.get("version") is not None else None
@@ -212,7 +211,7 @@ def _record(purchase: dict, doc: dict, received_at: datetime, card: str | None,
         extension = Path(filename).suffix.lower()
         attachment_url = links.get(filename)
         if attachment_url and extension in (".pdf", ".docx"):
-            payload = download(attachment_url)
+            payload = download(attachment_url, cache_dir=cache_dir)
             url = attachment_url
             representation = extension[1:]
             original_text = _pdf_text(payload, url) if extension == ".pdf" else _docx_text(payload, url)
@@ -236,7 +235,7 @@ def _record(purchase: dict, doc: dict, received_at: datetime, card: str | None,
     )
 
 
-def _protocols(purchase: dict, received_at: datetime) -> list[ProtocolRecord]:
+def _protocols(purchase: dict, received_at: datetime, *, cache_dir: Path | None = None) -> list[ProtocolRecord]:
     docs = _objects(purchase.get("docs"))
     candidates = [doc for doc in docs if doc.get("doc_type") in PROTOCOL_TYPES]
     if any(not doc.get("source", {}).get("guid") or not doc.get("published_at") for doc in candidates):
@@ -244,9 +243,9 @@ def _protocols(purchase: dict, received_at: datetime) -> list[ProtocolRecord]:
     card = _rad_card(docs)
     parser = _AttachmentLinks()
     if card and candidates:
-        parser.feed(download(card).decode("utf-8", errors="replace"))
+        parser.feed(download(card, cache_dir=cache_dir).decode("utf-8", errors="replace"))
     try:
-        records = [_record(purchase, doc, received_at, card, parser.links) for doc in candidates]
+        records = [_record(purchase, doc, received_at, card, parser.links, cache_dir) for doc in candidates]
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise OSError(f"Некорректные поля протокола закупки {purchase.get('purchase_number')}") from exc
     unique = {record.raw_document.document_id: record for record in records}
@@ -286,11 +285,11 @@ def collect_protocol_records(
     since = since or received_at - timedelta(days=7)
     if since.tzinfo is None:
         since = since.replace(tzinfo=MOSCOW)
-    cache_dir = cache_dir or Path(os.environ.get("GOSPLAN_CACHE_DIR", str(DEFAULT_CACHE)))
+    cache_dir = cache_dir or Path(os.environ.get("GOSPLAN_CACHE_DIR") or DEFAULT_CACHE)
     params = urlencode({"customer": customer, "classifier": "42", "updated_after": since.isoformat(),
                         "sort": "updated_at_desc", "limit": limit})
     last_request = monotonic()
-    items = _get_json(f"{API}?{params}")
+    items = _get_json(f"{API}?{params}", cache_dir=cache_dir)
     if not isinstance(items, list):
         raise OSError("ГосПлан вернул неожиданный формат списка закупок")
     used = 0
@@ -309,8 +308,12 @@ def collect_protocol_records(
             continue
         path = cache_dir / customer / f"{number}.json"
         cached = json.loads(path.read_bytes()) if path.exists() else {}
+        deferred = cached.get("deferred")
         if cached.get("stamp") == stamp:
             records = [ProtocolRecord.model_validate(record) for record in cached["records"]]
+        elif deferred and deferred["stamp"] == stamp and _source_datetime(deferred["retry_at"]) > received_at:
+            failures.append(f"{number}: HTTP 429 от {deferred['url']}. Повтор после {deferred['retry_at']}")
+            continue
         elif used < detail_budget:
             used += 1
             delay = API_REQUEST_INTERVAL_SECONDS - (monotonic() - last_request)
@@ -318,17 +321,24 @@ def collect_protocol_records(
                 sleep(delay)
             last_request = monotonic()
             try:
-                purchase = _purchase_details(number)
+                purchase = _purchase_details(number, cache_dir=cache_dir)
             except OSError as exc:
                 failures.append(f"{number}: {exc}")
-                if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 429:
+                if isinstance(exc, TenderRateLimited):
                     # The remaining cached purchases can still be emitted without API requests.
                     used = detail_budget
                 continue
             if purchase.get("updated_at") != item.get("updated_at"):
                 continue  # Список и карточка обновились в разные моменты. Повторить на следующем проходе.
             try:
-                fresh = _protocols(purchase, received_at)
+                fresh = _protocols(purchase, received_at, cache_dir=cache_dir)
+            except TenderRateLimited as exc:
+                # Do not publish a partial set of decisions for a purchase.
+                _cache_write(path, {**cached, "deferred": {
+                    "stamp": stamp, "url": exc.url, "retry_at": exc.retry_at.isoformat(),
+                }})
+                failures.append(f"{number}: {exc}")
+                continue
             except OSError as exc:
                 failures.append(f"{number}: {exc}")
                 continue
