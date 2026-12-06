@@ -66,6 +66,10 @@ SELECT count(*) AS projected_events, count(DISTINCT inn) AS projected_companies,
        count(*) FILTER (WHERE valid_until < CURRENT_DATE) AS expired_projections
 FROM recommendation_events;
 SELECT count(*) AS projection_queue FROM recommendation_dirty;
+SELECT to_regclass('recommendation_projection_errors') IS NOT NULL AS has_projection_errors \gset
+\if :has_projection_errors
+SELECT count(*) AS rejected_projections FROM recommendation_projection_errors;
+\endif
 \endif
 SELECT count(*) AS notifications FROM notifications;
 SELECT kind, count(*) AS archived_materials FROM demo_materials GROUP BY 1 ORDER BY 1;

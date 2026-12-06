@@ -209,6 +209,7 @@ def test_products_require_current_rules_and_evidence(monkeypatch):
 def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
     api = Api()
     page = setup(monkeypatch, api)
+    page.button(key="rec_profile").click().run()
     next(field for field in page.text_input if field.label == "Ключ менеджера").set_value("test-supplied-token")
     next(b for b in page.button if b.label == "Войти").click().run()
     assert not page.exception
@@ -216,8 +217,7 @@ def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
     assert not page.exception and page.button(key=f"rec_action_{EVENT_ID}_favorite").label == "Убрать из избранного"
     assert any(payload and payload.get("action") == "favorite" and token == "test-supplied-token"
                for _, _, _, payload, token in api.calls)
-    page.session_state["rec_profile"] = True
-    page.run()
+    page.button(key="rec_profile").click().run()
     next(b for b in page.button if b.label == "Сбросить" and "preferences" in b.key).click().run()
     assert any(path.endswith("/preferences") and method == "PUT" and payload == {}
                for path, method, _, payload, _ in api.calls)

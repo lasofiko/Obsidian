@@ -72,15 +72,17 @@ def _decision(token, path, version, actions):
         st.rerun()
 
 
+def _queue_title(row):
+    return ((row["company"] or {}).get("name") or row["candidate"].get("company_name")
+            or (row["source"] or {}).get("name") or row["document_id"])
+
+
 def _queue_row(token, row):
     candidate, source = row["candidate"], row["source"] or {}
     company = row["company"] or {}
     reference = row["reference"]
-    title = company.get("name") or candidate.get("company_name") or source.get("name") or row["document_id"]
-    panel = expandable_card(title, f"admin_candidate_{reference}")
-    if not panel.open:
-        return
-    with panel:
+    with st.container(key="admin_case"):
+        st.subheader(_queue_title(row))
         if candidate.get("inn"):
             details = [f"ИНН {candidate['inn']}", company.get("region"), company.get("category")]
             if not company:
@@ -94,7 +96,9 @@ def _queue_row(token, row):
         if candidate.get("description"):
             st.text(candidate["description"])
         if candidate.get("evidence"):
-            st.text(candidate["evidence"])
+            with st.container(key="admin_doc_original"):
+                st.caption("Цитата из документа")
+                st.text(candidate["evidence"])
         if source.get("url"):
             source_link("Открыть исходный документ", source["url"])
         actions = {"hold": "Оставить на проверке", "reject": "Отклонить кандидата"}
@@ -161,13 +165,19 @@ def _show_list(page, token):
     if not rows:
         st.info(empty)
         return
-    for row in rows[:PAGE_SIZE]:
-        if view == "journal":
-            _journal_row(row)
-        elif view == "queue":
-            _queue_row(token, row)
-        else:
-            _signal_row(token, row)
+    if view == "queue":
+        cases = {row["reference"]: row for row in rows[:PAGE_SIZE]}
+        with st.container(horizontal=True, key="admin_queue_layout"):
+            with st.container(border=True, key="admin_queue_list"):
+                selected = st.radio("Спорные события", list(cases), key=f"admin_queue_pick_{index}",
+                                    format_func=lambda ref: _queue_title(cases[ref]))
+            _queue_row(token, cases[selected])
+    else:
+        for row in rows[:PAGE_SIZE]:
+            if view == "journal":
+                _journal_row(row)
+            else:
+                _signal_row(token, row)
     previous, following = st.columns(2)
     if previous.button("Предыдущая страница", disabled=index == 0, key=f"{page}_prev"):
         st.session_state[page_key] = index - 1

@@ -104,6 +104,13 @@ def extract_candidate(
             event_type=EVENT_TYPE, inn=facts.inn, company_name=facts.company_name,
             evidence=facts.evidence,
         )
+    if protocol and facts.inn is None:
+        try:
+            check_protocol_metadata(protocol, facts, resolved_inn=company.inn)
+        except ProtocolMetadataError as exc:
+            return Candidate(status="unverified", reason=str(exc), event_key=key, revision=revision,
+                             event_type=EVENT_TYPE, inn=company.inn, company_name=company.name,
+                             evidence=facts.evidence)
     identity = EventIdentity(
         company.inn, EVENT_TYPE, facts.event_date,
         {"purchase_number": facts.purchase_number, "lot": normalize_lot(facts.lot)},

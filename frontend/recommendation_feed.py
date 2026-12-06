@@ -11,9 +11,9 @@ from frontend.data_provider import DataUnavailable, ManagerAccessRequired, Recom
 from frontend.factscope_ai import agent_dialog
 from frontend.workspace_cards import view_mode, workspace_summary
 
-VIEWS = {"recommended": "Для вас", "urgent": "Срочные возможности", "new": "Новые события",
-         "complex": "Комплексные возможности", "favorite": "Избранное", "working": "В работе",
-         "review": "Требуют проверки", "risk": "Риск-события"}
+VIEWS = {"recommended": "Для вас", "events": "Все события", "new": "Новые возможности",
+         "favorite": "Избранное", "working": "В работе", "risk": "Риски", "urgent": "Срочные",
+         "complex": "Комплексные", "review": "На проверке"}
 SORT = {"relevance": "По приоритету", "date": "По дате события", "confidence": "По достоверности",
         "amount": "По сумме контракта"}
 FACTORS = {"product": "Релевантность продукта", "significance": "Значимость события", "recency": "Актуальность",
@@ -153,14 +153,12 @@ def _preference_fields(options, label):
         st.rerun()
 
 
-def manager_account(label):
-    if not _token():
-        with st.popover("Войти", icon=":material/person:", key="rec_sign_in"):
+@st.dialog("Мои предпочтения", dismissible=True)
+def _preferences_dialog(label):
+    with st.container(key="rec_preferences_drawer"):
+        if not _token():
+            st.caption("Войдите, чтобы настроить рекомендации для своего профиля.")
             _login()
-        return
-
-    with st.popover("Профиль", icon=":material/person:", key="rec_profile", on_change="rerun") as profile:
-        if not profile.open:
             return
         try:
             options = _call("/api/recommendations/filters")
@@ -171,30 +169,39 @@ def manager_account(label):
         except DataUnavailable as exc:
             options = {}
             st.warning(str(exc))
-        st.caption("Настройки рекомендаций")
         _preference_fields(options, label)
 
 
-def show_featured(items, *, catalog=False):
+def manager_account(label):
+    if st.button("Мои предпочтения", icon=":material/tune:", key="rec_profile"):
+        _preferences_dialog(label)
+
+
+
+def show_featured(items, *, catalog=False, rule_count=None):
     if not items:
         return
-    with st.container(horizontal=True, gap="small", key="v5_featured_heading"):
+    with st.container(horizontal=True, gap="small", vertical_alignment="center", key="v5_featured_heading"):
         st.subheader("Приоритетные направления ПСБ" if catalog else "Актуальные триггеры ПСБ")
         if not catalog:
-            st.button("Все триггеры →", key="rec_open_catalog", type="tertiary",
+            caption = "Все триггеры"
+            if rule_count:
+                suffix = "ов" if 11 <= rule_count % 100 <= 14 else {1: "", 2: "а", 3: "а", 4: "а"}.get(rule_count % 10, "ов")
+                caption = f"Все {rule_count} триггер{suffix}"
+            st.button(caption + " →", key="rec_open_catalog", type="tertiary",
                       on_click=_open_catalog)
     with st.container(horizontal=True, gap="small", key="v5_featured"):
         for item in items:
             trigger_id = item["trigger_id"]
             with st.container(key=f"rec_featured_{trigger_id}"):
-                info, count = st.columns([3, 1], gap="medium", vertical_alignment="top")
-                with info:
-                    st.button(item["name"], key=f"rec_pick_{trigger_id}", type="tertiary", help=item["reason"],
-                              on_click=open_catalog_rule if catalog else _pick_featured,
+                with st.container(horizontal=True, vertical_alignment="center", key=f"featured_row_{trigger_id}"):
+                    selected = not catalog and trigger_id == st.session_state.get("rec_trigger")
+                    symbol_class = "featured-symbol featured-selected" if selected else "featured-symbol"
+                    st.html(f'<span class="{symbol_class}" aria-hidden="true"></span>')
+                    st.button(item["name"], key=f"rec_pick_{trigger_id}", type="tertiary",
+                              help=item["reason"], on_click=open_catalog_rule if catalog else _pick_featured,
                               args=(trigger_id, "product") if catalog else (trigger_id,))
-                    st.text(item["product"])
-                with count:
-                    st.metric("Компании", item["companies"])
+                    st.metric("Количество компаний", item["companies"], width="content", label_visibility="collapsed")
                 if item.get("ends_on") or item.get("new_events") is not None or item.get("source_url"):
                     with st.expander("Об актуальности"):
                         st.text(item["reason"])
@@ -454,19 +461,29 @@ def _render_event(row, key, label, *, hold):
         st.caption("По этому событию сейчас нет активной рекомендации.")
 
 
+def _favorite(item):
+    if not _token():
+        return
+    active = item.get("favorite", False)
+    title = "Убрать из избранного" if active else "В избранное"
+    if st.button(title, key=f"rec_action_{item['id']}_favorite", icon=":material/star:",
+                 type="tertiary", help=title):
+        if _set_action(item["id"], "favorite", active=not active):
+            _reset_pages()
+            st.rerun()
+
+
 def _actions(item):
     if not _token():
         return
     event_id = item["id"]
     key = f"rec_action_{event_id}"
     with st.container(horizontal=True, gap="small"):
-        states = (("favorite", "В избранное", "Убрать из избранного"),
-                  ("working", "Взять в работу", "Завершить работу"))
-        for action, add, remove in states:
-            if st.button(remove if item.get(action) else add, key=f"{key}_{action}"):
-                if _set_action(event_id, action, active=not item.get(action)):
-                    _reset_pages()
-                    st.rerun()
+        working = item.get("working", False)
+        if st.button("Завершить работу" if working else "Взять в работу", key=f"{key}_working"):
+            if _set_action(event_id, "working", active=not working):
+                _reset_pages()
+                st.rerun()
         if st.button("Релевантна", key=f"{key}_yes", disabled=item.get("relevant", False)):
             if _set_action(event_id, "relevant"):
                 _reset_pages()
@@ -542,22 +559,17 @@ def _card(item, label, compact=False):
         if item.get("eligible") and not item.get("hold") and event.get("has_evidence"):
             products = _applicable_products(triggers, item.get("active_products", []), item.get("active_rules"))
             offer = " · ".join(dict.fromkeys(product["product"] for product in products))
-        status = ["Дата " + format_date(item.get("event_date")), _risk_status(item),
-                  "ИНН сверён" if item["matched"] else "Идентификация требует проверки"]
-        trigger_count = len(item.get("active_rules", []) if item.get("eligible") else event.get("rule_ids", []))
-        if trigger_count > 1:
-            status.append(f"Дополнительные триггеры · {trigger_count - 1}")
         workspace_summary(
-            item["company_name"], meta=(industry_label(item.get("okved")), item.get("region"), f"ИНН {inn}",
-                                        item.get("category")),
-            event=title, description=event["description"], product=offer, product_label="Банковская возможность",
-            status=status, score=item.get("score"), compact=compact,
+            item["company_name"], event=title, product=offer, score=item.get("score"),
+            status=(_risk_status(item),) if item.get("hold") or item.get("has_risk") else (),
+            compact=compact,
         )
+        _favorite(item)
         panel = expandable_card(f"{item['company_name']} · {title}", key)
         if panel.open:
             with panel:
                 _company_detail(item, key, label)
-        _actions(item)
+                _actions(item)
 
 
 def show_recommendations(label, pipeline_status):
@@ -568,17 +580,10 @@ def show_recommendations(label, pipeline_status):
         options_error = str(exc)
     else:
         options_error = None
-    with st.container(key="studio_page_head"):
-        st.title("Рекомендации для вас")
-        st.caption("Компании с наиболее релевантными событиями и банковскими возможностями.")
     if st.query_params.get("assistant") == "1":
         agent_dialog()
     if options_error:
         st.warning(options_error)
-    if _token():
-        st.caption("Подборка учитывает настройки и действия менеджера.")
-        if not any(st.session_state.get("rec_preferences", {}).get(key) for key in PREFERENCES):
-            st.caption("Явные предпочтения по отраслям, продуктам и регионам пока не заданы.")
     try:
         featured = _call("/api/triggers/featured")
     except ManagerAccessRequired as exc:
@@ -588,7 +593,7 @@ def show_recommendations(label, pipeline_status):
     except DataUnavailable as exc:
         featured = []
         st.warning(str(exc))
-    show_featured(featured)
+    show_featured(featured, rule_count=len(options.get("triggers", {})))
     with st.container(key="rec_feed", border=True):
         selected = st.session_state.get("rec_trigger")
         if selected:
@@ -596,15 +601,10 @@ def show_recommendations(label, pipeline_status):
             st.button("Вернуться к рекомендациям", key="rec_clear_featured", on_click=_pick_featured, args=(None,))
         view = st.pills("Раздел ленты", list(VIEWS), default="recommended", required=True, wrap=False,
                         label_visibility="collapsed", format_func=VIEWS.__getitem__, key="rec_view", disabled=bool(selected))
-        with st.container(horizontal=True, gap="small", key="v5_workspace_links"):
-            for name, destination, key in (
-                ("Все события", "feed", "rec_chronological"), ("Компании", "companies", "rec_companies"),
-                ("Каталог триггеров", "triggers", "rec_catalog"),
-            ):
-                if st.button(name, key=key, type="tertiary"):
-                    st.query_params["page"] = destination
-                    st.query_params.pop("assistant", None)
-                    st.rerun()
+        if view == "events":
+            st.query_params["page"] = "feed"
+            st.query_params.pop("assistant", None)
+            st.rerun()
         if view in ("favorite", "working", "new") and not _token():
             st.info("Войдите, чтобы работать с этим разделом.")
             return
@@ -651,7 +651,6 @@ def show_recommendations(label, pipeline_status):
                 st.info("Подходящих компаний нет.")
             pipeline_status()
         else:
-            st.caption(f"Найдено компаний · {page['total']}")
             ids = [row["id"] for row in page["items"]]
             impressions = st.session_state.setdefault("rec_impressions", set())
             unseen = [key for key in ids if key not in impressions]

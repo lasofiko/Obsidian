@@ -1,4 +1,4 @@
-"""Загрузка публичных PDF-протоколов из списка TENDER_PROTOCOLS_FILE."""
+"""Сбор итоговых протоколов закупок и чтение сохранённых документов."""
 
 import fcntl
 import hashlib
@@ -24,11 +24,16 @@ from backend.models.event import Source
 from shared.contracts import RawRecord
 
 DEFAULT_PROTOCOLS_FILE = Path(__file__).with_name("tender_protocols.json")
+DEFAULT_EIS_STUB_FILE = Path(__file__).with_name("eis_stub_records.jsonl")
 DEFAULT_DOWNLOAD_CACHE = Path(__file__).resolve().parents[1] / "data/processed/eis223"
 DOWNLOAD_TIMEOUT_SECONDS = 20
 DEFAULT_RETRY_SECONDS = 300
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 MAX_PDF_PAGES = 500
+
+
+class TenderPdfWithoutText(OSError):
+    """PDF не содержит извлекаемого текста."""
 
 
 class TenderRateLimited(OSError):
@@ -70,7 +75,33 @@ PROTOCOLS = TypeAdapter(list[ProtocolSource])
 
 def collect_documents() -> Iterator[RawDocument | RawRecord]:
     """Загрузить протоколы и сохранить их исходные ID и URL для worker."""
+    if os.environ.get("TENDER_MAGADAN_ENABLED") != "1" or os.environ.get("TENDER_SOURCE") in {"magadan", "eis_stub"}:
+        yield from _primary_documents()
+        return
+
+    from collectors.procurement_sources import collect_magadan
+
+    errors = []
+    for source in (_primary_documents, collect_magadan):
+        try:
+            yield from source()
+        except OSError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise OSError("; ".join(errors))
+
+
+def _primary_documents() -> Iterator[RawDocument | RawRecord]:
     mode = os.environ.get("TENDER_SOURCE", "manifest")
+    if mode == "eis_stub":
+        configured_stub = os.environ.get("EIS_STUB_RECORDS_FILE")
+        yield from _read_eis_stub(Path(configured_stub) if configured_stub else DEFAULT_EIS_STUB_FILE)
+        return
+    if mode == "magadan":
+        from collectors.procurement_sources import collect_magadan
+
+        yield from collect_magadan()
+        return
     configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     source_error = None
     if mode == "gosplan":
@@ -93,7 +124,7 @@ def collect_documents() -> Iterator[RawDocument | RawRecord]:
         else:
             return
     elif mode != "manifest":
-        raise ValueError("TENDER_SOURCE должен быть manifest или gosplan")
+        raise ValueError("TENDER_SOURCE должен быть manifest, gosplan, eis_stub или magadan")
 
     path = Path(configured_file) if configured_file else DEFAULT_PROTOCOLS_FILE
     try:
@@ -104,6 +135,19 @@ def collect_documents() -> Iterator[RawDocument | RawRecord]:
         raise
     if source_error:
         raise OSError(f"ГосПлан недоступен. Обработан резервный список протоколов. {source_error}") from source_error
+
+
+def _read_eis_stub(path: Path) -> list[RawRecord]:
+    records = []
+    with path.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                records.append(RawRecord.model_validate_json(line))
+            except ValidationError:
+                raise OSError(f"Некорректная запись заглушки ЕИС в {path}, строка {number}") from None
+    return records
 
 
 def _collect_manifest(path: Path) -> Iterator[RawDocument | RawRecord]:
@@ -215,5 +259,5 @@ def _pdf_text(pdf_data: bytes, url: str) -> str:
 
     text = "\n\n".join(page for page in pages if page)
     if not text:
-        raise OSError("В PDF-протоколе нет извлекаемого текста")
+        raise TenderPdfWithoutText("В PDF-протоколе нет извлекаемого текста")
     return text

@@ -235,12 +235,12 @@ assert any(entry.value == "7700000009" for entry in page.code)
 recommended = AppTest.from_file("frontend/app.py", default_timeout=20).run()
 assert not recommended.exception and not recommended.error
 markup = BeautifulSoup("".join(entry.value for entry in recommended.html), "html.parser")
-assert any("ИНН 7700000009" in entry.get_text() for entry in markup.select(".v5-card-meta"))
+assert any(entry.get_text() == sys.argv[2] for entry in markup.select(".v5-card-title"))
 recommended.session_state["rec_company_7700000009"] = True
 recommended.run()
 assert not recommended.exception and any(entry.value == "7700000009" for entry in recommended.code)
 assert any("Найти контакты" == button.label for button in recommended.button)
-""", card["event_id"], second=True)
+""", card["event_id"], recommendation["company_name"], second=True)
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)
             dc("up", "-d", "--no-deps", "proxy", second=True)

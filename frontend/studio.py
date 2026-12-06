@@ -136,7 +136,7 @@ def _workspace_page(destination):
         st.query_params.pop('program', None)
 
 
-def header(page, theme, archive_demo, registry_search):
+def header(page, theme):
     def open_page(destination=None):
         destination = destination or st.session_state.get(nav_key)
         if not destination:
@@ -160,25 +160,34 @@ def header(page, theme, archive_demo, registry_search):
         st.button('FactScope', key='studio_brand', on_click=open_page, args=('home',), type='tertiary')
         with st.container(key='workspace_header_nav'):
             st.segmented_control('Раздел FactScope', links, format_func=links.__getitem__, required=page in links,
-                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='stretch')
+                                 label_visibility='collapsed', key=nav_key, on_change=open_page, width='content')
         with st.container(horizontal=True, horizontal_alignment='right', vertical_alignment='center',
                           key='workspace_utilities'):
-            if not admin:
-                if st.button('Помощник', icon=':material/auto_awesome:', key='recommendations_ai',
-                             help='Открыть помощника FactScope', type='tertiary'):
-                    st.query_params.pop('assistant', None)
-                    agent_dialog()
-                with st.popover('Реестр МСП', icon=':material/search:', key='workspace_registry'):
-                    registry_search()
-                notification_panel()
-                manager_account(label)
-            st.button('Менеджер' if admin else 'Администратор', key='studio_role',
-                      type='tertiary', icon=':material/swap_horiz:',
+            st.button('Администратор' if admin else 'Менеджер', key='studio_role',
                       help='Открыть кабинет менеджера' if admin else 'Открыть кабинет администратора',
                       on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
             st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme)
+
+
+def page_heading(page, archive_demo):
+    title = {
+        'recommendations': 'Рекомендации для вас', 'feed': 'Все бизнес-события',
+        'companies': 'Компании', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика',
+        'triggers': 'Каталог триггеров',
+    }[page]
+    with st.container(horizontal=True, vertical_alignment='bottom', key='studio_page_head'):
+        with st.container(key='workspace_title'):
+            if page == 'analytics':
+                st.header(title)
+            else:
+                st.title(title)
+        with st.container(horizontal=True, width='content', key='v5_page_actions'):
+            manager_account(label)
+            if st.button('FactScope AI', icon=':material/auto_awesome:', key='recommendations_ai'):
+                st.query_params.pop('assistant', None)
+                agent_dialog()
     if archive_demo:
-        st.caption('Контрольные данные')
+        st.html('<div class="workspace-demo-note"><span aria-hidden="true">ⓘ</span> Контрольные данные демонстрационного стенда</div>')
 
 
 def event_picker(rows):
@@ -274,7 +283,7 @@ def apply_quick_filter(field):
     st.session_state['studio_applied_filters'] = applied
 
 
-def filter_panel(options, *, quick=False):
+def filter_panel(options, *, quick=False, toolbar=None):
     applied = st.session_state.get('studio_applied_filters', {})
     # Streamlit discards a widget's value on a page where the widget is absent.
     for field, value in applied.items():
@@ -300,7 +309,9 @@ def filter_panel(options, *, quick=False):
     advanced_fields = [item for item in fields if item not in quick_fields]
     filters = {}
 
-    with st.container(horizontal=True, gap='small', key='workspace_toolbar'):
+    if toolbar is None:
+        toolbar = st.container(horizontal=True, gap='small', key='workspace_toolbar')
+    with toolbar:
         search = st.text_input('Название компании или ИНН', key='studio_filter_search',
                                placeholder='Название компании или ИНН', max_chars=200,
                                on_change=apply_quick_filter, args=('search',),
@@ -337,7 +348,7 @@ def filter_panel(options, *, quick=False):
     submit = False
     if advanced_fields or has_period:
         if quick:
-            if st.button('Все фильтры', key='studio_open_filters', icon=':material/tune:'):
+            if toolbar.button('Все фильтры', key='studio_open_filters', icon=':material/tune:'):
                 event_filter_drawer(advanced_fields, choices, display, has_period)
         else:
             with st.expander('Все фильтры'):
@@ -754,10 +765,13 @@ def studio(archive_demo, registry_search):
             image_suffix='-night' if dark else '',
         ))
         return
-    header(page, theme, archive_demo, registry_search)
+    header(page, theme)
     with st.container(key='studio_section'):
+        if page not in ADMIN_PAGES:
+            page_heading(page, archive_demo)
         if page in ADMIN_PAGES:
-            show_admin(page)
+            with st.container(key='v5_admin'):
+                show_admin(page)
         elif page == 'triggers':
             show_catalog(open_catalog_rule)
         elif page == 'sector':
@@ -766,19 +780,22 @@ def studio(archive_demo, registry_search):
             show_recommendations(label, pipeline_summary)
         else:
             show_page(page, archive_demo)
+        if page not in ADMIN_PAGES:
+            with st.container(horizontal=True, key='workspace_footer'):
+                with st.popover('Реестр МСП', icon=':material/search:', key='workspace_registry'):
+                    registry_search()
+                notification_panel()
+                if page in ('recommendations', 'sector'):
+                    st.button('Компании', key='workspace_companies', type='tertiary',
+                              on_click=_workspace_page, args=('companies',))
+                if page == 'recommendations':
+                    st.button('Каталог триггеров', key='rec_catalog', type='tertiary',
+                              on_click=_workspace_page, args=('triggers',))
+                if page == 'sector':
+                    st.button('Обновить данные', key='studio_refresh')
 
 
 def show_page(page, archive_demo):
-    with st.container(key='studio_page_head'):
-        if page == 'analytics':
-            st.header('Аналитика')
-            st.caption('Статистика по загруженным записям ленты.')
-        elif page == 'companies':
-            st.title('Компании')
-            st.caption('Компании с ИНН и связанные события из рабочей ленты.')
-        else:
-            st.title('Все бизнес-события')
-            pipeline_summary()
     with st.container(horizontal=True, gap='small', key='v5_workspace_links'):
         if page != 'companies':
             st.button('Компании', type='tertiary', key='studio_companies',
@@ -786,6 +803,9 @@ def show_page(page, archive_demo):
         st.button('Каталог триггеров', type='tertiary', key='studio_catalog',
                   on_click=_workspace_page, args=('triggers',))
         st.button('Обновить данные', type='tertiary', key='studio_refresh')
+        if page == 'feed':
+            with st.popover('Статус обработки'):
+                pipeline_summary()
     try:
         candidates = load_candidates()
     except DataUnavailable as exc:
@@ -825,18 +845,20 @@ def show_page(page, archive_demo):
 
     options['sources'] = sorted({s['name'] for row in all_rows for s in row['sources'] if s.get('name')})
     with st.container(key='studio_feed', border=True):
-        filter_panel(options, quick=True)
+        tabs = st.container() if page == 'feed' else None
+        toolbar = st.container(horizontal=True, gap='small', key='workspace_toolbar')
+        filter_panel(options, quick=True, toolbar=toolbar)
         applied = st.session_state.get('studio_applied_filters')
         try:
             rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
         except DataUnavailable as exc:
             st.error(str(exc))
             return
-        with st.container(horizontal=True, gap='small', key='workspace_toolbar_display'):
-            compact = view_mode('studio_view_mode') == 'Компактный список'
+        with toolbar:
             if page == 'feed':
                 sort = st.selectbox('Сортировка', ['По дате события', 'По названию компании'],
-                                    key='studio_sort')
+                                    key='studio_sort', label_visibility='collapsed')
+            compact = view_mode('studio_view_mode') == 'Компактный список'
         rows = _latest(rows)
         if page == 'companies':
             _companies_view(rows, compact)
@@ -847,7 +869,8 @@ def show_page(page, archive_demo):
         counts = Counter(row['status'] for row in rows)
         counts['all'] = len(rows)
         saved_status = st.session_state.get('studio_status_value', 'all')
-        status = st.pills('Статус', statuses, key='studio_status', required=True, wrap=True,
+        status = tabs.pills('Статус', statuses, key='studio_status', required=True, wrap=False,
+                            label_visibility='collapsed',
                           default=saved_status if saved_status in statuses else 'all',
                           format_func=lambda value: f'{STATUSES[value]} · {counts[value]}')
         st.session_state['studio_status_value'] = status

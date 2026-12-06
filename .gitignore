@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-.streamlit/secrets.toml
+/.streamlit/
 .venv/
 venv/
 __pycache__/

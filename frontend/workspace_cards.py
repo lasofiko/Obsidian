@@ -23,10 +23,8 @@ def workspace_summary(title, *, meta=(), event=None, description=None, product=N
         product_html = f'<div class="v5-product">{hint}<strong>{escape(product)}</strong>{detail}</div>'
     if score is not None:
         fill = min(100, max(0, score))
-        level = "Высокий" if score >= 80 else "Средний" if score >= 60 else "Низкий"
         score_html = (
-            f'<strong class="v5-score">{score:g}<small> / 100</small></strong>'
-            f'<small>{level} приоритет</small>'
+            f'<strong class="v5-score" title="Приоритет из 100">{score:g}</strong>'
             f'<span class="v5-score-track" aria-hidden="true"><i style="width:{fill:g}%"></i></span>'
         )
     else:
@@ -40,5 +38,7 @@ def workspace_summary(title, *, meta=(), event=None, description=None, product=N
 
 
 def view_mode(key):
+    icons = {"Карточки": ":material/view_agenda:", "Компактный список": ":material/table_rows:"}
     return st.segmented_control("Вид выдачи", ["Карточки", "Компактный список"],
-                                default="Карточки", required=True, key=key, label_visibility="collapsed")
+                                default="Карточки", required=True, key=key, label_visibility="collapsed",
+                                format_func=lambda mode: f"{icons[mode]} {mode}")
