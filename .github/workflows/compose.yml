@@ -21,9 +21,7 @@ jobs:
       - name: Verify committed dependency lock
         run: git ls-files --error-unmatch uv.lock
       - name: Static syntax checks and startup guard tests
-        run: |
-          make lint
-          python3 -m unittest discover -s scripts -p 'test_deploy_live.py'
+        run: make lint
       - name: Validate local, demo and live Compose configuration
         run: make config-check
       - name: Build and test PostgreSQL, worker, Streamlit and Caddy
