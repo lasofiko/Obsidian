@@ -6,6 +6,7 @@ import streamlit as st
 
 from frontend.company_card import (company_facts, expandable_card, format_date, industry_label,
                                    show_evidence, source_link)
+from frontend.company_contacts import company_contacts
 from frontend.data_provider import DataUnavailable, ManagerAccessRequired, RecommendationPageChanged, recommendation_api
 from frontend.factscope_ai import agent_dialog
 from frontend.workspace_cards import view_mode, workspace_summary
@@ -114,18 +115,7 @@ def _login():
         st.session_state["rec_token"] = token.strip()
         st.session_state["rec_manager"] = manager["name"]
         st.session_state["rec_preferences"] = manager["preferences"]
-        st.session_state["rec_resume_preferences"] = True
         st.rerun()
-
-
-@st.dialog("Мои предпочтения", width="large")
-def _preferences(options, label):
-    with st.container(key="rec_preferences_drawer"):
-        if _token():
-            _preference_fields(options, label)
-        else:
-            st.info("Войдите, чтобы сохранить предпочтения и действия с рекомендациями.")
-            _login()
 
 
 def _preference_fields(options, label):
@@ -165,20 +155,26 @@ def _preference_fields(options, label):
         st.rerun()
 
 
-def workspace_actions(label, options=None, *, open_assistant=False):
-    with st.container(horizontal=True, gap="small", key="v5_page_actions"):
-        if options is None and _token():
-            try:
-                options = _call("/api/recommendations/filters")
-            except DataUnavailable as exc:
-                st.caption(str(exc))
-        preferences = st.button("Мои предпочтения", icon=":material/tune:", key="rec_open_preferences")
-        assistant = st.button("FactScope AI", icon=":material/auto_awesome:", key="recommendations_ai")
-        if preferences or st.session_state.pop("rec_resume_preferences", False):
-            st.query_params.pop("assistant", None)
-            _preferences(options or {}, label)
-        elif assistant or open_assistant:
-            agent_dialog()
+def manager_account(label):
+    if not _token():
+        with st.popover("Войти", icon=":material/person:", key="rec_sign_in"):
+            _login()
+        return
+
+    with st.popover("Профиль", icon=":material/person:", key="rec_profile", on_change="rerun") as profile:
+        if not profile.open:
+            return
+        try:
+            options = _call("/api/recommendations/filters")
+        except ManagerAccessRequired as exc:
+            st.error(str(exc))
+            st.button("Выйти", on_click=_logout, key="rec_logout")
+            return
+        except DataUnavailable as exc:
+            options = {}
+            st.warning(str(exc))
+        st.caption("Настройки рекомендаций")
+        _preference_fields(options, label)
 
 
 def show_featured(items, *, catalog=False):
@@ -511,6 +507,8 @@ def _company_detail(item, key, label):
     st.markdown("#### Информация о компании")
     company_facts(detail.get("company") or {}, inn)
     st.caption("ИНН сверён с реестром МСП" if item["matched"] else "Идентификация требует проверки")
+    if item["matched"] and inn:
+        company_contacts(inn, key)
     st.markdown("#### Почему рекомендована эта компания")
     st.text(item["summary"]["description"])
     if item.get("eligible"):
@@ -522,6 +520,7 @@ def _company_detail(item, key, label):
     if st.button("Объяснить с ИИ", key=f"{key}_ai", icon=":material/auto_awesome:"):
         agent_dialog({"company_id": inn, "inn": inn, "company_name": item["company_name"],
                       "recommendation_id": event_id, "event_id": event_id, "events": detail["events"],
+                      "region": item.get("region"), "okved": item.get("okved"),
                       "score": item.get("score"), "factors": item.get("factors"),
                       "has_risk": detail["has_risk"], "hold": detail["hold"]})
     st.markdown("#### Бизнес-события и доказательства")
@@ -566,7 +565,7 @@ def _card(item, label, compact=False):
         _actions(item)
 
 
-def show_recommendations(label, pipeline_status, registry_search):
+def show_recommendations(label, pipeline_status):
     try:
         options = _call("/api/recommendations/filters")
     except DataUnavailable as exc:
@@ -575,16 +574,16 @@ def show_recommendations(label, pipeline_status, registry_search):
     else:
         options_error = None
     with st.container(key="studio_page_head"):
-        title, tools = st.columns([2, 1], vertical_alignment="center")
-        with title:
-            st.title("Рекомендации для вас")
-            st.caption("Компании с наиболее релевантными событиями и банковскими возможностями.")
-        with tools:
-            workspace_actions(label, options, open_assistant=st.query_params.get("assistant") == "1")
+        st.title("Рекомендации для вас")
+        st.caption("Компании с наиболее релевантными событиями и банковскими возможностями.")
+    if st.query_params.get("assistant") == "1":
+        agent_dialog()
     if options_error:
         st.warning(options_error)
-    st.caption("Подборка учитывает настройки и действия менеджера." if _token()
-               else "Общая подборка. Войдите, чтобы сохранить действия и настроить рекомендации.")
+    if _token():
+        st.caption("Подборка учитывает настройки и действия менеджера.")
+        if not any(st.session_state.get("rec_preferences", {}).get(key) for key in PREFERENCES):
+            st.caption("Явные предпочтения по отраслям, продуктам и регионам пока не заданы.")
     try:
         featured = _call("/api/triggers/featured")
     except ManagerAccessRequired as exc:
@@ -620,8 +619,6 @@ def show_recommendations(label, pipeline_status, registry_search):
                 st.session_state.pop("studio_status", None)
                 st.query_params["page"] = "feed"
                 st.rerun()
-            with st.popover("Реестр МСП"):
-                registry_search()
         params, sort, compact = _toolbar(options, label, selected)
         params.update(view=view, sort=sort, limit=20)
         if selected:

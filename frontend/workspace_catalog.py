@@ -6,14 +6,10 @@ from frontend.data_provider import DataUnavailable, recommendation_api
 from frontend.recommendation_feed import show_featured
 
 
-def show_catalog(open_rule, actions):
+def show_catalog(open_rule):
     with st.container(key="studio_page_head"):
-        title, tools = st.columns([2, 1], vertical_alignment="center")
-        with title:
-            st.title("Каталог триггеров")
-            st.caption("Правила, по которым FactScope связывает события с банковскими продуктами и рисками.")
-        with tools:
-            actions()
+        st.title("Каталог триггеров")
+        st.caption("Правила, по которым FactScope связывает события с банковскими продуктами и рисками.")
     try:
         catalog = recommendation_api("/api/trigger-catalog")
     except DataUnavailable as exc:

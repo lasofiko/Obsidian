@@ -216,19 +216,23 @@ ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT.replace("04.12.2026", tod
                                       "Worker не записал ошибку недоступного источника")
             assert "/app/tender-input/unavailable.json" in failure_status
             dc("exec", "-T", "frontend", "python", "-c", """
+from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
 page = AppTest.from_file("frontend/app.py", default_timeout=20)
 page.query_params["page"] = "feed"
+page.session_state["studio_view_mode"] = "Компактный список"
 page.run()
 assert not page.exception, page.exception
 assert any("7700000009" in entry.value for entry in page.caption)
 recommended = AppTest.from_file("frontend/app.py", default_timeout=20).run()
 assert not recommended.exception and not recommended.error
-assert any("7700000009" in entry.value for entry in recommended.caption)
+markup = BeautifulSoup("".join(entry.value for entry in recommended.html), "html.parser")
+assert any("ИНН 7700000009" in entry.get_text() for entry in markup.select(".v5-card-meta"))
 recommended.session_state["rec_company_7700000009"] = True
 recommended.run()
 assert not recommended.exception and any(entry.value == "7700000009" for entry in recommended.code)
+assert any("Найти контакты" == button.label for button in recommended.button)
 """, second=True)
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)

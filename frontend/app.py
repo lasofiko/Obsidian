@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options, load_demo_observations
 from frontend.filters import select_clients
 from frontend.company_card import company_facts, expandable_card
+from frontend.company_contacts import company_contacts
 from frontend.config import EVIDENCE_LABELS, INDUSTRIES, PAYMENT_EVENT_LABELS
 
 EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере",
@@ -103,6 +104,7 @@ def registry_search():
                 if panel.open:
                     with panel:
                         company_facts(company)
+                        company_contacts(company["inn"], "registry")
                 else:
                     st.caption(f'ИНН {company["inn"]} · Регион: {company.get("region") or "не указан"}')
 

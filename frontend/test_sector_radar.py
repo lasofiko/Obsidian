@@ -104,8 +104,15 @@ def test_radar_live_updates_on_publication_and_revocation_without_duplicates(mon
     assert not page.exception
     assert api.after[-2:] == [0, 4]
     assert page.session_state["studio_notice_cursor"] == 4
-    assert [x.value for x in page.text].count("Начался приём заявок · Московский отбор") == 1
     assert any("ИНН 7700000009" in x.value for x in page.caption)
+    page.session_state["studio_notification_bell"] = True
+    page.run()
+    assert [button.label for button in page.button].count("Начался приём заявок · Московский отбор") == 1
+    page.button(key="notification_unread_4").click().run()
+    assert any("Срок подачи заявок изменился" in text.value for text in page.text)
+    page.button(key="notification_open_program").click().run()
+    assert not page.session_state["studio_notification_bell"]
+    assert page.query_params["program"] == PROGRAM_ID
 
     closed = _notice(7, "sector_closed")
     api.notices = [opened, closed, closed]
@@ -117,12 +124,14 @@ def test_radar_live_updates_on_publication_and_revocation_without_duplicates(mon
     assert page.session_state["studio_notice_cursor"] == 7
     assert len(api.pagination) == company_requests
     assert not any("7700000009" in x.value for x in page.caption)
-    assert [x.value for x in page.text].count("Подборка по программе снята · Московский отбор") == 1
+    page.session_state["studio_notification_bell"] = True
+    page.run()
+    assert [button.label for button in page.button].count("Подборка по программе снята · Московский отбор") == 1
 
     polls = len(api.after)
     page.run()
     assert len(api.after) == polls + 1 and api.after[-1] == 7
-    assert [x.value for x in page.text].count("Подборка по программе снята · Московский отбор") == 1
+    assert [button.label for button in page.button].count("Подборка по программе снята · Московский отбор") == 1
 
 
 def test_scheduled_program_and_unavailable_api_have_separate_messages(monkeypatch):
@@ -135,6 +144,8 @@ def test_scheduled_program_and_unavailable_api_have_separate_messages(monkeypatc
     api.notices = requests.ConnectionError()
     page.button(key="studio_refresh").click().run()
     assert not page.exception and page.error
+    page.session_state["studio_notification_bell"] = True
+    page.run()
     assert any("Автообновление недоступно" in x.value for x in page.caption)
     assert not page.header
 

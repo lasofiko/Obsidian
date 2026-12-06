@@ -623,6 +623,7 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
     page.query_params["page"] = "feed"
+    page.session_state["studio_view_mode"] = "Компактный список"
     page.run()
     assert not page.exception
     assert any("6163219921" in entry.value for entry in page.caption)

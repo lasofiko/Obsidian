@@ -1,0 +1,69 @@
+.assistant-data-table {
+    max-width: 100%;
+    overflow-x: auto;
+    color: var(--ink);
+    scrollbar-color: var(--line) transparent;
+}
+
+.assistant-data-table:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+    border-radius: 8px;
+}
+
+.assistant-data-table table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--paper);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.assistant-data-table caption {
+    padding-block: 4px 8px;
+    color: var(--muted);
+    text-align: start;
+}
+
+.assistant-data-table :is(th, td) {
+    padding: 8px 10px;
+    border: 0;
+    border-block-end: 1px solid var(--line);
+    color: var(--ink);
+    text-align: start;
+    vertical-align: top;
+}
+
+.assistant-data-table th {
+    background: var(--blue-pale);
+    font-weight: 600;
+}
+
+.assistant-data-table th:first-child { border-start-start-radius: 7px; }
+.assistant-data-table th:last-child { border-start-end-radius: 7px; }
+.assistant-data-table tr:last-child td { border-block-end: 0; }
+.assistant-data-table .assistant-data-empty { color: var(--muted); }
+
+.assistant-data-table :is(.assistant-data-number, a) {
+    white-space: nowrap;
+}
+
+.assistant-data-table .assistant-data-number {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+.assistant-data-table a {
+    color: var(--action);
+    text-decoration: underline;
+    text-decoration-color: var(--psb-orange);
+    text-underline-offset: 3px;
+}
+
+.assistant-data-table a:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}

@@ -142,3 +142,69 @@ def test_overview_working_without_model_or_database_for_navigation(monkeypatch):
     assert post("overview", "Какие компании наиболее перспективны сегодня?").status_code == 503
     assert post("overview", " ").status_code == 422
     assert post("event", "Почему?", reference="not-an-id").status_code == 422
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Кого взять в работу и почему?", "Кредит на исполнение контракта"),
+    ("Какие компании взять в работу?", "Зафиксирован итог закупки."),
+    ("Какие события у компаний?", "Зафиксирован итог закупки."),
+    ("Какие источники подтверждают рекомендации?", "Подтверждения по верхним позициям"),
+    ("Почему у компаний такой приоритет?", "Актуальность · 91 из 100"),
+])
+def test_overview_uses_only_ranked_companies_and_their_sources(monkeypatch, question, expected):
+    profile = {"id": REFERENCE, "company_name": EVENT["company_name"], "company_id": EVENT["inn"],
+               "score": 88, "factors": {"recency": {"value": 91}}}
+    monkeypatch.setattr(assistant.recommendations, "list_recommendations", lambda *args: {
+        "items": [profile], "updating": False,
+    })
+    detail = project()
+    detail["events"].append({
+        **detail["events"][0], "event_id": "2" * 64, "summary": {"description": "Событие другого лота."},
+        "evidence": [{"url": "https://example.test/tender/2", "fragments": [{"quote": "Другой лот."}]}],
+    })
+
+    def load(event_id, *, limit):
+        assert event_id == REFERENCE and limit == 1
+        return detail
+
+    monkeypatch.setattr(assistant.recommendations, "recommendation_detail", load)
+    body = post("overview", question).json()
+    assert body["mode"] == "card" and expected in body["answer"] and EVENT["inn"] in body["answer"]
+    assert "Событие другого лота." not in body["answer"]
+    assert body["citations"] == [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]
+
+
+def test_overview_generic_and_risk_questions_do_not_use_the_ranked_list(monkeypatch):
+    monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "0")
+
+    def unexpected(*args):
+        pytest.fail("A ranking cannot answer unrelated or risk-specific questions")
+
+    monkeypatch.setattr(assistant.recommendations, "list_recommendations", unexpected)
+    generic = post("overview", "Почему кошки мурлычут?").json()
+    assert generic["mode"] == "insufficient" and generic["citations"] == []
+    risk = post("overview", "Какие риски необходимо учитывать?").json()
+    assert risk["mode"] == "navigation" and "Риск-события" in risk["answer"] and risk["citations"] == []
+
+
+def test_related_summary_cites_only_mentioned_events_within_limit(monkeypatch):
+    detail = project()
+    first = detail["events"][0]
+    first["evidence"][0]["fragments"] += [{"quote": f"Фрагмент {i}"} for i in range(5)]
+    related = {
+        **first, "event_id": "2" * 64, "summary": {"description": "Началось исполнение контракта."},
+        "evidence": [{"url": "https://example.test/tender/2", "fragments": [{"quote": "Исполнение начато."}]}],
+    }
+    hidden = {
+        **related, "event_id": "3" * 64, "needs_review": True,
+        "summary": {"description": "Событие требует проверки."},
+        "evidence": [{"url": "https://example.test/tender/3", "fragments": [{"quote": "Нужна проверка."}]}],
+    }
+    detail["events"].extend([related, hidden])
+    monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "0")
+    monkeypatch.setattr(assistant.recommendations, "recommendation_detail", lambda *args, **kwargs: detail)
+    body = post("recommendation", "Что произошло?", reference=REFERENCE).json()
+    assert "Началось исполнение контракта." in body["answer"] and "Событие требует проверки." not in body["answer"]
+    assert len(body["citations"]) == 5
+    assert [citation["quote"] for citation in body["citations"][:2]] == [QUOTE, "Исполнение начато."]
+    assert all(citation["quote"] != "Нужна проверка." for citation in body["citations"])

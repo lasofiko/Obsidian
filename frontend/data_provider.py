@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAd
 from backend.models.contracts import Candidate
 from backend.models.event import Event, Source, SelectionEvent
 from shared.card_assistant import Explanation
+from shared.company_contacts import CompanyContacts
 from shared.contracts import Company, Inn, Text
 
 from frontend.mock_data import COMPANIES, EVENTS, TRIGGERS
@@ -219,6 +220,26 @@ def load_company(inn):
         raise DataUnavailable("Не удалось загрузить сведения из реестра. Повторите запрос.") from exc
 
 
+def load_company_contacts(inn: str, website: str | None = None) -> CompanyContacts:
+    base = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+    try:
+        response = requests.get(f"{base}/api/companies/{quote(inn, safe='')}/contacts",
+                                params={"website": website} if website else None, timeout=22)
+        if response.status_code == 404:
+            raise DataUnavailable("Компания с этим ИНН не найдена в реестре МСП.")
+        if response.status_code == 422:
+            raise DataUnavailable("Проверьте адрес сайта. Укажите публичную HTTPS-страницу без параметров после знака «?».")
+        if response.status_code == 503:
+            raise DataUnavailable("Источник контактов недоступен. Повторите поиск позже.")
+        response.raise_for_status()
+        result = CompanyContacts.model_validate(response.json())
+        if result.inn != inn:
+            raise DataUnavailable("ИНН в ответе не совпадает с ИНН компании. Повторите поиск.")
+        return result
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось загрузить контакты компании. Повторите поиск.") from exc
+
+
 def load_companies(search):
     try:
         response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/companies",
@@ -242,6 +263,18 @@ def load_filter_options():
         return options
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось загрузить параметры выборки.") from exc
+
+
+def load_event(event_id):
+    base = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+    try:
+        response = requests.get(f"{base}/api/events/{quote(event_id, safe='')}", timeout=8)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return Event.model_validate(response.json()).model_dump(mode="json")
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Не удалось открыть карточку из уведомления.") from exc
 
 
 def load_events(mode, filters=None):
