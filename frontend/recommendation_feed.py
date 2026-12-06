@@ -7,7 +7,8 @@ import streamlit as st
 from frontend.company_card import (company_facts, expandable_card, format_date, industry_label,
                                    show_evidence, source_link)
 from frontend.data_provider import DataUnavailable, ManagerAccessRequired, RecommendationPageChanged, recommendation_api
-from frontend.factscope_ai import agent_dialog, agent_panel
+from frontend.factscope_ai import agent_dialog
+from frontend.workspace_cards import view_mode, workspace_summary
 
 VIEWS = {"recommended": "Для вас", "urgent": "Срочные возможности", "new": "Новые события",
          "complex": "Комплексные возможности", "favorite": "Избранное", "working": "В работе",
@@ -61,12 +62,18 @@ def _logout():
             del st.session_state[key]
 
 
-def _pick_featured(trigger_id):
+def _pick_featured(trigger_id, view="recommended"):
     st.session_state["rec_trigger"] = trigger_id
+    st.session_state["rec_trigger_view"] = view
     st.session_state["rec_view"] = "recommended"
     st.session_state["rec_filters"] = {}
     st.session_state["rec_filter_generation"] = st.session_state.get("rec_filter_generation", 0) + 1
     _reset_pages()
+
+
+def open_catalog_rule(trigger_id, kind):
+    _pick_featured(trigger_id, "risk" if kind == "risk" else "recommended")
+    st.query_params["page"] = "recommendations"
 
 
 def _set_action(event_id, action, *, active=True, reason=None, quiet=False):
@@ -102,42 +109,68 @@ def _manager(options, label):
                     st.session_state["rec_preferences"] = manager["preferences"]
                     st.rerun()
         return
-    with st.popover("Настройки рекомендаций", icon=":material/tune:"):
-        st.text(st.session_state.get("rec_manager", "Менеджер"))
-        preferred = st.session_state.get("rec_preferences", {})
-        generation = st.session_state.get("rec_preferences_generation", 0)
-        with st.form(f"rec_preferences_form_{generation}"):
-            values = {}
-            for key, title in PREFERENCES.items():
-                supplied = options.get(key) or []
-                chosen = preferred.get(key, [])
-                choices = sorted(set(supplied) | set(chosen))
-                formatter = {"products": lambda value: options.get("products", {}).get(value, value),
-                             "event_types": label, "industries": industry_label}.get(key, str)
-                values[key] = st.multiselect(title, choices, default=chosen, format_func=formatter)
-            values["min_score"] = st.slider("Минимальный приоритет", 0, 100, preferred.get("min_score", 0))
-            values["show_risk"] = st.toggle("Показывать возможности с некритическими рисками",
-                                           value=preferred.get("show_risk", True))
-            save, clear = st.columns(2)
-            submit = save.form_submit_button("Сохранить")
-            reset = clear.form_submit_button("Сбросить")
-        if submit or reset:
-            try:
-                st.session_state["rec_preferences"] = _call("/api/recommendation-manager/preferences",
-                                                            method="PUT", payload={} if reset else values)
-            except DataUnavailable as exc:
-                st.error(str(exc))
-            else:
-                st.session_state["rec_preferences_generation"] = generation + 1
-                _reset_pages()
-                st.rerun()
-        st.button("Выйти", on_click=_logout, key="rec_logout")
+    if st.button("Мои предпочтения", key="rec_open_preferences", icon=":material/tune:"):
+        _preferences(options, label)
 
 
-def _featured(items):
+@st.dialog("Мои предпочтения", width="large")
+def _preferences(options, label):
+    st.html('<span class="st-key-rec_preferences_drawer"></span>')
+    if options is None:
+        try:
+            options = _call("/api/recommendations/filters")
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            return
+    st.text(st.session_state.get("rec_manager", "Менеджер"))
+    preferred = st.session_state.get("rec_preferences", {})
+    generation = st.session_state.get("rec_preferences_generation", 0)
+    with st.form(f"rec_preferences_form_{generation}"):
+        values = {}
+        for key, title in PREFERENCES.items():
+            supplied = options.get(key) or []
+            chosen = preferred.get(key, [])
+            choices = sorted(set(supplied) | set(chosen))
+            formatter = {"products": lambda value: options.get("products", {}).get(value, value),
+                         "event_types": label, "industries": industry_label}.get(key, str)
+            values[key] = st.multiselect(title, choices, default=chosen, format_func=formatter)
+        values["min_score"] = st.slider("Минимальный приоритет", 0, 100, preferred.get("min_score", 0))
+        values["show_risk"] = st.toggle("Показывать возможности с некритическими рисками",
+                                       value=preferred.get("show_risk", True))
+        save, clear = st.columns(2)
+        submit = save.form_submit_button("Сохранить")
+        reset = clear.form_submit_button("Сбросить")
+    if submit or reset:
+        try:
+            st.session_state["rec_preferences"] = _call("/api/recommendation-manager/preferences",
+                                                        method="PUT", payload={} if reset else values)
+        except DataUnavailable as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["rec_preferences_generation"] = generation + 1
+            _reset_pages()
+            st.rerun()
+    if st.button("Выйти", key="rec_logout"):
+        _logout()
+        st.rerun()
+
+
+def workspace_actions(label, options=None):
+    with st.container(horizontal=True, gap="small", key="v5_manager_actions"):
+        _manager(options, label)
+        if st.button("FactScope AI", key="recommendations_ai", icon=":material/auto_awesome:"):
+            agent_dialog()
+
+
+def show_featured(items, *, catalog=False):
     if not items:
         return
-    st.header("Актуальные триггеры")
+    if catalog:
+        st.header("Приоритетные направления ПСБ")
+    else:
+        title, action = st.columns([3, 1], vertical_alignment="center")
+        title.header("Актуальные триггеры")
+        action.button("Каталог триггеров", key="rec_catalog", on_click=_open_page, args=("triggers",))
     with st.container(key="rec_featured_grid"):
         for item in sorted(items, key=lambda row: row["rank"]):
             with st.container(border=True, key=f"rec_featured_card_{item['trigger_id']}"):
@@ -151,8 +184,10 @@ def _featured(items):
                 if item.get("ends_on"):
                     st.caption(f"Актуально до {format_date(item['ends_on'])}")
                 if item["companies"]:
+                    callback = open_catalog_rule if catalog else _pick_featured
+                    args = (item["trigger_id"], "product") if catalog else (item["trigger_id"],)
                     st.button("Показать компании", key=f"rec_pick_{item['trigger_id']}", type="primary",
-                              on_click=_pick_featured, args=(item["trigger_id"],))
+                              on_click=callback, args=args)
                 if item.get("source_url"):
                     source_link("Источник программы", item["source_url"])
 
@@ -160,13 +195,25 @@ def _featured(items):
 def _filter_form(options, label, featured):
     active = st.session_state.get("rec_filters", {})
     generation = st.session_state.get("rec_filter_generation", 0)
-    with st.expander("Фильтры", expanded=bool(active)):
+    with st.container(horizontal=True, gap="small", key="workspace_toolbar"):
+        quick = {"search": st.text_input("Название компании или ИНН", value=active.get("search", ""),
+                                         max_chars=200, key=f"rec_search_{generation}", width="stretch").strip()}
+        for field, opt, title in (("region", "regions", "Регион"), ("industry", "industries", "Отрасль")):
+            choices = [None, *sorted(set(options.get(opt) or []) | ({active[field]} if active.get(field) else set()))]
+            if len(choices) > 1:
+                format_value = industry_label if field == "industry" else str
+                quick[field] = st.selectbox(title, choices, index=choices.index(active.get(field)),
+                                            key=f"rec_quick_{field}_{generation}",
+                                            format_func=lambda value, fmt=format_value: fmt(value) if value else "Все")
+    active = {**active, **quick}
+    active = {field: value for field, value in active.items() if value is not None and value != ""}
+    st.session_state["rec_filters"] = active
+    with st.expander("Все фильтры"):
         with st.form(f"rec_filter_form_{generation}"):
             columns = st.columns(2)
             with columns[0]:
-                values = {"search": st.text_input("Название или ИНН", value=active.get("search", ""), max_chars=200)}
-                for key, opt, title in (("region", "regions", "Регион"), ("industry", "industries", "Отрасль"),
-                                        ("category", "categories", "Категория МСП"), ("event_type", "event_types", "Тип события"),
+                values = dict(quick)
+                for key, opt, title in (("category", "categories", "Категория МСП"), ("event_type", "event_types", "Тип события"),
                                         ("trigger_id", "triggers", "Триггер"), ("product", "products", "Продукт"),
                                         ("source", "sources", "Источник")):
                     choices = options.get(opt) or []
@@ -199,14 +246,30 @@ def _filter_form(options, label, featured):
             else:
                 st.session_state["rec_filters"] = {
                     key: val for key, val in values.items()
-                    if val is not None and val != "" and (key != "min_confidence" or val > 0)
+                    if val is not None and val != "" and (key not in {"min_confidence", "min_score"} or val > 0)
                 }
         if reset:
             st.session_state["rec_filters"] = {}
             st.session_state["rec_filter_generation"] = generation + 1
             _reset_pages()
             st.rerun()
-    return dict(st.session_state.get("rec_filters", {}))
+    active = dict(st.session_state.get("rec_filters", {}))
+    titles = {"search": "Поиск", "region": "Регион", "industry": "Отрасль", "category": "Категория МСП",
+              "event_type": "Тип события", "trigger_id": "Триггер", "product": "Продукт", "source": "Источник",
+              "date_from": "С даты", "date_to": "По дату", "min_score": "Мин. приоритет",
+              "min_confidence": "Мин. достоверность", "min_amount": "Сумма от", "max_amount": "Сумма до",
+              "has_risk": "Риск-события", "identification": "Идентификация", "work_status": "Статус работы"}
+    display = {"event_type": label, "industry": industry_label, "date_from": format_date, "date_to": format_date,
+               "trigger_id": lambda value: options.get("triggers", {}).get(value, value),
+               "product": lambda value: options.get("products", {}).get(value, value),
+               "has_risk": lambda value: "Есть" if value else "Нет в данных ленты",
+               "identification": lambda value: "Сверено по ИНН" if value == "matched" else "Не подтверждено",
+               "work_status": lambda value: "В работе" if value == "working" else "Доступно"}
+    if active:
+        tags = (f"<li>{titles[key]} · {escape(str(display.get(key, str)(value)))}</li>"
+                for key, value in active.items() if key != "trigger_id" or not featured)
+        st.html('<ul class="workspace-active-filters" aria-label="Применённые условия">' + "".join(tags) + "</ul>")
+    return active
 
 
 def _risk_status(item):
@@ -267,57 +330,62 @@ def _tracked_source(event_id, doc, key):
 
 def _render_event(row, key, label):
     summary = row["summary"]
-    st.subheader(label(summary["event_type"]))
-    st.text(summary["description"])
-    st.caption(_event_status(summary))
-    for field, title in (("event_date", "Дата события"), ("detected_at", "Обнаружено"),
-                         ("deadline", "Срок по документу")):
-        if row.get(field):
-            st.text(f"{title} · {format_date(row[field])}")
-    if row.get("amount") is not None:
-        st.text(f"Сумма контракта · {_format_rubles(row['amount'])}")
-    for field, name in (("contract_status", "Статус контракта"), ("advance_rub", "Аванс, ₽"),
-                        ("security_amount_rub", "Обеспечение, ₽"), ("store_address", "Адрес торговой точки")):
-        if (value := summary.get("attributes", {}).get(field)) is not None:
-            st.text(f"{name} · {value}")
-    show_evidence(row["evidence"], key, link_clicked=partial(_tracked_source, row["event_id"]) if _token() else None)
-    if not row["evidence"]:
-        for index, source in enumerate(summary.get("sources", [])):
-            source_link(source.get("name"), source.get("url"), f"{key}_unverified_{index}")
-    triggers = summary.get("triggers", [])
-    for trigger in triggers:
-        if trigger.get("type") == "risk":
-            st.warning(trigger["reason"])
-    products = _applicable_products(triggers, row.get("active_products", [])) if row["evidence"] and row.get("eligible") else []
-    if products:
-        st.markdown("#### Что обсудить с компанией")
-        for product in products:
-            st.text(product["product"])
-            if product.get("reason"):
-                st.text(product["reason"])
-            if checks := product.get("checks", []):
-                st.caption("Что проверить перед обращением")
-                for check in checks:
-                    st.text(check)
-            if product.get("limitation"):
-                st.caption(product["limitation"])
-    elif summary.get("has_products") and not row.get("risk"):
-        st.caption("По этому событию сейчас нет активной рекомендации.")
+    source_column, product_column = st.columns([1.25, 1], gap="medium")
+    with source_column:
+        st.subheader(label(summary["event_type"]))
+        st.text(summary["description"])
+        st.caption(_event_status(summary))
+        for field, title in (("event_date", "Дата события"), ("detected_at", "Обнаружено"),
+                             ("deadline", "Срок по документу")):
+            if row.get(field):
+                st.text(f"{title} · {format_date(row[field])}")
+        if row.get("amount") is not None:
+            st.text(f"Сумма контракта · {_format_rubles(row['amount'])}")
+        for field, name in (("contract_status", "Статус контракта"), ("advance_rub", "Аванс, ₽"),
+                            ("security_amount_rub", "Обеспечение, ₽"), ("store_address", "Адрес торговой точки")):
+            if (value := summary.get("attributes", {}).get(field)) is not None:
+                st.text(f"{name} · {value}")
+        show_evidence(row["evidence"], key, link_clicked=partial(_tracked_source, row["event_id"]) if _token() else None)
+        if not row["evidence"]:
+            for index, source in enumerate(summary.get("sources", [])):
+                source_link(source.get("name"), source.get("url"), f"{key}_unverified_{index}")
+    with product_column:
+        triggers = summary.get("triggers", [])
+        for trigger in triggers:
+            if trigger.get("type") == "risk":
+                st.warning(trigger["reason"])
+        products = _applicable_products(triggers, row.get("active_products", [])) if row["evidence"] and row.get("eligible") else []
+        if products:
+            st.markdown("#### Что обсудить с компанией")
+            for product in products:
+                st.text(product["product"])
+                if product.get("reason"):
+                    st.text(product["reason"])
+                if checks := product.get("checks", []):
+                    st.caption("Что проверить перед обращением")
+                    for check in checks:
+                        st.text(check)
+                if product.get("limitation"):
+                    st.caption(product["limitation"])
+        elif summary.get("has_products") and not row.get("risk"):
+            st.caption("По этому событию сейчас нет активной рекомендации.")
 
 
-def _actions(item):
+def _actions(item, expanded):
     if not _token():
         return
     event_id = item["id"]
     key = f"rec_action_{event_id}"
     with st.container(horizontal=True, gap="small"):
-        states = (("favorite", "В избранное", "Убрать из избранного"),
-                  ("working", "Взять в работу", "Завершить работу"))
+        favorite = ("favorite", "В избранное", "Убрать из избранного")
+        states = (favorite, ("working", "Взять в работу", "Завершить работу")) if expanded else (favorite,)
         for action, add, remove in states:
             if st.button(remove if item.get(action) else add, key=f"{key}_{action}"):
                 if _set_action(event_id, action, active=not item.get(action)):
                     _reset_pages()
                     st.rerun()
+        if not expanded:
+            return
         if st.button("Релевантна", key=f"{key}_yes", disabled=item.get("relevant", False)):
             if _set_action(event_id, "relevant"):
                 _reset_pages()
@@ -372,7 +440,7 @@ def _company_detail(item, key, label):
         st.rerun()
 
 
-def _card(item, label):
+def _card(item, label, compact):
     event, inn = item["summary"], item["company_id"]
     key = f"rec_company_{inn}"
     triggers = event.get("triggers", [])
@@ -382,37 +450,35 @@ def _card(item, label):
     ordered = [*matching, *(trigger for trigger in triggers if trigger not in matching)]
     title = next((trigger["situation"] for trigger in ordered if trigger.get("situation")), label(event["event_type"]))
     with st.container(border=True, key=f"{key}_shell"):
-        st.html(f'<h3 class="rec-company-name">{escape(item["company_name"])}</h3>')
         company = [f"ИНН {inn}", industry_label(item.get("okved")), item.get("region"), item.get("category")]
-        st.caption(" · ".join(filter(None, company)))
-        panel = expandable_card(f"Подробнее · {title}", key)
         status = [_event_status(event), "ИНН сверён" if item["matched"] else "Идентификация требует проверки"]
         if item.get("event_date"):
-            status.append("Дата события · " + format_date(item["event_date"]))
-        if item.get("score") is not None:
-            status.append(f"Приоритет {item['score']:g} из 100")
+            status.append(format_date(item["event_date"]))
+        products = _applicable_products(ordered, item.get("active_products", [])) if is_commercial and event.get("has_evidence") else []
+        product = products[0] if products else {}
+        product_label = "Банковский продукт" if len(products) <= 1 else f"Банковские продукты · {len(products)}"
+        workspace_summary(item["company_name"], meta=company, event=title, description=event["description"],
+                          product=product.get("product"), product_label=product_label, reason=product.get("reason"),
+                          status=status, score=item.get("score"), compact=compact)
+        panel = expandable_card("События и доказательства", key)
         if panel.open:
             with panel:
                 _company_detail(item, key, label)
         else:
-            st.text(event["description"])
-            st.caption(" · ".join(status))
-            if item.get("amount") is not None:
+            if item.get("amount") is not None and not compact:
                 st.text(f"Сумма контракта · {_format_rubles(item['amount'])}")
             if item.get("hold") or item.get("has_risk"):
                 st.warning(_risk_status(item))
-            if is_commercial and event.get("has_evidence"):
-                for product in _applicable_products(ordered, item.get("active_products", [])):
-                    name = escape(product["product"])
-                    reason = escape(product.get("reason") or "")
-                    st.html(f'<section class="rec-product"><h4>{name}</h4><p>{reason}</p></section>')
-        _actions(item)
+        _actions(item, panel.open)
+
+
+def _open_page(page):
+    st.query_params["page"] = page
+    st.query_params.pop("selected", None)
+    st.query_params.pop("assistant", None)
 
 
 def show_recommendations(label, pipeline_status, registry_search):
-    st.title("Рекомендации для вас")
-    st.caption("Компании и банковские продукты, подобранные по подтверждённым бизнес-событиям.")
-    agent_panel()
     if st.query_params.get("assistant") == "1":
         agent_dialog()
     try:
@@ -420,10 +486,15 @@ def show_recommendations(label, pipeline_status, registry_search):
     except DataUnavailable as exc:
         options = {}
         st.warning(str(exc))
-    with st.container(horizontal=True, gap="small"):
-        _manager(options, label)
-        with st.popover("Реестр МСП"):
-            registry_search()
+    with st.container(key="studio_page_head"):
+        title, tools = st.columns([2, 1], vertical_alignment="center")
+        with title:
+            st.title("Рекомендации для вас")
+            st.caption("Компании и банковские продукты, подобранные по подтверждённым бизнес-событиям.")
+        with tools:
+            workspace_actions(label, options)
+            with st.popover("Реестр МСП"):
+                registry_search()
     st.caption("Подборка учитывает настройки и действия менеджера." if _token()
                else "Общая подборка. Войдите, чтобы сохранить действия и настроить рекомендации.")
     if _token() and not any(st.session_state.get("rec_preferences", {}).get(key) for key in PREFERENCES):
@@ -440,7 +511,9 @@ def show_recommendations(label, pipeline_status, registry_search):
     selected = st.session_state.get("rec_trigger")
     selected_item = next((item for item in featured if item["trigger_id"] == selected), None)
     if not selected:
-        _featured(featured)
+        show_featured(featured)
+        if not featured:
+            st.button("Каталог триггеров", key="rec_catalog", on_click=_open_page, args=("triggers",))
     with st.container(key="rec_feed"):
         if selected:
             st.button("Вернуться к рекомендациям", key="rec_clear_featured", on_click=_pick_featured, args=(None,))
@@ -448,8 +521,10 @@ def show_recommendations(label, pipeline_status, registry_search):
             if selected_item:
                 st.text(selected_item["reason"])
         else:
-            st.header("Компании")
-        view = "recommended"
+            title, action = st.columns([3, 1], vertical_alignment="center")
+            title.header("Компании")
+            action.button("Все компании", key="rec_companies", on_click=_open_page, args=("companies",))
+        view = st.session_state.get("rec_trigger_view", "recommended")
         if not selected:
             view = st.pills("Раздел рекомендаций", list(VIEWS), default="recommended", required=True, wrap=True,
                             format_func=VIEWS.__getitem__, key="rec_view")
@@ -465,7 +540,9 @@ def show_recommendations(label, pipeline_status, registry_search):
                 st.session_state.pop("studio_status", None)
                 st.query_params["page"] = "feed"
                 st.rerun()
-        sort = st.selectbox("Сортировка", list(SORT), format_func=SORT.__getitem__, key="rec_sort")
+        with st.container(horizontal=True, gap="small", key="workspace_toolbar_display"):
+            sort = st.selectbox("Сортировка", list(SORT), format_func=SORT.__getitem__, key="rec_sort")
+            compact = view_mode("rec_view_mode") == "Компактный список"
         params = _filter_form(options, label, selected)
         params.update(view=view, sort=sort, limit=20)
         if selected:
@@ -516,7 +593,7 @@ def show_recommendations(label, pipeline_status, registry_search):
             for item in page["items"]:
                 bonus = next((trigger["reason"] for trigger in featured
                               if trigger["trigger_id"] == item.get("featured_rule")), None)
-                _card({**item, "selected_trigger": selected, "featured_reason": bonus}, label)
+                _card({**item, "selected_trigger": selected, "featured_reason": bonus}, label, compact)
         left, right = st.columns(2)
         if left.button("Предыдущие", key="rec_prev", disabled=len(cursors) == 1):
             cursors.pop()

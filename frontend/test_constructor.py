@@ -137,11 +137,11 @@ def test_api_success(monkeypatch):
         page.query_params["page"] = "feed"
         page.run()
         page.button(key="studio_apply").click().run()
-        assert not page.exception and any(card.label == "Учебная компания" for card in page.expander)
+        assert not page.exception and any(card.label == "Событие и доказательства" for card in page.expander)
         assert get.call_args.args[0].endswith("/api/selection")
         assert get.call_args.kwargs["params"] == {}
         assert not page.warning
-        assert any("ИНН 9900000001" in c.value for c in page.caption)
+        assert any("ИНН 9900000001" in card.value for card in page.html)
         page.segmented_control(key="studio_nav").set_value("analytics").run()
         assert not page.exception
         assert page.query_params["page"] == "analytics"
@@ -233,7 +233,7 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     page.button(key="studio_apply").click().run()
     applied_filters = {"search": "Учебная", "event_type": event_type}
     assert page.session_state["studio_applied_filters"] == applied_filters
-    assert any("9900000001" in c.value for c in page.caption)
+    assert any("9900000001" in card.value for card in page.html)
     current.clear()
     page.run()
     assert not page.exception

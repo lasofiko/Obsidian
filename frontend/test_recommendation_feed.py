@@ -129,7 +129,7 @@ def test_risk_hold_does_not_show_an_active_product(monkeypatch):
     api.item = {**ITEM, "eligible": False, "hold": True, "has_risk": True}
     page = setup(monkeypatch, api)
     assert not page.exception and any("предложение приостановлено" in warning.value for warning in page.warning)
-    assert not any('class="rec-product"' in entry.value for entry in page.html)
+    assert not any('class="v5-product"' in entry.value for entry in page.html)
     page.session_state[KEY] = True
     page.run()
     assert not page.exception
@@ -148,6 +148,7 @@ def test_logged_in_actions_are_sent_to_the_api(monkeypatch):
     assert not page.exception and page.button(key=f"rec_action_{EVENT_ID}_favorite").label == "Убрать из избранного"
     assert any(payload and payload.get("action") == "favorite" and token == "test-supplied-token"
                for _, _, _, payload, token in api.calls)
+    page.button(key="rec_open_preferences").click().run()
     next(b for b in page.button if b.label == "Сбросить" and "preferences" in b.key).click().run()
     assert any(path.endswith("/preferences") and method == "PUT" and payload == {}
                for path, method, _, payload, _ in api.calls)

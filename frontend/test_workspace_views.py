@@ -1,7 +1,7 @@
 from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
-from frontend import studio
+from frontend import recommendation_feed, studio, workspace_catalog
 
 
 def rendered(page):
@@ -74,3 +74,64 @@ studio(False, lambda: st.text("Поиск в реестре"))
     assert page.pills(key="studio_status").value == "archive" and page.info
     page.button(key="studio_clear_filters").click().run()
     assert page.pills(key="studio_status").value == "all"
+
+
+def _workspace_app():
+    return AppTest.from_string("""
+from frontend.studio import studio
+studio(False, lambda: None)
+""")
+
+
+def test_v5_catalog_uses_api_and_opens_rule_filter(monkeypatch):
+    seen = []
+
+    def api(path, **kwargs):
+        if path == "/api/trigger-catalog":
+            return {"rules": [
+                {"id": "test-rule", "name": "Проверочный триггер", "type": "product", "product": "Кредит"},
+                {"id": "risk", "name": "Риск-сигнал", "type": "risk"},
+            ]}
+        if path == "/api/recommendations/filters":
+            return {"triggers": {"test-rule": "Проверочный триггер"}}
+        if path == "/api/triggers/featured":
+            return []
+        if path == "/api/recommendations":
+            seen.append(kwargs["params"])
+            return {"total": 0, "items": [], "next_cursor": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(studio, "notification_panel", lambda: None)
+    monkeypatch.setattr(studio, "pipeline_summary", lambda: None)
+    monkeypatch.setattr(workspace_catalog, "recommendation_api", api)
+    monkeypatch.setattr(recommendation_feed, "recommendation_api", api)
+    page = _workspace_app()
+    page.query_params["page"] = "triggers"
+    page.run()
+    page.text_input(key="catalog_search").set_value("кредит").run()
+    assert not page.exception and [heading.value for heading in page.subheader] == ["Проверочный триггер"]
+    page.button(key="catalog_pick_test-rule").click().run()
+    assert not page.exception and page.query_params["page"] == "recommendations"
+    assert seen[-1]["trigger_id"] == "test-rule"
+
+
+def test_v5_admin_decisions_are_session_local(monkeypatch):
+    monkeypatch.setattr(studio, "notification_panel", lambda: None)
+    page = _workspace_app()
+    page.query_params["page"] = "admin-queue"
+    page.run()
+    assert not page.exception and page.title[0].value == "Очередь проверки"
+    next(b for b in page.button if b.label == "Подтвердить").click().run()
+    assert page.error and "v5_admin_journal" not in page.session_state
+    page.checkbox[0].check()
+    next(b for b in page.button if b.label == "Подтвердить").click().run()
+    assert any("Событие появилось" in item.value for item in page.success)
+    page.segmented_control(key="studio_admin_nav").set_value("admin-recheck").run()
+    assert any("Версия 2" in title.value for title in page.subheader)
+    page.checkbox[0].check()
+    page.text_area[0].set_value("Отмена лота подтверждена.")
+    next(b for b in page.button if b.label == "Подтвердить отмену").click().run()
+    assert any("Рекомендация снята" in item.value for item in page.success)
+    page.segmented_control(key="studio_admin_nav").set_value("admin-log").run()
+    assert not page.exception and page.title[0].value == "Журнал решений"
+    assert {heading.value for heading in page.subheader} == {"Демо Кафе", "Демо Монтаж"}
