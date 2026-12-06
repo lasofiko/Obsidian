@@ -132,7 +132,8 @@ def make_data_reply(question, context, *, token=None, previous=None):
 
     records, scope, overview = _records(context, token)
     if not records:
-        return {"text": "В текущей подборке нет записей для сравнения." if overview else
+        return {"text": "Сейчас нет активных коммерческих рекомендаций. В разделе «Лента» можно посмотреть "
+                        "все собранные события, включая риски и события на проверке." if overview else
                         "В открытой карточке пока нет событий для сравнения."}
     if kind == "chart":
         group = group or "Тип события"
