@@ -266,3 +266,33 @@ def load_events(mode, filters=None):
         raise DataUnavailable("Истекло время ожидания событий. Повторите запрос.") from exc
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить события. Проверьте доступность API и повторите поиск.") from exc
+
+
+class ManagerAccessRequired(DataUnavailable):
+    pass
+
+
+class RecommendationPageChanged(DataUnavailable):
+    pass
+
+
+def recommendation_api(path, *, method="GET", params=None, payload=None, token=None):
+    """Call FactScope, keeping manager credentials out of URLs and caches."""
+    url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        response = requests.request(method, url + path, params=params, json=payload, headers=headers,
+                                    timeout=10, allow_redirects=False)
+        if response.status_code == 401:
+            raise ManagerAccessRequired("Ключ менеджера недействителен или доступ отозван.")
+        if response.status_code == 404:
+            raise DataUnavailable("Запись больше недоступна. Обновите подборку.")
+        if response.status_code == 409:
+            raise RecommendationPageChanged("Подборка обновилась. Показана первая страница.")
+        if response.status_code == 422:
+            raise DataUnavailable("Проверьте параметры запроса и обновите подборку.")
+        if not response.ok or response.is_redirect:
+            raise DataUnavailable("Сервис рекомендаций недоступен. Повторите запрос позже.")
+        return None if response.status_code == 204 else response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise DataUnavailable("Сервис рекомендаций недоступен. Повторите запрос позже.") from exc

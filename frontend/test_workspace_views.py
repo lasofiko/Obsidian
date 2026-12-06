@@ -53,6 +53,7 @@ def test_workspace_redirects_selection_links_and_keeps_feed_filters(monkeypatch)
     monkeypatch.setattr(studio, "load_filter_options", lambda: {})
     monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: [matched])
+    monkeypatch.setattr(studio, "notification_panel", lambda: None)
     page = AppTest.from_string("""
 import streamlit as st
 from frontend.studio import studio
@@ -64,7 +65,7 @@ studio(False, lambda: st.text("Поиск в реестре"))
     assert not page.exception
     assert page.query_params["page"] == "feed"
     assert page.query_params["selected"] == "event:one"
-    assert page.segmented_control(key="studio_nav").options == ["Лента", "Отраслевой радар", "Аналитика"]
+    assert page.segmented_control(key="studio_nav").options == ["Рекомендации", "Лента", "Отраслевой радар", "Аналитика"]
     assert page.text[0].value == "Поиск в реестре"
     assert rendered(page).select_one(".event-company").text == "Компания"
     page.pills(key="studio_status").set_value("archive").run()

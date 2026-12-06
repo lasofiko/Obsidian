@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options, load_demo_observations
 from frontend.filters import select_clients
+from frontend.company_card import company_facts, expandable_card
 from frontend.config import EVIDENCE_LABELS, INDUSTRIES
 
 EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере",
@@ -98,10 +99,12 @@ def registry_search():
             st.info("Ничего не найдено.")
         for company in results:
             with st.container(border=True):
-                st.subheader(company["name"])
-                st.caption(f'ИНН {company["inn"]} · Регион: {company.get("region") or "не указан"}')
-                st.write("Категория МСП: " + (company.get("category") or "не указана"))
-                st.write("ОКВЭД: " + (company.get("main_okved") or "не указан"))
+                panel = expandable_card(company["name"], "registry_" + company["inn"])
+                if panel.open:
+                    with panel:
+                        company_facts(company)
+                else:
+                    st.caption(f'ИНН {company["inn"]} · Регион: {company.get("region") or "не указан"}')
 
 
 def observation_cards(rows):

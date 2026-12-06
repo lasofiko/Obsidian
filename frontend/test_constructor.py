@@ -76,20 +76,21 @@ def test_grouping():
     ("light", "dark", ""),
     ("dark", "light", "-night"),
 ])
-def test_default_landing_opens_without_api(monkeypatch, theme, other_theme, image_suffix):
+def test_landing_opens_without_api(monkeypatch, theme, other_theme, image_suffix):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
     with patch.object(requests.Session, "request") as request:
         page = AppTest.from_file("app.py")
+        page.query_params["page"] = "home"
         if theme == "dark":
             page.query_params["theme"] = theme
         page.run()
         assert not page.exception and not page.error
         markup = BeautifulSoup("".join(element.value for element in page.html), "html.parser")
         assert markup.h1.get_text(" ", strip=True) == "Анализ бизнеса"
-        assert markup.select_one(".studio-jump")["href"] == f"?page=feed&theme={theme}"
+        assert markup.select_one(".studio-jump")["href"] == f"?page=recommendations&theme={theme}"
         first_link = markup.select_one(".landing-nav nav a")
         assert first_link.text == "Лента событий"
-        assert first_link["href"] == f"?page=feed&theme={theme}"
+        assert first_link["href"] == f"?page=recommendations&theme={theme}"
         assert markup.select_one(".landing-actions a[href='#case']").text == "О проекте"
         assert markup.select_one(".landing-theme")["href"] == f"?page=home&theme={other_theme}"
         assert markup.select_one('.landing-scene source[media]')["srcset"].endswith(
@@ -122,14 +123,21 @@ def test_api_success(monkeypatch):
             if url.endswith("/api/pipeline/status"):
                 result.json.return_value = None
                 return result
-            result.json.return_value = {"event_types": ["construction_tender_won"]} if url.endswith("/filters") else [] if url.endswith(("/candidates", "/notifications")) else [sample_event()]
+            if url.endswith("/filters"):
+                result.json.return_value = {"event_types": ["construction_tender_won"]}
+            elif url.endswith(("/candidates", "/notifications")):
+                result.json.return_value = []
+            else:
+                result.json.return_value = [
+                    {**sample_event(), "evidence": [{"quote": "Фрагмент протокола", "source_url": "https://example.test/"}]}
+                ]
             return result
         get.side_effect = response
         page = AppTest.from_file("app.py")
         page.query_params["page"] = "feed"
         page.run()
         page.button(key="studio_apply").click().run()
-        assert not page.exception and len(page.expander) == 1
+        assert not page.exception and any(card.label == "Учебная компания" for card in page.expander)
         assert get.call_args.args[0].endswith("/api/selection")
         assert get.call_args.kwargs["params"] == {}
         assert not page.warning

@@ -52,6 +52,7 @@ if [[ "$data_present" != t || ! -f "$marker" || "$(<"$marker")" != "$digest" ]];
     "${compose[@]}" run --rm --no-deps -T worker python -m backend.demo_dataset /app/tender-input/factscope-demo.zip
     printf '%s\n' "$digest" > "$marker"
 fi
+"${compose[@]}" run --rm --no-deps -T worker python -m backend.recommendation_projection
 
 "${compose[@]}" exec -T frontend python - <<'PY'
 import json

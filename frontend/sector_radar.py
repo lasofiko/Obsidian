@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from frontend.company_card import expandable_card
 from frontend.data_provider import DataUnavailable, load_sector_companies, load_sector_programs
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -76,20 +77,23 @@ def _show_companies(program):
         st.info("Компания с этим ИНН отсутствует в текущей подборке." if inn
                 else "На этой странице компаний пока нет. Обновите программу.")
         return
-    for company in companies:
+    for index, company in enumerate(companies):
         with st.container(border=True):
-            st.subheader(company.company_name)
+            card = expandable_card(company.company_name, f"sector_{program.program_id}_{page}_{index}_{company.inn}",
+                                   expanded=True)
             st.caption(f"ИНН {company.inn} · {company.region} · Основной ОКВЭД {company.main_okved}")
-            st.caption(f"Снимок реестра от {company.registry_as_of:%d.%m.%Y}")
-            st.text(company.reason)
-            if company.risk_review:
-                st.warning("Риск-сигналы: " + "; ".join(company.risk_review))
-            if company.credit_blocked:
-                st.caption("Автоматическое кредитное предложение приостановлено до проверки.")
-            if company.checks:
-                with st.expander("Что ещё проверить"):
-                    for check in company.checks:
-                        st.text(check)
+            if card.open:
+                with card:
+                    st.caption(f"Снимок реестра от {company.registry_as_of:%d.%m.%Y}")
+                    st.text(company.reason)
+                    if company.risk_review:
+                        st.warning("Риск-сигналы: " + "; ".join(company.risk_review))
+                    if company.credit_blocked:
+                        st.caption("Автоматическое кредитное предложение приостановлено до проверки.")
+                    if company.checks:
+                        with st.expander("Что ещё проверить"):
+                            for check in company.checks:
+                                st.text(check)
 
 
 def _show_program(program):

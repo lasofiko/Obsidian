@@ -855,3 +855,20 @@ html:has(.studio-theme-dark) {
     .workspace-metrics > div:nth-child(odd) { border-inline-start: 0; padding-inline-start: 0; }
     .studio-bar-row { grid-template-columns: minmax(90px, 1.1fr) minmax(28px, 1fr) minmax(1.7em, max-content); gap: 8px; }
 }
+
+.st-key-rec_feed { scroll-margin-top: 1rem; }
+[class*="st-key-rec_company_"] [data-testid="stExpander"] summary {
+    color: var(--ink);
+    font-weight: 680;
+    overflow-wrap: anywhere;
+}
+[class*="st-key-rec_company_"] [data-testid="stExpander"] summary:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--psb-orange));
+    outline-offset: 3px;
+}
+[class*="st-key-rec_company_"] blockquote {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-inline: 0;
+}
+.st-key-factscope_ai_panel [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }

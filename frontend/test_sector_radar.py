@@ -147,8 +147,8 @@ def test_companies_page_uses_offset(monkeypatch):
     page.number_input(key=f"sector_companies_page_{PROGRAM_ID}").set_value(2).run()
     assert not page.exception
     assert api.pagination[-1] == {"limit": 8, "offset": 8}
-    assert "Компания 8" in [x.value for x in page.subheader]
-    assert "Компания 0" not in [x.value for x in page.subheader]
+    assert "Компания 8" in [card.label for card in page.expander]
+    assert "Компания 0" not in [card.label for card in page.expander]
 
 
 def test_program_displays_amendment_with_official_link(monkeypatch):
@@ -176,7 +176,7 @@ def test_point_search_finds_company_beyond_first_page(monkeypatch):
     page.text_input(key=key).set_value("5053056623").run()
     assert not page.exception and not page.error
     assert api.pagination[-1] == {"inn": "5053056623"}
-    assert "Найденная компания" in [x.value for x in page.subheader]
+    assert "Найденная компания" in [card.label for card in page.expander]
     assert not page.number_input
 
     page.text_input(key=key).set_value("").run()

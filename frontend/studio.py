@@ -10,7 +10,10 @@ from pathlib import Path
 
 import streamlit as st
 
+from frontend.company_card import expandable_card, source_link
 from frontend.config import EVIDENCE_LABELS
+from frontend.factscope_ai import agent_dialog
+from frontend.recommendation_feed import show_recommendations
 from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_pipeline_status,
                                     load_demo_observations, load_events, load_filter_options)
 from frontend.notifications import notification_panel
@@ -32,7 +35,7 @@ LABELS = {'construction_tender_won': 'Победа в строительном �
 STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
-PAGES = {'feed': 'Лента', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
+PAGES = {'recommendations': 'Рекомендации', 'feed': 'Лента', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
 MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
 
 
@@ -317,34 +320,26 @@ def document_dialog(row):
         st.caption(EVIDENCE_LABELS.get(item.get('kind'), 'Цитата из источника'))
         st.html('<blockquote class="studio-quote">' + escape(item['quote']) + '</blockquote>')
         if url:
-            st.link_button(sources.get(url) or 'Открыть оригинал', url, key=f'studio_quote_link_{i}')
+            source_link(sources.get(url) or 'Открыть оригинал', url, key=f'studio_quote_link_{i}')
             quoted.add(url)
     if not row['evidence']:
         st.caption('Для этого сигнала нет сохранённой цитаты.')
     for i, (url, name) in enumerate(sources.items()):
         if url not in quoted:
-            st.link_button(name or 'Открыть оригинал', url, key=f'studio_document_link_{i}')
+            source_link(name or 'Открыть оригинал', url, key=f'studio_document_link_{i}')
 
 
-@st.dialog('Помощник аналитика', width='large')
 def assistant_dialog(row):
-    if row is None:
-        st.info('Сначала выберите событие в ленте.')
+    if not row:
+        agent_dialog()
         return
-    st.caption('Контекст: ' + (row.get('company_name') or 'Компания не установлена'))
-    st.caption('Детерминированное объяснение по данным карточки, без языковой модели.')
-    question = st.radio('Быстрые вопросы', ['Коротко о событии', 'Почему такой сигнал?', 'Где доказательство?'])
-    answers = {'Коротко о событии': row.get('description') or 'Описание не предоставлено',
-               'Почему такой сигнал?': '\n'.join(t['reason'] for t in row['triggers']) or row.get('reason') or 'Рекомендация не сформирована.',
-               'Где доказательство?': '\n'.join(e['quote'] for e in row['evidence']) or 'Цитата не предоставлена.'}
-    st.text(answers[question])
-    with st.form('studio_ask'):
-        message = st.text_input('Вопрос о карточке')
-        send = st.form_submit_button('Отправить')
-    if send and message.strip():
-        q = message.casefold()
-        answer = answers['Где доказательство?'] if any(w in q for w in ('цитат', 'доказательств', 'источник')) else answers['Почему такой сигнал?'] if any(w in q for w in ('почему', 'продукт', 'сигнал')) else answers['Коротко о событии'] if any(w in q for w in ('событи', 'произош', 'кратко')) else 'Могу показать только описание, основание рекомендации и цитату из карточки.'
-        st.text(answer)
+    by_url = {item["url"]: item.get("name") for item in row.get("sources", [])}
+    documents = [{"url": url, "source_name": name,
+                  "fragments": [p for p in row.get("evidence", []) if p.get("source_url") == url]}
+                 for url, name in by_url.items()]
+    agent_dialog({"company_id": row.get("inn"), "company_name": row.get("company_name"),
+                  "inn": row.get("inn"), "event_id": row.get("event_id"),
+                  "events": [{**row, "evidence": documents}]})
 
 
 def details(row):
@@ -365,6 +360,8 @@ def details(row):
         date_title = 'Публикация' if row.get('date_kind') == 'publication' else 'Дата события'
         meta.append(f"{date_title} {row['event_date']}")
     st.caption(' · '.join(meta))
+    if inn:
+        st.code(inn, language=None)
 
     event_type = row.get('event_type')
     if event_type:
@@ -377,6 +374,8 @@ def details(row):
 
     for trigger in row['triggers']:
         is_risk = trigger.get('type') == 'risk'
+        if not is_risk and not evidence:
+            continue
         heading = 'Риск-сигнал' if is_risk else 'Предложение приостановлено — проверка риска' if trigger.get('blocked') else 'Что обсудить с компанией'
         if situations := trigger.get('situations'):
             st.caption(' · '.join(situations))
@@ -403,7 +402,7 @@ def details(row):
             st.caption(f'{metrics.get(metric, metric)}: {change:+.1f}% к предыдущему сопоставимому периоду')
     if row.get('identification') == 'matched':
         st.caption('Идентификация: ИНН сверён с реестром МСП. Достоверность: подтверждающая цитата и сверка, не вероятность.')
-    if any(trigger.get('type') == 'product' for trigger in row['triggers']):
+    if evidence and any(trigger.get('type') == 'product' for trigger in row['triggers']):
         st.caption('Потребность в финансировании следует уточнить у компании.')
     if reason:
         reason_label = {'review': 'Почему нужна проверка', 'archive': 'Причина отмены'}.get(status, 'Основание')
@@ -416,16 +415,17 @@ def details(row):
         caption = 'Цитата' + (f' · {escape(source_name)}' if source_name else ' из источника')
         st.html(f'<figure class="event-evidence"><figcaption>{caption}</figcaption>'
                 f'<blockquote>{escape(quote)}</blockquote></figure>')
-    elif not sources:
-        st.caption('Источник не указан.')
+    else:
+        st.warning('Подтверждающий фрагмент отсутствует.')
+        if not sources:
+            st.caption('Источник не указан.')
 
     with st.container(horizontal=True, gap='small', key='studio_card_actions'):
         if evidence or len(sources) > 1:
             if st.button('Цитаты и источники' if evidence else 'Источники', key='studio_open_source'):
                 document_dialog(row)
         elif sources:
-            st.link_button(sources[0].get('name') or 'Открыть источник', sources[0]['url'],
-                           key='studio_source_0')
+            source_link(sources[0].get('name') or 'Открыть источник', sources[0]['url'], key='studio_source_0')
 
         lookup = status == 'ok' and inn
         if lookup or any(row.get(k) for k in ('region', 'category', 'okved')):
@@ -448,7 +448,7 @@ def details(row):
                     values = ''.join(f'<div><dt>{title}</dt><dd>{escape(str(value))}</dd></div>'
                                      for title, value in facts if value)
                     st.html(f'<dl class="event-company-facts">{values}</dl>')
-        if st.button('Объяснить карточку', key='studio_explain', type='tertiary'):
+        if st.button('Объяснить с ИИ', key='studio_explain', type='tertiary'):
             assistant_dialog(row)
 
 
@@ -540,22 +540,23 @@ def pipeline_summary():
 
 def studio(archive_demo, registry_search):
     deep_link = 'selected' in st.query_params or st.query_params.get('assistant') == '1'
-    page = st.query_params.get('page', 'feed' if deep_link else 'home')
+    page = st.query_params.get('page', 'feed' if deep_link else 'recommendations')
     if page == 'selection':
         st.query_params['page'] = page = 'feed'
-    if page not in PAGES:
-        page = 'home'
+    if page not in PAGES and page != 'home':
+        page = 'recommendations'
     theme = 'dark' if st.query_params.get('theme') == 'dark' else 'light'
     css = '\n'.join(Path(__file__).with_name(name).read_text(encoding='utf-8')
                     for name in ('studio.css', 'detail.css', 'analytics.css', 'studio-controls.css', 'selectors.css'))
-    st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{page}"></span>')
+    layout = "recommendations studio-page-feed" if page == "recommendations" else page
+    st.html(f'<style>{css}</style><span class="studio-theme-{theme} studio-page-{layout}"></span>')
     if page == 'home':
         landing = Path(__file__).with_name('landing.html').read_text(encoding='utf-8')
         dark = theme == 'dark'
         other_theme = 'light' if dark else 'dark'
         st.html(landing.format(
             theme=theme,
-            feed_url=f'?page=feed&amp;theme={theme}',
+            feed_url=f'?page=recommendations&amp;theme={theme}',
             theme_url=f'?page=home&amp;theme={other_theme}',
             theme_label='Включить светлую тему' if dark else 'Включить тёмную тему',
             theme_icon='☀' if dark else '☾',
@@ -567,6 +568,8 @@ def studio(archive_demo, registry_search):
     with st.container(key='studio_section'):
         if page == 'sector':
             show_sector_radar()
+        elif page == 'recommendations':
+            show_recommendations(label, pipeline_summary, registry_search)
         else:
             show_page(page, archive_demo, registry_search)
 
@@ -652,6 +655,10 @@ def show_page(page, archive_demo, registry_search):
                 with st.container(key='studio_card'):
                     if st.session_state.get('studio_card_motion'):
                         st.html('<span class="studio-card-alternate"></span>')
-                    details(selected)
+                    name = selected.get("company_name") or "Компания не установлена"
+                    card = expandable_card(name, "workspace_" + selected["id"], expanded=True)
+                    if card.open:
+                        with card:
+                            details(selected)
     if st.query_params.get('assistant') == '1':
         assistant_dialog(selected)

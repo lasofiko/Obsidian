@@ -26,6 +26,8 @@ class Company(BaseModel):
     ogrn: Text | None = None
     ogrnip: Text | None = None
     name: Text
+    full_name: Text | None = None
+    short_name: Text | None = None
     normalized_name: Text | None = None
     region: Text | None = None
     main_okved: Text | None = None

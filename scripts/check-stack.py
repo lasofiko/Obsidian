@@ -187,6 +187,9 @@ def run_checks(mode, directory):
 
             # Seed the inbox only; the scheduled worker must publish via its normal ML path.
             dc("exec", "-T", "worker", "python", "-c", """
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from backend.models.contracts import RawDocument
 from backend.processing import ingest
 from backend.repositories.registry import import_companies
@@ -194,12 +197,20 @@ from ml.test_extractor import INN, RAD_TEXT
 from shared.contracts import Company
 
 import_companies([Company(inn=INN, name="ООО «ТМ»", as_of="2026-11-10")], control_dataset=True)
-ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT,
+today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y")
+ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT.replace("04.12.2026", today),
                    source={"name": "РАД", "url": "https://tender.lot-online.ru/test"}))
 """, second=True)
             card, = wait_for(lambda: get(second_api + "/events"), "Worker не опубликовал протокол РАД")
             assert card["inn"] == "7700000009"
             assert card["triggers"][0]["rule_id"] == "tender_winner_credit"
+            recommendation, = wait_for(
+                lambda: get(second_api + "/api/recommendations")["items"],
+                "Рекомендательная лента не получила опубликованное событие",
+            )
+            assert recommendation["id"] == card["event_id"] and recommendation["score"] > 0
+            detail = get(second_api + "/api/recommendations/" + recommendation["id"])
+            assert detail["company"]["inn"] == "7700000009" and detail["events"][0]["evidence"]
             failure_status = wait_for(lambda: get(second_api + "/api/pipeline/status").get("error"),
                                       "Worker не записал ошибку недоступного источника")
             assert "/app/tender-input/unavailable.json" in failure_status
@@ -211,6 +222,12 @@ page.query_params["page"] = "feed"
 page.run()
 assert not page.exception, page.exception
 assert any("7700000009" in entry.value for entry in page.caption)
+recommended = AppTest.from_file("frontend/app.py", default_timeout=20).run()
+assert not recommended.exception and not recommended.error
+assert any("7700000009" in entry.value for entry in recommended.caption)
+recommended.session_state["rec_company_7700000009"] = True
+recommended.run()
+assert not recommended.exception and any(entry.value == "7700000009" for entry in recommended.code)
 """, second=True)
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)

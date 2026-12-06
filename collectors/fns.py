@@ -91,11 +91,16 @@ def _company_from_row(row: sqlite3.Row) -> Company:
     return Company(**values)
 
 
-def lookup_company(inn: str, *, database: str | Path | None = None) -> Company | None:
+def lookup_company(inn: str, *, database: str | Path | None = None,
+                   snapshot_version: str | None = None) -> Company | None:
     """Найти запись по ИНН. Для отсутствующего ИНН вернуть None."""
     if not isinstance(inn, str) or not INN.fullmatch(inn):
         raise ValueError("ИНН должен быть строкой из 10 или 12 цифр")
     with _read_database(_database_path(database)) as connection:
+        if snapshot_version is not None:
+            snapshot = connection.execute("SELECT report FROM snapshot").fetchone()
+            if not snapshot or json.loads(snapshot["report"]).get("version") != snapshot_version:
+                return None
         row = connection.execute("SELECT * FROM companies WHERE inn = ?", (inn,)).fetchone()
     return _company_from_row(row) if row is not None else None
 
@@ -386,6 +391,7 @@ def import_companies(database: str | Path | None = None) -> dict:
                 organization = company.kind == "organization"
                 yield RegistryCompany(
                     inn=company.inn, name=company.short_name or company.name,
+                    full_name=company.name, short_name=company.short_name,
                     ogrn=company.ogrn if organization else None, ogrnip=None if organization else company.ogrn,
                     region=company.region_name or company.region_code, main_okved=company.primary_okved,
                     additional_okveds=list(company.additional_okved), category=company.category_code, as_of=as_of,

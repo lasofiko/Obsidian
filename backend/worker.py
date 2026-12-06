@@ -7,12 +7,24 @@ from threading import Event
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.processing import process_queue
+from backend.recommendation_projection import refresh_recommendations
 from backend.service_health import clear_ready, mark_ready
+
+
+def refresh_feed():
+    try:
+        refresh_recommendations()
+    except Exception:
+        logging.exception("Не удалось обновить рекомендательную ленту. Задачи сбора продолжатся.")
 
 
 def process():
     logging.info("Начало прохода worker, источник %s", os.getenv("TENDER_SOURCE", "manifest"))
-    result = process_queue()
+    refresh_feed()
+    try:
+        result = process_queue()
+    finally:
+        refresh_feed()
     logging.info("Итог прохода %s: state=%s processed=%s published=%s errors=%s",
                  result.get("id"), result["state"], result.get("processed", 0),
                  result.get("published", 0), len(result.get("errors", [])))
