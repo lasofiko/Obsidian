@@ -164,8 +164,8 @@ def header(page, theme, archive_demo):
             if archive_demo:
                 st.caption('Контрольные данные')
             with st.container(horizontal=True, gap='small', key='v5_workspace_actions'):
-                st.button('Администратор' if admin else 'Менеджер', key='studio_role',
-                          help='Перейти в кабинет менеджера' if admin else 'Открыть учебный кабинет администратора',
+                st.button('Менеджер' if admin else 'Администратор', key='studio_role',
+                          help='Открыть кабинет менеджера' if admin else 'Открыть кабинет администратора',
                           on_click=open_page, args=('recommendations' if admin else 'admin-queue',))
                 st.toggle('Тёмная тема', key='studio_dark', on_change=change_theme, label_visibility='collapsed')
 

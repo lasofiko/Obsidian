@@ -1,7 +1,7 @@
 from bs4 import BeautifulSoup
 from streamlit.testing.v1 import AppTest
 
-from frontend import recommendation_feed, studio, workspace_catalog
+from frontend import recommendation_feed, studio, workspace_admin, workspace_catalog
 
 
 def rendered(page):
@@ -115,23 +115,53 @@ def test_v5_catalog_uses_api_and_opens_rule_filter(monkeypatch):
     assert seen[-1]["trigger_id"] == "test-rule"
 
 
-def test_v5_admin_decisions_are_session_local(monkeypatch):
+def test_admin_uses_authenticated_api_for_queue_and_journal(monkeypatch):
+    seen = []
+
+    def api(path, token, **kwargs):
+        seen.append((path, token))
+        if path == "session":
+            return {"name": "Проверяющий"}
+        if path == "reviews/queue":
+            return []
+        if path == "reviews/journal":
+            return [{"title": "ООО Пример", "actor_name": "Проверяющий", "outcome": "review_withdrawn",
+                     "comment": "Протокол заменён", "created_at": "2026-12-06T09:00:00+00:00"}]
+        raise AssertionError(path)
+
     monkeypatch.setattr(studio, "notification_panel", lambda: None)
+    monkeypatch.setattr(workspace_admin, "admin_api", api)
     page = _workspace_app()
     page.query_params["page"] = "admin-queue"
     page.run()
     assert not page.exception and page.title[0].value == "Очередь проверки"
-    next(b for b in page.button if b.label == "Подтвердить").click().run()
-    assert page.error and "v5_admin_journal" not in page.session_state
-    page.checkbox[0].check()
-    next(b for b in page.button if b.label == "Подтвердить").click().run()
-    assert any("Событие появилось" in item.value for item in page.success)
-    page.segmented_control(key="studio_admin_nav").set_value("admin-recheck").run()
-    assert any("Версия 2" in title.value for title in page.subheader)
-    page.checkbox[0].check()
-    page.text_area[0].set_value("Отмена лота подтверждена.")
-    next(b for b in page.button if b.label == "Подтвердить отмену").click().run()
-    assert any("Рекомендация снята" in item.value for item in page.success)
+    assert not seen
+    next(field for field in page.text_input if field.label == "Ключ администратора").set_value("admin-key")
+    next(button for button in page.button if button.label == "Войти").click().run()
+    assert ("reviews/queue", "admin-key") in seen
     page.segmented_control(key="studio_admin_nav").set_value("admin-log").run()
     assert not page.exception and page.title[0].value == "Журнал решений"
-    assert {heading.value for heading in page.subheader} == {"Демо Кафе", "Демо Монтаж"}
+    assert [heading.value for heading in page.subheader] == ["ООО Пример"]
+    assert ("reviews/journal", "admin-key") in seen
+
+
+def test_admin_sends_revision_and_comment_to_api(monkeypatch):
+    sent = []
+
+    def api(path, token, *, payload):
+        sent.append((path, token, payload))
+        return {"outcome": "review_withdrawn"}
+
+    monkeypatch.setattr(workspace_admin, "admin_api", api)
+    page = AppTest.from_string(
+        'from frontend.workspace_admin import _decision\n'
+        '_decision("admin-key", "signals/current/review", {"revision": 3}, {"withdraw": "Снять сигнал"})'
+    ).run()
+    page.button[0].click().run()
+    assert page.error and not sent
+    page.text_area[0].set_value("Протокол заменён")
+    page.button[0].click().run()
+    path, token, values = sent[0]
+    assert (path, token) == ("signals/current/review", "admin-key")
+    assert values["revision"] == 3 and values["action"] == "withdraw"
+    assert values["comment"] == "Протокол заменён" and values["request_id"]
