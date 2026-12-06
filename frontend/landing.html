@@ -1,8 +1,22 @@
 <section class="studio-hero" aria-labelledby="landing-title">
-  <picture class="landing-scene">
-    <source media="(max-aspect-ratio: 1/1)" srcset="app/static/business-district-mobile{image_suffix}.webp">
-    <img src="app/static/business-district{image_suffix}.webp" alt="" width="1942" height="809" fetchpriority="high">
-  </picture>
+  <div class="landing-scene landing-scene-{theme}" aria-hidden="true">
+    <div class="landing-photo">
+      <picture>
+        <source media="(max-aspect-ratio: 1/1)" srcset="app/static/business-district-mobile{image_suffix}.webp">
+        <img src="app/static/business-district{image_suffix}.webp" alt="" width="1942" height="809" fetchpriority="high">
+      </picture>
+      <span class="district-roof-pane"></span>
+      <span class="district-office-pane"></span>
+      <span class="district-shopfront"></span>
+      <span class="district-workshop-light"></span>
+      <span class="district-threshold-light"></span>
+      <span class="district-counter">
+        <span class="district-clerk"></span>
+        <span class="district-customer"></span>
+        <span class="district-parcel"></span>
+      </span>
+    </div>
+  </div>
   <header class="landing-nav">
     <span class="landing-brand" role="img" aria-label="Команда Obsidian"></span>
     <nav aria-label="Разделы FactScope">

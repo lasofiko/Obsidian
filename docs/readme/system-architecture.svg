@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1192" viewBox="0 0 960 1192" role="img" aria-labelledby="t d">
+  <title id="t">Архитектура FactScope</title>
+  <desc id="d">Входы системы — оригиналы закупочных протоколов, официальные городские приказы, переданный текст судебного решения, нормализованные официальные записи и архив размеченных новостей. Worker читает документы из PostgreSQL raw_records и сверяет компании с импортированным реестром ФНС. Для закупок, судов, новостей и программ применяются разные способы проверки. Общие правила определяют карточки по подтверждённым событиям. Отраслевые подборки формируются отдельно. PostgreSQL передаёт результаты через FastAPI в Streamlit. Вакансии остаются в архиве.</desc>
+  <defs>
+    <marker id="arrow-input" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1l5 3-5 3" fill="none" stroke="#b7c9e6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="arrow-flow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1l5 3-5 3" fill="none" stroke="#ffa36e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <rect x="1" y="1" width="958" height="1190" rx="16" fill="#141516" stroke="#424244"/>
+    <text x="26" y="42" font-size="29" fill="#f2efe9" font-weight="700">Архитектура FactScope</text>
+    <text x="26" y="66" font-size="16" fill="#cac7c1" font-weight="400">Источники, службы обработки и кабинет банка</text>
+    <text x="26" y="105" font-size="14" fill="#b7c9e6" font-weight="700">РЕЕСТР КОМПАНИЙ</text>
+    <rect x="26" y="118" width="219" height="73" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="40" y="146" font-size="18" fill="#f2efe9" font-weight="700">Реестр МСП ФНС</text>
+    <text x="40" y="171" font-size="15" fill="#cac7c1" font-weight="400">ZIP-выгрузка с XML</text>
+    <path d="M246 155h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="118" width="324" height="73" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="300" y="146" font-size="18" fill="#f2efe9" font-weight="700">prepare-registry → msp.sqlite3</text>
+    <text x="300" y="171" font-size="14.5" fill="#cac7c1" font-weight="400">import-companies загружает снимок в БД</text>
+    <path d="M609 155h53" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="666" y="118" width="246" height="73" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="682" y="146" font-size="17.5" fill="#f2efe9" font-weight="700">PostgreSQL · companies</text>
+    <text x="682" y="171" font-size="14" fill="#cac7c1" font-weight="400">ИНН, регион, основной ОКВЭД</text>
+    <path d="M913 153h25v584h-25" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" marker-end="url(#arrow-input)"/>
+    <text x="26" y="224" font-size="14" fill="#b7c9e6" font-weight="700">ИСТОЧНИКИ</text>
+    <text x="284" y="224" font-size="14" fill="#b7c9e6" font-weight="700">ПРИЁМ И ПОДГОТОВКА</text>
+    <text x="666" y="224" font-size="14" fill="#b7c9e6" font-weight="700">ОБЩАЯ ОЧЕРЕДЬ</text>
+    <rect x="26" y="239" width="219" height="57" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="262" font-size="17" fill="#f2efe9" font-weight="700">Закупки 223-ФЗ</text>
+    <text x="39" y="283" font-size="13.2" fill="#cac7c1" font-weight="400">ГосПлан или список URL</text>
+    <path d="M246 267.5h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="239" width="324" height="57" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="262" font-size="16.3" fill="#f2efe9" font-weight="700">collectors.tenders</text>
+    <text x="299" y="283" font-size="13.7" fill="#cac7c1" font-weight="400">PDF и DOCX с текстом оригинала</text>
+    <path d="M609 267.5h31" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="26" y="308" width="219" height="57" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="331" font-size="17" fill="#f2efe9" font-weight="700">Приказы Москвы</text>
+    <text x="39" y="352" font-size="13.2" fill="#cac7c1" font-weight="400">mos.ru · отборы и поправки</text>
+    <path d="M246 336.5h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="308" width="324" height="57" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="331" font-size="16.3" fill="#f2efe9" font-weight="700">collectors.support_programs</text>
+    <text x="299" y="352" font-size="13.7" fill="#cac7c1" font-weight="400">API документов mos.ru → вложенный PDF</text>
+    <path d="M609 336.5h31" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="26" y="377" width="219" height="57" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="400" font-size="17" fill="#f2efe9" font-weight="700">Судебные акты</text>
+    <text x="39" y="421" font-size="13.2" fill="#cac7c1" font-weight="400">Текст решения и ссылка на акт</text>
+    <path d="M246 405.5h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="377" width="324" height="57" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="400" font-size="16.3" fill="#f2efe9" font-weight="700">backend.process_document</text>
+    <text x="299" y="421" font-size="13.7" fill="#cac7c1" font-weight="400">Ручной ввод документа типа court_act</text>
+    <path d="M609 405.5h31" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="26" y="446" width="219" height="57" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="469" font-size="17" fill="#f2efe9" font-weight="700">Выгрузки реестров</text>
+    <text x="39" y="490" font-size="13.2" fill="#cac7c1" font-weight="400">ГИР БО, ЕГРЮЛ, РНП и др.</text>
+    <path d="M246 474.5h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="446" width="324" height="57" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="469" font-size="16.3" fill="#f2efe9" font-weight="700">OFFICIAL_SIGNALS_FILE</text>
+    <text x="299" y="490" font-size="13.7" fill="#cac7c1" font-weight="400">Подготовленный JSONL типа structured_signal</text>
+    <path d="M609 474.5h31" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="26" y="515" width="219" height="74" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="538" font-size="17" fill="#f2efe9" font-weight="700">Деловые новости</text>
+    <text x="39" y="559" font-size="13.2" fill="#cac7c1" font-weight="400">СМИ, ФРП, Корпорация МСП</text>
+    <path d="M246 552.0h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="515" width="324" height="74" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="538" font-size="16.3" fill="#f2efe9" font-weight="700">sources → news.jsonl</text>
+    <text x="299" y="559" font-size="13.7" fill="#cac7c1" font-weight="400">Фильтр и LLM по настройке</text>
+    <text x="299" y="578" font-size="13.7" fill="#cac7c1" font-weight="400">→ news-events.jsonl вместе с оригиналом</text>
+    <path d="M609 552.0h31" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="26" y="601" width="219" height="57" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="39" y="624" font-size="17" fill="#f2efe9" font-weight="700">Вакансии</text>
+    <text x="39" y="645" font-size="13.2" fill="#cac7c1" font-weight="400">API «Работа России»</text>
+    <path d="M246 629.5h35" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="284" y="601" width="324" height="57" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="299" y="624" font-size="16.3" fill="#f2efe9" font-weight="700">sources → vacancies.jsonl</text>
+    <text x="299" y="645" font-size="13.7" fill="#cac7c1" font-weight="400">Отдельный архив вакансий</text>
+    <path d="M640 267.5v284.5" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="640" cy="336.5" r="2.6" fill="#b7c9e6"/>
+    <circle cx="640" cy="405.5" r="2.6" fill="#b7c9e6"/>
+    <circle cx="640" cy="474.5" r="2.6" fill="#b7c9e6"/>
+    <path d="M640 405.5h23" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="666" y="357" width="246" height="96" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="681" y="383" font-size="17" fill="#f2efe9" font-weight="700">PostgreSQL · raw_records</text>
+    <text x="681" y="407" font-size="14.2" fill="#cac7c1" font-weight="400">Текст, URL, ID и метаданные</text>
+    <text x="681" y="429" font-size="14.2" fill="#cac7c1" font-weight="400">Версии ждут прохода worker</text>
+    <path d="M789 454v238" fill="none" stroke="#b7c9e6" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-input)"/>
+    <rect x="26" y="696" width="886" height="314" rx="13" fill="#1a1918" stroke="#71513e"/>
+    <text x="43" y="726" font-size="22" fill="#ffa36e" font-weight="700">Worker</text>
+    <text x="141" y="725" font-size="16" fill="#f2efe9" font-weight="400">APScheduler → process_queue()</text>
+    <text x="648" y="726" font-size="14" fill="#b7c9e6" font-weight="400">Сверка с реестром по ИНН</text>
+    <rect x="43" y="747" width="289" height="99" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <rect x="344" y="747" width="297" height="99" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <rect x="653" y="747" width="243" height="99" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="56" y="772" font-size="18" fill="#f2efe9" font-weight="700">Протоколы и суд</text>
+    <text x="56" y="795" font-size="14" fill="#cac7c1" font-weight="400">РАД, Янтарь → локальный разбор</text>
+    <text x="56" y="816" font-size="14" fill="#cac7c1" font-weight="400">Другой формат протокола → LLM</text>
+    <text x="56" y="836" font-size="13.5" fill="#cac7c1" font-weight="400">Суд → должник и присуждённый долг</text>
+    <text x="357" y="772" font-size="16.5" fill="#f2efe9" font-weight="700">Новости и официальные записи</text>
+    <text x="357" y="795" font-size="14" fill="#cac7c1" font-weight="400">extract_signal проверяет роль, дату,</text>
+    <text x="357" y="816" font-size="14" fill="#cac7c1" font-weight="400">цитату, ИНН и источник. Для отчётов</text>
+    <text x="357" y="836" font-size="14" fill="#cac7c1" font-weight="400">сравнивает годовые показатели.</text>
+    <text x="666" y="772" font-size="17" fill="#f2efe9" font-weight="700">Отраслевой радар</text>
+    <text x="666" y="795" font-size="14" fill="#cac7c1" font-weight="400">Приказ и поправки → срок,</text>
+    <text x="666" y="816" font-size="14" fill="#cac7c1" font-weight="400">регион и основной ОКВЭД</text>
+    <text x="666" y="836" font-size="14" fill="#cac7c1" font-weight="400">по снимку реестра МСП</text>
+    <path d="M186 847v12h155m151-12v12H341v10" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <circle cx="341" cy="859" r="2.6" fill="#ffa36e"/>
+    <rect x="43" y="871" width="598" height="42" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="56" y="898" font-size="16" fill="#f2efe9" font-weight="700">Кандидат</text>
+    <text x="146" y="898" font-size="14.5" fill="#cac7c1" font-weight="400">Проверка цитаты в оригинале и компании в реестре</text>
+    <path d="M186 914v22" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <path d="M493 914v22" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <path d="M774 847v89" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <rect x="43" y="940" width="289" height="55" rx="9" fill="#281f1b" stroke="#71513e"/>
+    <rect x="344" y="940" width="297" height="55" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <rect x="653" y="940" width="243" height="55" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="56" y="962" font-size="16" fill="#f2efe9" font-weight="700">Подтверждённое событие</text>
+    <text x="56" y="983" font-size="13" fill="#cac7c1" font-weight="400">Совпало правило triggers.yaml → карточка</text>
+    <text x="357" y="962" font-size="16" fill="#f2efe9" font-weight="700">Диагностика</text>
+    <text x="357" y="983" font-size="13.6" fill="#cac7c1" font-weight="400">Статус проверки и причина отказа</text>
+    <text x="666" y="962" font-size="16" fill="#f2efe9" font-weight="700">Подборка компаний</text>
+    <text x="666" y="983" font-size="13.6" fill="#cac7c1" font-weight="400">Подходящие МСП для отбора</text>
+    <path d="M187 1011v14m306-14v14m281-14v14H187v9" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <circle cx="187" cy="1025" r="2.6" fill="#ffa36e"/>
+    <circle cx="493" cy="1025" r="2.6" fill="#ffa36e"/>
+    <rect x="26" y="1038" width="886" height="52" rx="9" fill="#191f28" stroke="#465365"/>
+    <text x="41" y="1070" font-size="19" fill="#f2efe9" font-weight="700">PostgreSQL</text>
+    <text x="160" y="1069" font-size="15" fill="#cac7c1" font-weight="400">events · triggers · candidate_results · sector_matches · notifications</text>
+    <path d="M242 1091v23" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <rect x="26" y="1118" width="424" height="54" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="41" y="1140" font-size="17" fill="#f2efe9" font-weight="700">FastAPI</text>
+    <text x="41" y="1160" font-size="13.7" fill="#cac7c1" font-weight="400">/api/selection · /api/sector-programs · /notifications</text>
+    <path d="M451 1145h57" fill="none" stroke="#ffa36e" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-flow)"/>
+    <rect x="512" y="1118" width="400" height="54" rx="9" fill="#1c1d1e" stroke="#454649"/>
+    <text x="527" y="1140" font-size="17" fill="#f2efe9" font-weight="700">Streamlit</text>
+    <text x="527" y="1160" font-size="13.7" fill="#cac7c1" font-weight="400">Лента, отраслевой радар и аналитика по HTTP</text>
+  </g>
+</svg>
