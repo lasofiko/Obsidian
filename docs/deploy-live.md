@@ -10,25 +10,26 @@ Production: `https://factscope.ru`, VPS `217.60.143.133`. Источник ре�
 
 ## 2. Серверный конфиг
 
-В домашней директории пользователя выкладки создайте `factscope-live/target.json` с фактическими, проверенными значениями. Пример (пути и имена заменить, а не копировать автоматически):
+В домашней директории пользователя выкладки создайте `factscope-live/target.json`. Для проверенного VPS с 6 895 102 компаниями, 2 событиями и существующим Caddy параметры следующие:
 
 ```json
 {
   "project": "factscope-live",
-  "database": "factscope_live",
+  "database": "factscope_demo",
   "volume": "factscope-live_pgdata",
-  "env_file": "/opt/factscope/.env.live",
+  "allow_legacy_demo_database": true,
+  "env_file": "/opt/factscope/.env",
   "tender_input_dir": "/opt/factscope/data/raw",
   "msp_data_dir": "/opt/factscope/data/processed",
   "proxy": true
 }
 ```
 
-Укажите `proxy: true`, только если именно Compose на этом сервере владеет Caddy и портами 80/443; при отдельном существующем прокси — `false`. В `.env.live` с правами `600` сохраняются действующие параметры подключения к БД, ML, локальных портов и источников. Архивы и конфигурация должны находиться вне каталога релизов.
+Историческое имя `factscope_demo` сохраняется без переименования; исключение разрешено исключительно для точной связки `factscope-live` / `factscope_demo` / `factscope-live_pgdata` и не отменяет проверку полного реестра перед обновлением. Существующий Compose Caddy сохраняет тома `factscope-live_caddy-data` и `factscope-live_caddy-config`. В серверном `.env` с правами `600` сохраняются действующие параметры подключения к БД, ML, локальных портов и источников. Архивы и конфигурация должны находиться вне каталога релизов.
 
 ## 3. GitHub Actions
 
-В `Settings → Environments` создайте окружение `production` и разрешите deployment только из `main`. Укажите переменные и секрет в этом окружении:
+В `Settings → Environments` создайте окружение `production` и разрешите deployment только из `main`. Укажите четыре Environment variables и один Environment secret в этом окружении:
 
 | Тип | Имя | Значение |
 |---|---|---|

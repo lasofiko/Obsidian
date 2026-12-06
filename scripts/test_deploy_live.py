@@ -32,6 +32,22 @@ class ProductionTargetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load()
 
+    def test_verified_legacy_live_database_requires_explicit_opt_in(self):
+        self.target.update(database="factscope_demo", allow_legacy_demo_database=True)
+        self.assertEqual(self.load()["database"], "factscope_demo")
+
+    def test_legacy_opt_in_cannot_select_another_volume(self):
+        self.target.update(database="factscope_demo", allow_legacy_demo_database=True,
+                           volume="factscope-public_pgdata")
+        with self.assertRaises(ValueError):
+            self.load()
+
+    def test_legacy_opt_in_cannot_select_demo_project(self):
+        self.target.update(database="factscope_demo", allow_legacy_demo_database=True,
+                           project="factscope-public")
+        with self.assertRaises(ValueError):
+            self.load()
+
     def test_relative_data_path_rejected(self):
         self.target["msp_data_dir"] = "data/processed"
         with self.assertRaises(ValueError):
