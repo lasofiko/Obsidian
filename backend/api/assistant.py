@@ -1,4 +1,6 @@
 """Read-only views for the FactScope assistant."""
+import os
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import TypeAdapter, ValidationError
 
@@ -8,6 +10,7 @@ from backend.database.events import list_candidates
 from backend.models.recommendation import RecommendationFilters
 from backend.repositories import recommendations
 from backend.repositories.selection import select_events
+from ml.card_assistant import rephrase
 from shared.card_assistant import AssistantRequest, Explanation
 from shared.contracts import EvidenceItem
 
@@ -100,4 +103,7 @@ def explain_card(request: AssistantRequest, response: Response, manager=Depends(
     risks = [projected_card(detail, event) for event in detail["events"] if event["risk"]] if detail and focus == "risk" else []
     if not risks and focus == "risk" and any(trigger["type"] == "risk" for trigger in card.get("triggers", [])):
         risks = [card]
-    return explain(card, request.question, focus=focus, score=score, risks=risks)
+    answer = explain(card, request.question, focus=focus, score=score, risks=risks)
+    if os.getenv("ASSISTANT_LLM_ENABLED") == "1" and not card.get("hold") and card.get("eligible") is not False:
+        return rephrase(answer, focus)
+    return answer
