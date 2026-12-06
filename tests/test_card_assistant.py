@@ -50,7 +50,8 @@ def test_model_selects_part_of_saved_explanation_and_preserves_citations(monkeyp
     monkeypatch.setattr(assistant.recommendations, "recommendation_detail", lambda *a, **k: project())
     monkeypatch.setattr(assistant_llm, "model_from_environment", lambda **kw:
                         ChatCompletionsAdapter("https://api.deepseek.com", "test", "deepseek-flash"))
-    answer_text = "Предмет для обсуждения · Кредит на исполнение контракта. Сохранено решение комиссии."
+    answer_text = ("Предмет для обсуждения · Кредит на исполнение контракта. Сохранено решение комиссии.\n"
+                   "Уточнить · Проверить срок контракта.")
 
     def complete(adapter, prompt, context):
         assert adapter.timeout == 6 and adapter.disable_thinking
@@ -66,7 +67,7 @@ def test_model_selects_part_of_saved_explanation_and_preserves_citations(monkeyp
     body = response.json()
     assert body["mode"] == "card" and body["model_used"] is True
     assert body["model_summary"] == answer_text
-    assert "Сохранено решение комиссии." in body["answer"]
+    assert answer_text in body["answer"]
     assert body["citations"] == [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]
 
 

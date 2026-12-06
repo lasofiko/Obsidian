@@ -97,8 +97,10 @@ def reason_lines(card):
                     return lines[:8]
                 continue
             blocked = ("Приостановлено" if product.get("blocked") or card.get("hold") else "Предмет для обсуждения")
-            lines.append(f"{blocked} · {product['product']}. {product['reason']}")
-            lines.extend(f"Уточнить · {check}" for check in product.get("checks", [])[:2])
+            proposal = f"{blocked} · {product['product']}. {product['reason']}"
+            checks = [f"Уточнить · {check}" for check in product.get("checks", [])[:2]]
+            # Keep each proposal and its conditions in one selectable excerpt.
+            lines.append("\n".join([proposal, *checks]))
             if len(lines) >= 8:
                 return lines[:8]
     return lines

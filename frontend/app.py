@@ -9,13 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from frontend.data_provider import DataUnavailable, load_company, load_companies, load_events, load_filter_options, load_demo_observations
 from frontend.filters import select_clients
 from frontend.company_card import company_facts, expandable_card
-from frontend.config import EVIDENCE_LABELS, INDUSTRIES
+from frontend.config import EVIDENCE_LABELS, INDUSTRIES, PAYMENT_EVENT_LABELS
 
 EVENT_LABELS = {"construction_tender_won": "Победа в строительном тендере",
                 "court_enforcement": "Судебное взыскание",
                 "funding_received": "Получение финансирования",
                 "production_launch": "Запуск производства",
-                "vacancy_published": "Публикация вакансии"}
+                "vacancy_published": "Публикация вакансии", **PAYMENT_EVENT_LABELS}
 STAGE_LABELS = {"planned": "Запланировано", "announced": "Объявлено", "in_progress": "В процессе",
                 "completed": "Состоялось", "cancelled": "Отменено", "published": "Опубликовано"}
 

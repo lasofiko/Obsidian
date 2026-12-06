@@ -169,7 +169,7 @@ def run_checks(mode, directory):
             assert len(events) == 1 and events[0]["inn"] == "6163219921"
             notifications = get(api + "/notifications")
             assert len(get(api + "/api/triggers")) == len(notifications) == 1
-            assert len(get(api + "/api/trigger-catalog")["rules"]) == 64
+            assert len(get(api + "/api/trigger-catalog")["rules"]) == 74
             selection = get(api + "/api/selection")
             assert len(selection) == 1 and selection[0]["event_id"] == events[0]["event_id"]
         # Exercise the actual container-to-container API URL used by Streamlit.

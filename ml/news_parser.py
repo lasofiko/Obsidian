@@ -36,6 +36,9 @@ EventType = Literal[
     "business_opening", "production_launch", "production_expansion", "new_sales_channel",
     "large_contract_signed", "tender_won", "funding_received", "industry_support",
     "foreign_trade", "hiring_growth", "corporate_restructuring", "tax_issue", "court_enforcement",
+    "deferred_supply_delivered", "customs_security_required", "vat_refund_requested",
+    "business_loan_refinancing", "domestic_letter_of_credit_required",
+    "paid_mobile_app_launched", "social_sales_launched",
 ]
 Stage = Literal["planned", "announced", "in_progress", "completed", "cancelled"]
 FUTURE = re.compile(r"\b(?:планиру\w*|намерен\w*|построит\w*|запустит\w*|увеличит\w*|расширит\w*|будет\s+открыт\w*)\b")
@@ -65,6 +68,22 @@ class NewsEvent(BaseModel):
             raise ValueError("Для отраслевого события нужна отрасль без реквизитов компании")
         if self.event_type == "industry_support" and self.scope != "industry":
             raise ValueError("Запуск отраслевой программы требует масштаба industry")
+        if self.event_type == "deferred_supply_delivered" and (
+            self.company_role != "supplier" or self.stage != "completed"
+        ):
+            raise ValueError("Для принятой поставки нужны состоявшееся событие и компания-поставщик")
+        if self.event_type in {"customs_security_required", "vat_refund_requested"} and (
+            self.company_role != "main_company" or self.stage not in {"in_progress", "completed"}
+        ):
+            raise ValueError("Для гарантии нужна компания, которая сама оформляет документы")
+        if self.event_type in {"business_loan_refinancing", "paid_mobile_app_launched", "social_sales_launched"} and (
+            self.company_role != "main_company" or self.stage not in {"in_progress", "completed"}
+        ):
+            raise ValueError("Нужно начавшееся действие самой компании")
+        if self.event_type == "domestic_letter_of_credit_required" and (
+            self.company_role not in {"main_company", "supplier"} or self.stage != "completed"
+        ):
+            raise ValueError("Нужно подтверждение подписанного договора и роли компании")
         return self
 
 
@@ -109,11 +128,18 @@ production_launch — запуск завода, цеха, логистичес�
 production_expansion — увеличение мощностей, закупка оборудования, транспорта или техники, модернизация, автоматизация;
 new_sales_channel — запуск интернет-магазина, выход на маркетплейс, доставка, закупки для сезонных продаж;
 large_contract_signed — новый подписанный значимый контракт, изменение его суммы, завершение работ или явное расторжение крупного контракта (для расторжения stage=cancelled);
+deferred_supply_delivered — поставщик уже отгрузил товар, покупатель принял поставку, а условия предусматривают отсрочку оплаты. Нужны все три факта в одной цитате. Укажи stage=completed и company_role=supplier. Подписанный договор без фактической поставки, оплаченная или просроченная поставка сюда не подходят;
+business_loan_refinancing — компания начала отбор банка для рефинансирования действующего кредита. Публикация о предложении банка, намерение когда-нибудь объявить отбор и сообщение о завершившемся отборе не подходят;
+domestic_letter_of_credit_required — подписан внутренний договор, расчёт предусмотрен через аккредитив, который ещё требуется открыть. Укажи stage=completed. Не выделяй событие с уже открытым аккредитивом;
+paid_mobile_app_launched — компания запустила мобильное приложение для заказов и прямо сообщила, что ищет способ встроить оплату. Для интернет-магазина на сайте используй new_sales_channel;
+social_sales_launched — компания начала продажи через соцсети или мессенджеры и прямо сообщила о потребности в дистанционной оплате. Упоминание рекламы или продвижения не подтверждает продажи;
 tender_won — определён победитель закупки, а не только объявлена процедура;
 funding_received — компания получила финансирование; предложение средств само по
 себе этим событием не является;
 industry_support — запуск программы поддержки для отрасли;
 foreign_trade — экспорт, импорт или выход на иностранный рынок;
+customs_security_required — компания уже ввезла или оформляет товар либо подала таможенную декларацию, а уплату таможенных платежей требуется обеспечить. Укажи компанию, на которую возложено требование (company_role=main_company). Если обеспечение уже предоставлено, не выделяй событие;
+vat_refund_requested — компания подала заявление на возмещение НДС в заявительном порядке, для её заявления требуется банковская гарантия. Укажи заявителя (company_role=main_company). Не выделяй событие по общим разъяснениям, при выданной гарантии или завершённом возмещении;
 hiring_growth — подтверждённый рост найма или числа вакансий;
 corporate_restructuring — изменение структуры капитала или юридической структуры;
 tax_issue — конкретная проблема компании с налоговыми органами;

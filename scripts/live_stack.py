@@ -55,7 +55,7 @@ def validate_config(config, project, database, volume):
             raise ValueError("Новостной ML включён, но настройки модели отсутствуют в sources")
 
 
-def validate_publication(before, after, selection_count, rules, expected_rules=64):
+def validate_publication(before, after, selection_count, rules, expected_rules=74):
     if before["companies"] <= 0 or after["companies"] != before["companies"]:
         raise ValueError("Число компаний изменилось после обновления")
     if after["events"] != before["events"] or selection_count != after["events"]:
@@ -191,7 +191,7 @@ def main():
     parser.add_argument("--project", default="factscope-live")
     parser.add_argument("--database", default="factscope_live")
     parser.add_argument("--volume", default="factscope-live_pgdata")
-    parser.add_argument("--expected-rules", type=int, default=64)
+    parser.add_argument("--expected-rules", type=int, default=74)
     parser.add_argument("--password-from-db", action="store_true")
     parser.add_argument("--proxy", action="store_true", help="Use the real-data Caddy overlay")
     args = parser.parse_args()

@@ -11,7 +11,7 @@ from pathlib import Path
 import streamlit as st
 
 from frontend.company_card import expandable_card, format_date, industry_label, source_link
-from frontend.config import EVIDENCE_LABELS
+from frontend.config import EVIDENCE_LABELS, PAYMENT_EVENT_LABELS
 from frontend.factscope_ai import agent_dialog
 from frontend.recommendation_feed import open_catalog_rule, show_recommendations, workspace_actions
 from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_pipeline_status,
@@ -34,7 +34,7 @@ LABELS = {'construction_tender_won': 'Победа в строительном �
           'corporate_restructuring': 'Реорганизация', 'tax_issue': 'Налоговые проблемы',
           'company_registration': 'Регистрация компании', 'financial_statement': 'Финансовая отчётность',
           'bankruptcy_filing': 'Заявление о банкротстве', 'supplier_registry': 'РНП',
-          'procurement_activity': 'Участие в закупке'}
+          'procurement_activity': 'Участие в закупке', **PAYMENT_EVENT_LABELS}
 STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
             'archive': 'Архив', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}

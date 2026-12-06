@@ -66,10 +66,10 @@ class LiveStackTests(unittest.TestCase):
 
     def test_publication_not_empty_or_stale(self):
         before = {"companies": 6895102, "events": 2}
-        validate_publication(before, {"companies": 6895102, "events": 2}, 2, 64)
+        validate_publication(before, {"companies": 6895102, "events": 2}, 2, 74)
         for stats, selection_count, rules in (
-            ({"companies": 0, "events": 0}, 0, 64),
-            ({"companies": 6895102, "events": 2}, 0, 64),
+            ({"companies": 0, "events": 0}, 0, 74),
+            ({"companies": 6895102, "events": 2}, 0, 74),
             ({"companies": 6895102, "events": 2}, 2, 14),
         ):
             with self.assertRaises(ValueError):
