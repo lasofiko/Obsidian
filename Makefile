@@ -4,7 +4,7 @@ PYTHON ?= python3
 up:
 	$(DC) up -d --build --wait
 live:
-	$(PYTHON) scripts/live_stack.py --password-from-db
+	$(PYTHON) scripts/live_stack.py --password-from-db --base-env-file .env
 down:
 	$(DC) down
 build:

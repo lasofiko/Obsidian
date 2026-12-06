@@ -7,7 +7,7 @@ from backend.database.events import active_cancellation_target
 from backend.repositories.ml_registry import PostgresRegistry
 from ml.classifier import EVENT_TYPE, ClassificationError, classify_protocol
 from ml.extractor import extract_candidate
-from ml.llm_adapter import GatewayError, DocumentTooLong
+from ml.llm_adapter import GatewayError, GatewayUnavailable, DocumentTooLong
 from ml.validator import CancellationTarget
 
 
@@ -19,8 +19,12 @@ class ModelUnavailable(RuntimeError):
     """Retry this document in a later run."""
 
 
+class ModelGatewayUnavailable(ModelUnavailable):
+    """The gateway is unavailable for all remaining documents in this pass."""
+
+
 class ModelDeferred(RuntimeError):
-    """This document needs the model after an earlier request was rate-limited."""
+    """This document needs the model after an earlier gateway failure."""
 
 
 def _classify(text):
@@ -33,6 +37,10 @@ def _classify(text):
     except ClassificationError as exc:
         if isinstance(exc, GatewayError) and exc.status == 429:
             raise ModelRateLimited("API модели вернул HTTP 429; обработка отложена до следующего прохода") from exc
+        if isinstance(exc, GatewayUnavailable) or isinstance(exc, GatewayError) and (
+            exc.status in {401, 402, 403, 404, 408} or 500 <= exc.status < 600
+        ):
+            raise ModelGatewayUnavailable("Шлюз модели недоступен; остальные документы ждут следующего прохода") from exc
         # Очередь повторит обработку при сбое модели или её конфигурации.
         if isinstance(exc, GatewayError):
             raise ModelUnavailable(f"Сбой шлюза модели (HTTP {exc.status})") from exc
@@ -96,16 +104,16 @@ def extract_registered(document, *, classify=_classify):
 
 
 def registered_extractor_for_pass():
-    rate_limited = False
+    deferred = False
 
     def classify_if_available(text):
-        nonlocal rate_limited
-        if rate_limited:
+        nonlocal deferred
+        if deferred:
             raise ModelDeferred
         try:
             return _classify(text)
-        except ModelRateLimited:
-            rate_limited = True
+        except (ModelRateLimited, ModelGatewayUnavailable):
+            deferred = True
             raise
 
     return partial(extract_registered, classify=classify_if_available)

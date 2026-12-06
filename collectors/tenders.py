@@ -83,7 +83,7 @@ def _collect_manifest(path: Path) -> Iterator[RawDocument | RawRecord]:
     failures = []
     for spec in protocols:
         try:
-            text = _manifest_text(spec)
+            text = _manifest_text(spec, path.parent / "procurement-corpus")
         except OSError as exc:
             failures.append(f"{spec.document_id}: {exc}")
             continue
@@ -100,13 +100,20 @@ def _download_text(url: str) -> str:
     return _pdf_text(download(url), url)
 
 
-def _manifest_text(spec: ProtocolSource) -> str:
+def _manifest_text(spec: ProtocolSource, originals_dir: Path | None = None) -> str:
     url = str(spec.source.url)
     if "protocol" in spec.metadata and spec.sha256 is None:
         raise OSError("Для протокола с метаданными укажите SHA-256 исходного файла")
     if spec.format == "pdf" and spec.sha256 is None:
         return _download_text(url)
-    payload = download(url)
+    original = originals_dir / f"{spec.sha256}.{spec.format}" if originals_dir and spec.sha256 else None
+    if original is not None and original.is_file():
+        with original.open("rb") as file:
+            payload = file.read(MAX_DOWNLOAD_BYTES + 1)
+        if len(payload) > MAX_DOWNLOAD_BYTES:
+            raise OSError("Размер сохранённого документа превышает 32 МиБ")
+    else:
+        payload = download(url)
     if spec.sha256 and hashlib.sha256(payload).hexdigest() != spec.sha256:
         raise OSError("SHA-256 протокола не совпадает с манифестом")
     if spec.format == "docx":

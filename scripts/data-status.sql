@@ -31,6 +31,7 @@ SELECT candidate->>'status' AS status, outcome, count(*) AS records
 FROM candidate_results GROUP BY 1, 2 ORDER BY 1, 2;
 
 SELECT count(*) AS active_events,
+       count(DISTINCT e.payload->>'inn') AS companies_with_active_events,
        count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM companies c WHERE c.inn=e.payload->>'inn'))
            AS absent_from_current_registry,
        count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM triggers t WHERE t.event_id=e.event_id))
@@ -45,6 +46,27 @@ SELECT count(*) AS trigger_rows,
                          THEN jsonb_array_length(payload->'additional') ELSE 0 END), 0)
          AS additional_recommendations
 FROM triggers;
+-- Count matching rules separately from consolidated product recommendations.
+WITH matched AS (
+    SELECT t.event_id, e.payload->>'inn' AS inn, r.rule_id
+    FROM triggers t JOIN events e USING(event_id)
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(t.payload->'matched_rule_ids')='array'
+             AND jsonb_array_length(t.payload->'matched_rule_ids') > 0
+             THEN t.payload->'matched_rule_ids' ELSE jsonb_build_array(t.rule_id) END
+    ) AS r(rule_id)
+)
+SELECT count(DISTINCT rule_id) AS distinct_confirmed_rules,
+       count(DISTINCT (event_id, rule_id)) AS event_rule_matches
+FROM matched;
+SELECT to_regclass('recommendation_events') IS NOT NULL AS has_recommendations \gset
+\if :has_recommendations
+SELECT count(*) AS projected_events, count(DISTINCT inn) AS projected_companies,
+       count(*) FILTER (WHERE needs_review) AS projected_needing_review,
+       count(*) FILTER (WHERE valid_until < CURRENT_DATE) AS expired_projections
+FROM recommendation_events;
+SELECT count(*) AS projection_queue FROM recommendation_dirty;
+\endif
 SELECT count(*) AS notifications FROM notifications;
 SELECT kind, count(*) AS archived_materials FROM demo_materials GROUP BY 1 ORDER BY 1;
 SELECT to_regclass('sector_programs') IS NOT NULL AS has_sector \gset

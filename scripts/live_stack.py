@@ -47,6 +47,12 @@ def validate_config(config, project, database, volume):
     for service in ("api", "worker", "migrate", "frontend"):
         if services[service]["image"] != f"{project}-app":
             raise ValueError(f"{service}: имя образа не соответствует выбранному проекту")
+    sources = services.get("sources", {}).get("environment", {})
+    if int(sources.get("NEWS_PARSE_INTERVAL_SECONDS", "0")) > 0:
+        configured = (sources.get("LLM_API_KEY") and sources.get("LLM_MODEL")
+                      if sources.get("LLM_BASE_URL") else sources.get("DEEPSEEK_API_KEY"))
+        if not configured:
+            raise ValueError("Новостной ML включён, но настройки модели отсутствуют в sources")
 
 
 def validate_publication(before, after, selection_count, rules, expected_rules=64):
@@ -91,7 +97,13 @@ def upgrade(args):
             raise ValueError("У существующего контейнера нет пароля PostgreSQL")
         env["POSTGRES_PASSWORD"] = password
 
-    compose = ["docker", "compose", "--env-file", str(env_file), "-p", project,
+    compose = ["docker", "compose"]
+    if args.base_env_file:
+        base_env_file = Path(args.base_env_file).resolve()
+        if not base_env_file.is_file():
+            raise ValueError("Базовый env-файл отсутствует")
+        compose += ["--env-file", str(base_env_file)]
+    compose += ["--env-file", str(env_file), "-p", project,
                "-f", str(ROOT / "docker-compose.yml")]
     if args.proxy:
         compose += ["-f", str(ROOT / "deploy/compose.live.yml")]
@@ -175,6 +187,7 @@ def upgrade(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", default=str(ROOT / ".env.live"))
+    parser.add_argument("--base-env-file", help="Optional base settings; the target env-file takes precedence")
     parser.add_argument("--project", default="factscope-live")
     parser.add_argument("--database", default="factscope_live")
     parser.add_argument("--volume", default="factscope-live_pgdata")

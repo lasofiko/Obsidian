@@ -224,3 +224,33 @@ def test_gosplan_failure_delivers_verified_manifest_bytes_before_reporting_error
     monkeypatch.setattr(tenders, "download", lambda _: payload + b"mismatch")
     with pytest.raises(OSError, match="SHA-256"):
         list(collect_documents())
+
+
+def test_manifest_reuses_hashed_original_without_network(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from collectors import tenders
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Итог закупки</w:t></w:r></w:p></w:body></w:document>')
+    payload = buffer.getvalue()
+    sha = hashlib.sha256(payload).hexdigest()
+    manifest = tmp_path / "protocols.json"
+    manifest.write_text(json.dumps([{"document_id": "cached", "source": {"name": "РАД", "url": "https://example.test/doc"},
+                                    "format": "docx", "sha256": sha, "metadata": {"protocol": {"purchase_number": NUMBER}}}]))
+    originals = tmp_path / "procurement-corpus"
+    originals.mkdir()
+    original = originals / f"{sha}.docx"
+    original.write_bytes(payload)
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setattr(tenders, "download", lambda _: (_ for _ in ()).throw(OSError("network unavailable")))
+    record, = collect_documents()
+    assert record.text == "Итог закупки" and record.source_record_id == "cached"
+    original.write_bytes(payload + b"corrupt")
+    with pytest.raises(OSError, match="SHA-256"):
+        list(collect_documents())

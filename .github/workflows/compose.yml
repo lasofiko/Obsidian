@@ -21,13 +21,15 @@ jobs:
       - name: Verify committed dependency lock
         run: git ls-files --error-unmatch uv.lock
       - name: Static syntax checks and startup guard tests
-        run: make lint
+        run: |
+          make lint
+          python3 -m unittest discover -s scripts -p 'test_deploy_live.py'
       - name: Validate local, demo and live Compose configuration
         run: make config-check
       - name: Build and test PostgreSQL, worker, Streamlit and Caddy
         run: make test
   deploy-demo:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET != 'live'
     needs: integration
     environment: public-demo
     concurrency:
@@ -84,3 +86,66 @@ jobs:
         run: |
           test "$(curl --proto '=https,http' --retry 8 --retry-delay 3 --retry-connrefused \
             --max-time 10 -fsS "${PUBLIC_URL%/}/_stcore/health")" = ok
+  deploy-live:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET == 'live'
+    needs: integration
+    environment: production
+    concurrency:
+      group: factscope-production
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check the current main revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head_sha" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping an older revision of main."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.revision.outputs.deploy == 'true'
+        with:
+          persist-credentials: false
+      - name: Update the existing production stack
+        if: steps.revision.outputs.deploy == 'true'
+        env:
+          SSH_HOST: ${{ vars.LIVE_SSH_HOST }}
+          SSH_USER: ${{ vars.LIVE_SSH_USER }}
+          SSH_KNOWN_HOSTS: ${{ vars.LIVE_SSH_KNOWN_HOSTS }}
+          SSH_PRIVATE_KEY: ${{ secrets.LIVE_SSH_PRIVATE_KEY }}
+          PUBLIC_URL: ${{ vars.LIVE_PUBLIC_URL }}
+        shell: bash
+        run: |
+          : "${SSH_HOST:?Configure LIVE_SSH_HOST}"
+          : "${SSH_USER:?Configure LIVE_SSH_USER}"
+          : "${SSH_KNOWN_HOSTS:?Configure LIVE_SSH_KNOWN_HOSTS}"
+          : "${SSH_PRIVATE_KEY:?Configure LIVE_SSH_PRIVATE_KEY}"
+          : "${PUBLIC_URL:?Configure LIVE_PUBLIC_URL}"
+          [[ "$PUBLIC_URL" == https://factscope.ru || "$PUBLIC_URL" == https://factscope.ru/ ]]
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset SSH_PRIVATE_KEY
+          git archive --format=tar.gz "$GITHUB_SHA" | ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" -- "$SSH_USER@$SSH_HOST" \
+            "set -eu; release=\$HOME/factscope-live/releases/$GITHUB_SHA; mkdir -p \"\$release\"; tar -xzf - -C \"\$release\"; exec python3 \"\$release/scripts/deploy_live.py\""
+      - name: Check public HTTPS endpoint
+        if: steps.revision.outputs.deploy == 'true'
+        env:
+          PUBLIC_URL: ${{ vars.LIVE_PUBLIC_URL }}
+        run: |
+          : "${PUBLIC_URL:?Configure LIVE_PUBLIC_URL}"
+          [[ "$PUBLIC_URL" == https://factscope.ru || "$PUBLIC_URL" == https://factscope.ru/ ]]
+          test "$(curl --proto '=https' --retry 8 --retry-delay 3 --retry-connrefused \
+            --max-time 15 -fsS "${PUBLIC_URL%/}/_stcore/health")" = ok

@@ -32,6 +32,17 @@ class LiveStackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config(config, "factscope-live", "factscope_live", "factscope-live_pgdata")
 
+    def test_enabled_news_parser_requires_configured_model(self):
+        config = self.config()
+        config["services"]["sources"] = {"environment": {
+            "NEWS_PARSE_INTERVAL_SECONDS": "300", "LLM_BASE_URL": "https://example.org/v1",
+            "LLM_MODEL": "model", "LLM_API_KEY": "",
+        }}
+        with self.assertRaises(ValueError):
+            validate_config(config, "factscope-live", "factscope_live", "factscope-live_pgdata")
+        config["services"]["sources"]["environment"]["LLM_API_KEY"] = "test"
+        validate_config(config, "factscope-live", "factscope_live", "factscope-live_pgdata")
+
     def test_worker_must_use_the_same_database(self):
         config = self.config()
         config["services"]["worker"] = {"image": "factscope-live-app", "environment": {
