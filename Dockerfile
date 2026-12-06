@@ -13,7 +13,6 @@ RUN groupadd --gid 10001 factscope && useradd --uid 10001 --gid 10001 --create-h
     && install -d -o factscope -g factscope /app/tender-cache
 COPY backend backend
 COPY frontend frontend
-COPY .streamlit/config.toml .streamlit/config.toml
 COPY collectors collectors
 COPY ml ml
 COPY configs configs
@@ -24,6 +23,6 @@ COPY data/evaluation/development.json data/evaluation/development.json
 COPY tests tests
 # COPY preserves local file modes. Make packaged code and fixtures readable
 # by the unprivileged runtime user, without changing their ownership.
-RUN chmod -R a+rX backend frontend collectors ml configs migrations shared tests .streamlit data \
+RUN chmod -R a+rX backend frontend collectors ml configs migrations shared tests data \
     pyproject.toml uv.lock alembic.ini
 USER factscope

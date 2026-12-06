@@ -96,6 +96,9 @@ docker compose -p factscope-second down
 
 У каждого имени проекта свои сеть, PostgreSQL и кеш ГосПлан. Каталоги исходных архивов и снимков на хосте выбираются отдельно через `TENDER_INPUT_DIR` и `MSP_DATA_DIR`. Для независимых наборов файлов укажите разные каталоги.
 
+При запуске вне Docker добавьте `--server.enableStaticServing=true` к команде
+`streamlit run frontend/app.py`, чтобы загружались изображения и шрифты.
+
 Шаблон `.env.example` задаёт имя проекта `factscope`. Для уже созданных стендов используйте их прежнее имя Compose-проекта и действующие реквизиты базы. Порты API и Streamlit по умолчанию слушают только loopback.
 
 ### PostgreSQL и миграции
