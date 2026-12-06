@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="340" viewBox="0 0 920 340" role="img" aria-labelledby="title description">
+  <title id="title">От протокола к сигналу</title>
+  <desc id="description">Пример DEV-01. Протокол от 6 мая 2026 года называет ООО «РЕГИОН-ЮГ» победителем. Сверка по ИНН 6163219921 находит малое предприятие в Ростовской области. Менеджеру предлагается обсудить кредит на исполнение контракта.</desc>
+  <rect x="1" y="1" width="918" height="338" rx="18" fill="#141516" stroke="#424244"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="32" y="51" fill="#f3f0e9" font-size="29" font-weight="700">От протокола к сигналу</text>
+    <text x="887" y="46" text-anchor="end" fill="#b9b8b4" font-size="14">Пример DEV-01</text>
+
+    <rect x="31.5" y="76.5" width="392" height="180" rx="12" fill="#1a1e25" stroke="#424954"/>
+    <g transform="translate(52 94)" fill="none" stroke="#acbddb" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 1h9l5 5v13H3z M12 1v6h5 M6 11h8 M6 14.5h6"/>
+    </g>
+    <text x="81" y="110" fill="#bdcbe2" font-size="14" font-weight="700">Итоговый протокол</text>
+    <g fill="#f3f0eb" font-size="20">
+      <text x="52" y="148">По результатам ранжировки заявок</text>
+      <text x="52" y="175">признать Победителем запроса цен:</text>
+      <text x="52" y="202" font-weight="700">ООО «РЕГИОН-ЮГ»</text>
+    </g>
+    <text x="52" y="237" fill="#b4bbc6" font-size="14">06.05.2026 · № 0171-КА-26-2</text>
+
+    <path d="M437 166h43m-10-10 10 10-10 10" fill="none" stroke="#ff8138" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="495.5" y="76.5" width="393" height="180" rx="12" fill="#231e1a" stroke="#58453b"/>
+    <g transform="translate(516 93)" fill="none" stroke="#ff995f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1.5" y="2.5" width="19" height="16" rx="2.4"/>
+      <path d="M2 7.5h18 M6 13h6"/>
+    </g>
+    <text x="548" y="110" fill="#ffb28b" font-size="14" font-weight="700">Что обсудить с компанией</text>
+    <g fill="#f7f1e9" font-size="25" font-weight="700">
+      <text x="516" y="149">Кредит на исполнение</text>
+      <text x="516" y="178">контракта</text>
+    </g>
+    <g fill="#d2c8bc" font-size="16">
+      <text x="516" y="212">Подрядчику могут понадобиться средства</text>
+      <text x="516" y="234">на материалы до оплаты контракта.</text>
+    </g>
+
+    <path d="M32 278.5h856" fill="none" stroke="#3b3b3c"/>
+    <g transform="translate(33 296)" fill="none" stroke="#acbddb" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="9" cy="9" r="8"/><path d="m5 9 2.8 2.8 5-6"/>
+    </g>
+    <text x="63" y="310" fill="#c0c6d0" font-size="15">Сверка с реестром МСП</text>
+    <text x="293" y="310" fill="#f3f0e9" font-size="16" font-weight="700">ИНН 6163219921</text>
+    <text x="887" y="310" text-anchor="end" fill="#c4c2bd" font-size="16">Малое предприятие · Ростовская область</text>
+  </g>
+</svg>

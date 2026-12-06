@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="577" viewBox="0 0 384 577" role="img" aria-labelledby="title description">
+  <title id="title">Архитектура FactScope</title>
+  <desc id="description">Worker обрабатывает очередь и сверяет данные по реестру МСП ФНС. Проверка событий и правила дают карточки или записи диагностики. Отдельная обработка приказов даёт отраслевые подборки. PostgreSQL хранит данные, FastAPI отдаёт их по HTTP, Streamlit показывает кабинет.</desc>
+  <rect x="1" y="1" width="382" height="575" rx="16" fill="#141516" stroke="#424244"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="17" y="33" fill="#f3f0e9" font-size="21" font-weight="700">Как данные попадают в кабинет</text>
+
+    <rect x="16.5" y="51.5" width="351" height="350" rx="11" fill="#1a1918" stroke="#665040"/>
+    <text x="31" y="80" fill="#ffb28b" font-size="20" font-weight="700">Worker</text>
+    <text x="31" y="102" fill="#d2c8bc" font-size="14">Очередь документов · реестр МСП ФНС</text>
+    <path d="M31 116.5h322" stroke="#43403d" fill="none"/>
+
+    <text x="31" y="140" fill="#bdcbe2" font-size="14">Протоколы, акты и размеченные новости</text>
+    <path d="M34 148v13m-4-4 4 4 4-4" stroke="#98aac7" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="46" y="168" fill="#f3f0e9" font-size="18" font-weight="700">ML и проверка события</text>
+    <g fill="#d2cdc6" font-size="14">
+      <text x="46" y="191">ИНН, роль компании и цитата</text>
+      <text x="46" y="213">Подтверждено + правило YAML → карточка</text>
+      <text x="46" y="234">Сведения не подтверждены → диагностика</text>
+    </g>
+
+    <path d="M31 252.5h322" stroke="#43403d" fill="none"/>
+    <text x="31" y="276" fill="#bdcbe2" font-size="14">Приказы об отборе и поправки к ним</text>
+    <path d="M34 284v13m-4-4 4 4 4-4" stroke="#98aac7" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="46" y="304" fill="#f3f0e9" font-size="18" font-weight="700">Отраслевой радар</text>
+    <g fill="#d2cdc6" font-size="14">
+      <text x="46" y="328">Регион и основной ОКВЭД компании</text>
+      <text x="46" y="350">Срок отбора и условия программы</text>
+      <text x="46" y="372">Результат → подборка компаний</text>
+    </g>
+
+    <path d="M39 402v18m-5-6 5 6 5-6" stroke="#ff8138" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16.5" y="424.5" width="351" height="133" rx="10" fill="#1e1e1f" stroke="#484849"/>
+    <g fill="#f3f0e9" font-size="16" font-weight="700">
+      <text x="31" y="452">PostgreSQL</text>
+      <text x="31" y="494">FastAPI</text>
+      <text x="31" y="536">Streamlit</text>
+    </g>
+    <g fill="#c6c3bd" font-size="13">
+      <text x="138" y="452">Реестр, документы и результаты</text>
+      <text x="138" y="494">Данные кабинета по HTTP</text>
+      <text x="138" y="536">Лента, радар и аналитика</text>
+    </g>
+    <g stroke="#ff8138" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M39 458v14m-4-5 4 5 4-5"/>
+      <path d="M39 500v14m-4-5 4 5 4-5"/>
+    </g>
+  </g>
+</svg>
