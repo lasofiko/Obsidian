@@ -1,8 +1,13 @@
+import json
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 from backend.api import assistant
 from backend.main import app
+from ml import card_assistant
+from ml.llm_adapter import ChatCompletionsAdapter, ClassificationError
 
 REFERENCE = "1" * 64
 SOURCE = "https://example.test/tender/1"
@@ -37,6 +42,47 @@ def test_reads_current_event_and_uses_original_source(monkeypatch):
     answer = post("event", "Где доказательство?", reference=REFERENCE)
     assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
     assert answer.json()["citations"] == [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]
+
+
+def test_model_explains_the_saved_event_and_preserves_citations(monkeypatch):
+    monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "1")
+    monkeypatch.setattr(assistant.recommendations, "recommendation_detail", lambda *a, **k: project())
+    monkeypatch.setattr(card_assistant, "model_from_environment", lambda **kw:
+                        ChatCompletionsAdapter("https://api.deepseek.com", "test", "deepseek-flash"))
+    answer_text = "Комиссия объявила победителя. С ним можно обсудить кредит на исполнение контракта."
+
+    def complete(adapter, prompt, context):
+        assert adapter.timeout == 6 and adapter.disable_thinking
+        data = json.loads(context)
+        assert data["тема"] == "почему сработало правило"
+        assert "Кредит на исполнение контракта" in data["проверенный ответ"]
+        assert data["доказательства"] == [QUOTE]
+        assert "личная пометка" not in context and SOURCE not in context
+        return json.dumps({"answer": answer_text})
+
+    monkeypatch.setattr(ChatCompletionsAdapter, "complete_json", complete)
+    response = post("recommendation", "Почему сработал сигнал? личная пометка", reference=REFERENCE)
+    assert response.status_code == 200
+    assert response.json() == {"mode": "card", "answer": answer_text,
+                               "citations": [{"quote": QUOTE, "source_url": SOURCE, "name": "ЕИС"}]}
+
+
+@pytest.mark.parametrize("model_output", [None, "{}", '{"answer":"Выдан кредит на 800000 рублей"}'])
+def test_bad_model_answer_returns_the_saved_explanation(monkeypatch, model_output):
+    monkeypatch.setenv("ASSISTANT_LLM_ENABLED", "1")
+    monkeypatch.setattr(assistant.recommendations, "recommendation_detail", lambda *a, **k: project())
+    monkeypatch.setattr(card_assistant, "model_from_environment", lambda **kw:
+                        ChatCompletionsAdapter("https://api.deepseek.com", "test", "deepseek-flash"))
+
+    def complete(*args):
+        if model_output is None:
+            raise ClassificationError("Шлюз недоступен")
+        return model_output
+
+    monkeypatch.setattr(ChatCompletionsAdapter, "complete_json", complete)
+    answer = post("recommendation", "Почему сработал сигнал?", reference=REFERENCE).json()
+    assert "Кредит на исполнение контракта" in answer["answer"]
+    assert answer["citations"][0]["quote"] == QUOTE
 
 
 def test_recommendation_uses_active_products_and_server_score(monkeypatch):
