@@ -235,11 +235,6 @@ html:has(.studio-page-analytics) .st-key-studio_section h2 {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
-.st-key-studio_top [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
-    align-items: flex-end;
-    gap: 4px;
-}
-
 html:has(.studio-page-home) [data-testid="stMain"] { scroll-snap-type: y mandatory; }
 html:has(.studio-page-home) [data-testid="stMainBlockContainer"] { padding-block: 0; }
 html:has(.studio-page-home) [data-testid="stVerticalBlock"] { gap: 0; }
@@ -1037,4 +1032,3 @@ html:has(.studio-theme-dark) {
     overflow-wrap: anywhere;
     margin-inline: 0;
 }
-.st-key-factscope_ai_panel [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }

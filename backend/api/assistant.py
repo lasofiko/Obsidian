@@ -4,7 +4,10 @@ from pydantic import TypeAdapter, ValidationError
 
 from backend.api.recommendations import optional_manager
 from backend.assistant_llm import IntentModel
-from backend.card_assistant import HELP, INN_IN_QUESTION, event_card, explain, intent, projected_card
+from backend.card_assistant import (
+    HELP, INN_IN_QUESTION, citations_for, citations_for_events, event_card, explain, intent,
+    projected_card, reason_lines, score_lines,
+)
 from backend.database.events import list_candidates
 from backend.models.recommendation import RecommendationFilters
 from backend.repositories import recommendations
@@ -18,6 +21,13 @@ intent_model = IntentModel()
 EVIDENCE = TypeAdapter(EvidenceItem)
 REVIEW_STATUS = {"winner_conflict": "Обнаружено противоречие между документами",
                  "no_matching_rule": "Продуктовое правило не сработало"}
+OVERVIEW_TITLES = {
+    "overview": "Компании с верхних позиций текущей подборки",
+    "reason": "С чего начать в текущей подборке",
+    "summary": "События в верхней части текущей подборки",
+    "score": "Приоритет компаний в текущей подборке",
+    "evidence": "Подтверждения по верхним позициям текущей подборки",
+}
 
 
 def candidate_card(request):
@@ -51,24 +61,63 @@ def candidate_card(request):
     return {**candidate, "status": status, "diagnostic": True, "evidence": verified, "triggers": []}
 
 
-def explain_overview(focus, manager):
-    if focus != "overview":
+def explain_overview(focus, manager, question):
+    if focus == "navigation":
         return Explanation(mode="navigation", answer=HELP)
+    if focus == "risk":
+        return Explanation(mode="navigation", answer=(
+            "Откройте раздел «Риск-события» в рекомендациях или задайте вопрос из карточки компании. "
+            "Помощник покажет сохранённые сведения и документы по выбранной компании."
+        ))
+    topic = question.casefold()
+    if focus not in OVERVIEW_TITLES or (focus == "reason" and not any(
+        word in topic for word in ("компани", "рекоменд", "в работу", "продукт", "сигнал",
+                                   "правил", "сработа", "выборк", "подборк")
+    )):
+        return Explanation(mode="insufficient", answer=(
+            "Задайте вопрос о подборке или откройте карточку нужной компании. "
+            "Например, спросите «Кого взять в работу и почему?»"
+        ))
+
     page = recommendations.list_recommendations(RecommendationFilters(limit=3), manager)
     if not page["items"]:
         message = ("Подборка обновляется. Повторите запрос после обработки событий." if page["updating"]
                    else "В текущей подборке нет подходящих компаний.")
         return Explanation(mode="insufficient", answer=message)
-    lines = ["Компании с верхних позиций текущей подборки"]
+    lines = [OVERVIEW_TITLES[focus]]
+    evidence_groups = []
     for row in page["items"]:
-        lines.append(f"{row['company_name']} · ИНН {row['company_id']} · приоритет {row['score']:g} из 100")
-    return Explanation(mode="card", answer="\n".join(lines))
+        heading = f"{row['company_name'][:220]} · ИНН {row['company_id']}"
+        if row.get("score") is not None:
+            heading += f" · приоритет {row['score']:g} из 100"
+        detail = recommendations.recommendation_detail(row["id"], limit=1) if row.get("id") else None
+        event = next((item for item in (detail or {}).get("events", []) if item["event_id"] == row["id"]), None)
+        if not event:
+            lines.append(heading)
+            continue
+        card = projected_card(detail, event)
+        citations = citations_for(card["evidence"])
+        evidence_groups.append(citations)
+        details = [heading]
+        if description := card.get("description"):
+            details.append(description[:320])
+        if focus in ("reason", "overview"):
+            details.extend(line[:320] for line in reason_lines(card)[:2])
+        elif focus == "score":
+            details.extend(score_lines(row)[1:4])
+        elif focus == "evidence" and not citations:
+            details.append("Подтверждающий фрагмент для этой позиции не сохранён.")
+        lines.append("\n".join(details))
+    return Explanation(mode="card", answer="\n\n".join(lines)[:4000], citations=citations_for_events(evidence_groups))
 
 
 @router.post("/explain", response_model=Explanation)
 def explain_card(request: AssistantRequest, response: Response, manager=Depends(optional_manager)):
     response.headers["Cache-Control"] = "private, no-store" if manager else "no-store"
-    focus, model_used = intent_model.resolve(request.question, request.kind, intent(request.question))
+    fallback = intent(request.question)
+    if request.kind == "overview" and fallback == "unknown" and "кого взять в работу" in request.question.casefold():
+        fallback = "overview"
+    focus, model_used = intent_model.resolve(request.question, request.kind, fallback)
     answer = explain_request(request, manager, focus, model_used)
     if model_used:
         return answer.model_copy(update={"model_used": True})
@@ -79,7 +128,7 @@ def explain_request(request, manager, focus, model_used):
     if request.kind == "overview":
         if INN_IN_QUESTION.search(request.question):
             return Explanation(mode="insufficient", answer="Откройте карточку компании, о которой задан вопрос.")
-        return explain_overview(focus, manager)
+        return explain_overview(focus, manager, request.question)
     if request.kind == "candidate":
         return explain(candidate_card(request), request.question, focus=focus)
 
@@ -92,9 +141,10 @@ def explain_request(request, manager, focus, model_used):
             raise HTTPException(404, "Рекомендация больше недоступна. Обновите ленту.")
         card = projected_card(detail, event)
         if focus == "summary":
-            card["related_summaries"] = [
-                f"Связанное событие · {row['summary']['description'][:320]}"
+            card["related_events"] = [
+                projected_card(detail, row)
                 for row in detail["events"] if row["event_id"] != request.reference and not row["needs_review"]
+                and row["summary"].get("description")
             ][:3]
     else:
         rows = select_events(event_id=request.reference)
