@@ -38,3 +38,5 @@ class Explanation(BaseModel):
     mode: Literal["card", "navigation", "insufficient"]
     answer: str = Field(max_length=4000)
     citations: list[Citation] = Field(default_factory=list, max_length=5)
+    model_used: bool = False
+    model_summary: str | None = Field(default=None, max_length=1600)

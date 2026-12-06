@@ -1,20 +1,20 @@
 """Read-only views for the FactScope assistant."""
-import os
-
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import TypeAdapter, ValidationError
 
 from backend.api.recommendations import optional_manager
+from backend.assistant_llm import IntentModel
 from backend.card_assistant import HELP, INN_IN_QUESTION, event_card, explain, intent, projected_card
 from backend.database.events import list_candidates
 from backend.models.recommendation import RecommendationFilters
 from backend.repositories import recommendations
 from backend.repositories.selection import select_events
-from ml.card_assistant import rephrase
+from ml.card_assistant import select_summary
 from shared.card_assistant import AssistantRequest, Explanation
 from shared.contracts import EvidenceItem
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
+intent_model = IntentModel()
 EVIDENCE = TypeAdapter(EvidenceItem)
 REVIEW_STATUS = {"winner_conflict": "Обнаружено противоречие между документами",
                  "no_matching_rule": "Продуктовое правило не сработало"}
@@ -68,7 +68,14 @@ def explain_overview(focus, manager):
 @router.post("/explain", response_model=Explanation)
 def explain_card(request: AssistantRequest, response: Response, manager=Depends(optional_manager)):
     response.headers["Cache-Control"] = "private, no-store" if manager else "no-store"
-    focus = intent(request.question)
+    focus, model_used = intent_model.resolve(request.question, request.kind, intent(request.question))
+    answer = explain_request(request, manager, focus, model_used)
+    if model_used:
+        return answer.model_copy(update={"model_used": True})
+    return answer
+
+
+def explain_request(request, manager, focus, model_used):
     if request.kind == "overview":
         if INN_IN_QUESTION.search(request.question):
             return Explanation(mode="insufficient", answer="Откройте карточку компании, о которой задан вопрос.")
@@ -104,6 +111,9 @@ def explain_card(request: AssistantRequest, response: Response, manager=Depends(
     if not risks and focus == "risk" and any(trigger["type"] == "risk" for trigger in card.get("triggers", [])):
         risks = [card]
     answer = explain(card, request.question, focus=focus, score=score, risks=risks)
-    if os.getenv("ASSISTANT_LLM_ENABLED") == "1" and not card.get("hold") and card.get("eligible") is not False:
-        return rephrase(answer, focus)
+    # Send card data only for an active, unrestricted recommendation.
+    if (not model_used and focus in {"summary", "reason"} and not INN_IN_QUESTION.search(request.question)
+            and not card.get("hold") and not card.get("has_risk") and not card.get("risk_review")
+            and card.get("eligible") is True):
+        return select_summary(answer, focus, model=intent_model)
     return answer
