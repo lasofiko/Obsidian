@@ -18,6 +18,7 @@ if page != 'analytics':
 def test_filters_reappear_after_navigation_and_can_be_cleared():
     app = filter_app()
     app.text_input(key='studio_filter_search').set_value('тест').run()
+    assert any('Поиск · тест' in markup.value for markup in app.html)
     app.selectbox(key='studio_filter_region').select('Москва').run()
     assert app.session_state['studio_applied_filters'] == {'search': 'тест'}
     app.button(key='studio_apply').click().run()

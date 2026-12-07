@@ -1,21 +1,32 @@
 # Optional production overlay for the existing real-data project.
 # Do not combine with compose.demo.yml or the demo importer.
 services:
+  api:
+    environment:
+      FACTSCOPE_MODE: production
+      FACTSCOPE_API_KEY: ${FACTSCOPE_API_KEY:?Set FACTSCOPE_API_KEY in the deployment environment}
+  worker:
+    environment:
+      FACTSCOPE_MODE: production
   frontend:
     environment:
+      FACTSCOPE_MODE: production
+      FACTSCOPE_API_KEY: ${FACTSCOPE_API_KEY:?Set FACTSCOPE_API_KEY in the deployment environment}
       FACTSCOPE_DEMO_DATA: "0"
       FACTSCOPE_FRONTEND_MODE: api
       API_URL: http://api:8000
   proxy:
     image: caddy:2-alpine
     environment:
-      FACTSCOPE_SITE_ADDRESS: "${FACTSCOPE_SITE_ADDRESS:-:80}"
+      FACTSCOPE_LIVE_SITE_ADDRESS: ${FACTSCOPE_LIVE_SITE_ADDRESS:?Set FACTSCOPE_LIVE_SITE_ADDRESS to the HTTPS hostname}
+      FACTSCOPE_UI_AUTH_USER: ${FACTSCOPE_UI_AUTH_USER:-factscope}
+      FACTSCOPE_UI_AUTH_HASH: ${FACTSCOPE_UI_AUTH_HASH:?Set FACTSCOPE_UI_AUTH_HASH to a Caddy password hash}
     ports:
       - "${FACTSCOPE_HTTP_PORT:-80}:80"
       - "${FACTSCOPE_HTTPS_PORT:-443}:443"
     volumes:
       - type: bind
-        source: ./deploy/Caddyfile
+        source: ./deploy/Caddyfile.live
         target: /etc/caddy/Caddyfile
         read_only: true
         bind: {create_host_path: false}
@@ -23,6 +34,9 @@ services:
       - caddy-config:/config
     depends_on:
       frontend: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
     restart: unless-stopped
 
 volumes:

@@ -14,7 +14,7 @@ from ml.deduplicator import normalize_lot
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_text
 from ml.news_parser import NEGATED_PRODUCTION_ACTION, NewsEvent, _validate_evidence
 from ml.rad_protocol import ProtocolMetadataError, protocol_lots, rad_source_lot
-from ml.validator import INN, _winner_references, validate_protocol
+from ml.validator import INN, UNCONFIRMED_TENDER_IDENTITY, _winner_references, validate_protocol
 from shared.contracts import LocatedEvidence, RawRecord
 
 TENDER_KEY = re.compile(r"eis:([0-9]{11}|[0-9]{19}):(.{1,48})")
@@ -154,6 +154,9 @@ def _tender_rejection(candidate, record):
                         scope_evidence=proof["scope"], revision=candidate.revision)
     source_lot = rad_source_lot(protocol, purchase, candidate.inn) if record.source_url.host == "tender.lot-online.ru" else None
     validation = validate_protocol(record.text, facts, source_lot=source_lot)
-    if validation.error and validation.error.startswith("В лоте найдены одноимённые участники"):
+    if validation.error and (
+        validation.error == UNCONFIRMED_TENDER_IDENTITY
+        or validation.error.startswith("В лоте найдены одноимённые участники")
+    ):
         return validation.error
     return None

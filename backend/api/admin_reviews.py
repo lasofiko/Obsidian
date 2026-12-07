@@ -2,10 +2,10 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
-from backend.api.recommendations import require_manager
+from backend.api.recommendations import optional_manager, require_manager
 from backend.repositories import admin_reviews
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -34,9 +34,19 @@ def require_admin(response: Response, manager=Depends(require_manager)):
     return manager
 
 
+def require_operational_admin(request: Request, response: Response, manager=Depends(optional_manager)):
+    if request.app.state.mode != "local":
+        require_admin(response, require_manager(manager))
+
+
 @router.get("/session")
 def session(actor=Depends(require_admin)):
     return {"name": actor["name"]}
+
+
+@router.get("/quality")
+def quality(actor=Depends(require_admin)):
+    return admin_reviews.quality_summary()
 
 
 @router.get("/reviews/{view}")

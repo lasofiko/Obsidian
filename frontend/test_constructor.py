@@ -124,8 +124,11 @@ def test_api_success(monkeypatch):
         def response(url, **kwargs):
             from unittest.mock import Mock
             result = Mock()
-            if url.endswith("/api/pipeline/status"):
-                result.json.return_value = None
+            if url.endswith("/api/data-status"):
+                result.json.return_value = {"state": "current", "collected_documents": 1,
+                                            "processed_documents": 1, "verified_events": 1,
+                                            "pending_documents": 0, "last_run_finished_at": None,
+                                            "last_successful_run_at": None}
                 return result
             if url.endswith("/filters"):
                 result.json.return_value = {"event_types": ["construction_tender_won"]}
@@ -226,8 +229,7 @@ def test_cancelled_card_disappears_from_applied_selection(monkeypatch):
     monkeypatch.setenv("FACTSCOPE_FRONTEND_MODE", "api")
     event_type = current[0]["event_type"]
     monkeypatch.setattr(studio, "load_filter_options", lambda: {"event_types": [event_type]})
-    monkeypatch.setattr(studio, "load_candidates", lambda: [])
-    monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
+    monkeypatch.setattr(studio, "pipeline_summary", lambda **_: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: list(current))
     monkeypatch.setattr(notifications, "load_notifications", lambda _after: [])
     page = AppTest.from_file("app.py")

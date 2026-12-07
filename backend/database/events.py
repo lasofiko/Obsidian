@@ -2,6 +2,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
+from backend.repositories.documents import mark_processed as finish_queue_record, owns_claim
 from backend.repositories.registry import engine
 
 _COURT_KEY = re.compile(
@@ -15,7 +16,7 @@ def list_events():
 
     with engine.begin() as connection:
         rows = connection.exec_driver_sql(
-            "SELECT payload FROM events ORDER BY created_at DESC, event_id"
+            "SELECT payload FROM visible_events ORDER BY created_at DESC, event_id"
         ).fetchall()
         return enrich_events(connection, [row[0] for row in rows])
 
@@ -187,10 +188,13 @@ def save_result(document, candidate, event, raw_record_id=None, detail=None):
         return _save_locked_result(conn, document, candidate, event, raw_record_id, detail)
 
 
-def save_queue_result(document, candidate, event, raw_record_id, detail, cancellations):
+def save_queue_result(document, candidate, event, raw_record_id, detail, cancellations, *, run_id, hold_source_reason=None):
     with engine.begin() as conn:
-        if _processed_at(conn, raw_record_id):
+        if not owns_claim(conn, raw_record_id, run_id):
             return 0, 0
+        if hold_source_reason is not None:
+            conn.exec_driver_sql("UPDATE sector_programs SET reason=%s WHERE source_url=%s AND reason IS NULL",
+                                 (hold_source_reason, str(document.source.url)))
         processed = 1
         if cancellations:
             processed += _save_prior_cancellations(conn, candidate, cancellations)
@@ -307,5 +311,5 @@ def _save_locked_result(conn, document, candidate, event, raw_record_id, detail,
                 "AND payload->>'inn'=%s AND payload->>'event_type'=%s ON CONFLICT DO NOTHING",
                 (raw_record_id, candidate.evidence, event.event_id, event.inn, event.event_type))
         if mark_processed:
-            conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_record_id,))
+            finish_queue_record(conn, raw_record_id)
     return int(outcome == "published")

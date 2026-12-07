@@ -18,7 +18,7 @@ from backend.models.contracts import RawDocument
 from backend.models.event import Source
 from collectors.news_html import Page, article_text
 from collectors import news_sources as reference
-from collectors.news_storage import RawNews, news_lock
+from collectors.news_storage import RawNews, archive_rows, news_lock, prepare_archive_append
 from collectors.public_http import AccessDenied, PublicFetcher
 
 logger = logging.getLogger(__name__)
@@ -405,7 +405,8 @@ def sample_source(source, fetch, seen, output, *, limit, pages):
     return int(added < limit)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, on_source_result: Callable[[str, bool], None] | None = None,
+         wait_for_archive: bool = False) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", action="append", choices=SOURCES, help="по умолчанию основные источники")
     parser.add_argument("--output", type=Path)
@@ -427,23 +428,27 @@ def main(argv: list[str] | None = None) -> int:
     lock_path = output_path.with_name(output_path.name + ".lock")
     try:
         while True:
-            with news_lock(lock_path):
+            with news_lock(lock_path, blocking=wait_for_archive):
                 state = {} if args.sample else read_state(state_path)
-                with output_path.open("a+", encoding="utf-8") as output:
+                with output_path.open("a+", encoding="utf-8", errors="surrogateescape") as output:
                     output.seek(0)
-                    seen = {RawNews.model_validate_json(line).document_id for line in output}
+                    seen = {row.document_id for row in archive_rows(output, RawNews, complete_only=False)}
+                    prepare_archive_append(output)
                     errors = 0
                     for key in dict.fromkeys(args.source or DEFAULT_SOURCES):
                         source = SOURCES[key]
                         with PublicFetcher(source.origin) as client:
                             if args.sample:
-                                errors += sample_source(source, client.get, seen, output,
-                                                        limit=args.sample, pages=args.initial_pages)
+                                source_errors = sample_source(source, client.get, seen, output,
+                                                              limit=args.sample, pages=args.initial_pages)
                             else:
-                                errors += poll_source(
+                                source_errors = poll_source(
                                     source, client.get, state, lambda: save_state(state_path, state), seen, output,
                                     initial_pages=args.initial_pages, max_pages=args.max_pages,
                                 )
+                        errors += source_errors
+                        if on_source_result is not None:
+                            on_source_result(key, not source_errors)
             if not args.interval:
                 return int(bool(errors))
             time.sleep(args.interval)

@@ -276,3 +276,155 @@ class NewsParserTest(unittest.TestCase):
         self.assertEqual(export_selection(source, selected, report, 2), (2, 1))
         self.assertEqual(RawDocument.model_validate_json(selected.getvalue()), DOCUMENT)
         self.assertEqual([json.loads(line)["send_to_llm"] for line in report.getvalue().splitlines()], [True, False])
+
+
+def test_corrupt_rows_in_source_and_output_do_not_stop_news_batch(tmp_path, monkeypatch):
+    source, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    source.write_bytes(b"\xff\n" + DOCUMENT.model_dump_json().encode() + b"\n")
+    output.write_bytes(b"{invalid partial row")
+    model = Mock()
+    model.complete_json.return_value = '{"events":[]}'
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+
+    run_news_batch(source, output, limit=1, min_score=None)
+
+    assert source.read_bytes().splitlines()[0] == b"\xff"
+    assert json.loads(source.read_bytes().splitlines()[1])["status"] == "parsed"
+    assert output.read_bytes().splitlines()[0] == b"{invalid partial row"
+    assert NewsResult.model_validate_json(output.read_bytes().splitlines()[1]).document_id == DOCUMENT.document_id
+
+
+def test_scheduled_news_reuses_exact_result_across_sources_and_restart(tmp_path, monkeypatch):
+    source, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    original = DOCUMENT
+    copy = original.model_copy(update={"document_id": "copy", "source": type(original.source).model_validate(
+        {"name": original.source.name, "url": "https://example.test/other"}
+    )})
+    model = Mock()
+    model.complete_json.return_value = json.dumps({"events": [planned()]})
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+    monkeypatch.setenv("NEWS_MODEL_REVISION", "reviewed-v1")
+    source.write_text(original.model_dump_json() + "\n", encoding="utf-8")
+    initial_bytes = source.read_bytes()
+    options = dict(limit=1, min_score=None, update_status=False, reuse_equivalent=True)
+    run_news_batch(source, output, **options)
+    assert source.read_bytes() == initial_bytes
+    with source.open("a", encoding="utf-8") as file:
+        file.write(copy.model_dump_json() + "\n")
+    run_news_batch(source, output, **options)
+
+    first, second = [NewsResult.model_validate_json(line) for line in output.read_bytes().splitlines()]
+    assert second.document_id == "copy"
+    assert str(second.source.url) == "https://example.test/other"
+    assert second.events == first.events
+    assert model.complete_json.call_count == 1
+
+    monkeypatch.setenv("NEWS_MODEL_REVISION", "reviewed-v2")
+    with source.open("a", encoding="utf-8") as file:
+        file.write(original.model_copy(update={"document_id": "new-version"}).model_dump_json() + "\n")
+    run_news_batch(source, output, **options)
+    assert model.complete_json.call_count == 2
+
+
+def test_gateway_reports_only_valid_usage_without_request_data(monkeypatch, caplog):
+    import logging
+
+    response = {
+        "choices": [{"message": {"content": '{"events":[]}'}}],
+        "usage": {"prompt_tokens": 123, "completion_tokens": 45, "total_tokens": 168,
+                  "input": "private text", "prompt_cache_miss_tokens": True},
+    }
+    monkeypatch.setattr("ml.llm_adapter.urlopen", lambda *_, **__: io.BytesIO(json.dumps(response).encode()))
+    model = ChatCompletionsAdapter("https://example.test", "private-key", "pinned-model")
+    with caplog.at_level(logging.INFO, logger="ml.llm_adapter"):
+        model.complete_json("private prompt", "private document")
+    usage = json.loads(caplog.records[-1].getMessage())
+    assert usage["usage"] == {"prompt_tokens": 123, "completion_tokens": 45, "total_tokens": 168}
+    assert "private" not in repr(usage)
+
+
+def test_scheduled_index_reads_new_articles_and_rebuilds_after_replacement(tmp_path, monkeypatch):
+    from ml.news_index import NewsArchiveIndex
+
+    raw, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    original = DOCUMENT.model_copy(update={"document_id": "original"})
+    added = DOCUMENT.model_copy(update={"document_id": "appended", "text": DOCUMENT.text + "\nДополнение."})
+    final = DOCUMENT.model_copy(update={"document_id": "replacement", "text": DOCUMENT.text + "\nСведения."})
+    indexed = []
+    remember = NewsArchiveIndex._record_article
+
+    def observe(self, row, offset):
+        indexed.append(row.document_id)
+        return remember(self, row, offset)
+
+    monkeypatch.setattr(NewsArchiveIndex, "_record_article", observe)
+    model = Mock()
+    model.complete_json.return_value = json.dumps({"events": [planned()]})
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+    options = dict(limit=5, min_score=None, update_status=False, reuse_equivalent=True)
+    raw.write_text(original.model_dump_json() + "\n")
+    run_news_batch(raw, output, **options)
+    run_news_batch(raw, output, **options)
+    assert indexed == ["original"]
+    with raw.open("a") as file:
+        file.write(added.model_dump_json() + "\n")
+    run_news_batch(raw, output, **options)
+    assert indexed == ["original", "appended"]
+    replacement = tmp_path / "replacement.jsonl"
+    replacement.write_text(final.model_dump_json() + "\n")
+    replacement.replace(raw)
+    run_news_batch(raw, output, **options)
+    assert indexed == ["original", "appended", "replacement"]
+    assert model.complete_json.call_count == 3
+
+
+def test_scheduled_index_rechecks_changed_text_at_same_source_id(tmp_path, monkeypatch):
+    raw, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    raw.write_text(DOCUMENT.model_dump_json() + "\n")
+    model = Mock()
+    model.complete_json.return_value = json.dumps({"events": [planned()]})
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+    options = dict(limit=5, min_score=None, update_status=False, reuse_equivalent=True)
+    run_news_batch(raw, output, **options)
+    corrected = DOCUMENT.model_copy(update={"text": DOCUMENT.text + "\nУточнение источника."})
+    with raw.open("a") as file:
+        file.write(corrected.model_dump_json() + "\n")
+    run_news_batch(raw, output, **options)
+    assert model.complete_json.call_count == 2
+
+
+def test_scheduled_index_relinks_identical_text_when_source_name_is_corrected(tmp_path, monkeypatch):
+    raw, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    raw.write_text(DOCUMENT.model_dump_json() + "\n")
+    model = Mock()
+    model.complete_json.return_value = json.dumps({"events": [planned()]})
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+    options = dict(limit=5, min_score=None, update_status=False, reuse_equivalent=True)
+    run_news_batch(raw, output, **options)
+    corrected = DOCUMENT.model_copy(update={"source": DOCUMENT.source.model_copy(update={"name": "Уточнённый источник"})})
+    with raw.open("a") as file:
+        file.write(corrected.model_dump_json() + "\n")
+    run_news_batch(raw, output, **options)
+    run_news_batch(raw, output, **options)
+    results = [NewsResult.model_validate_json(line) for line in output.read_bytes().splitlines()]
+    assert len(results) == 2
+    assert results[-1].source == corrected.source
+    assert model.complete_json.call_count == 1
+
+
+def test_scheduled_index_binds_legacy_result_before_raw_archive_replacement(tmp_path, monkeypatch):
+    raw, output = tmp_path / "news.jsonl", tmp_path / "news-events.jsonl"
+    raw.write_text(DOCUMENT.model_dump_json() + "\n")
+    model = Mock()
+    model.complete_json.return_value = json.dumps({"events": [planned()]})
+    monkeypatch.setattr("ml.news_parser.model_from_environment", lambda **_: model)
+    run_news_batch(raw, output, limit=1, min_score=None)
+    options = dict(limit=5, min_score=None, update_status=False, reuse_equivalent=True)
+    run_news_batch(raw, output, **options)
+    assert model.complete_json.call_count == 1
+    replacement = tmp_path / "replacement.jsonl"
+    corrected = DOCUMENT.model_copy(update={"text": DOCUMENT.text + "\nПодтверждённое уточнение."})
+    replacement.write_text(corrected.model_dump_json() + "\n")
+    replacement.replace(raw)
+    run_news_batch(raw, output, **options)
+    assert model.complete_json.call_count == 2

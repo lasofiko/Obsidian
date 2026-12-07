@@ -1,6 +1,7 @@
 """Общий JSON-интерфейс модели и адаптер OpenAI-совместимого HTTP API."""
 
 import json
+import logging
 import os
 import re
 import shlex
@@ -8,6 +9,7 @@ import ssl
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 from html import unescape
 from math import isfinite
 from pathlib import Path
@@ -15,6 +17,23 @@ from typing import Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+
+
+logger = logging.getLogger(__name__)
+USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens",
+                "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+
+
+def _log_usage(model, response):
+    supplied = response.get("usage")
+    if not isinstance(supplied, dict):
+        return
+    usage = {key: value for key in USAGE_FIELDS
+             if type(value := supplied.get(key)) is int and value >= 0}
+    if usage:
+        logger.info("%s", json.dumps({"event": "llm_usage",
+                                       "model_fingerprint": sha256(model.encode()).hexdigest()[:16],
+                                       "usage": usage}))
 
 
 class ClassificationError(Exception):
@@ -144,7 +163,10 @@ class ChatCompletionsAdapter:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(body) > MAX_RESPONSE_BYTES:
                     raise ClassificationError("Ответ модели превышает допустимый размер")
-                content = json.loads(body)["choices"][0]["message"]["content"]
+                response_payload = json.loads(body)
+                if isinstance(response_payload, dict):
+                    _log_usage(self.model, response_payload)
+                content = response_payload["choices"][0]["message"]["content"]
         except HTTPError as exc:
             delay = _retry_after(exc)
             raise GatewayError(exc.code, _http_error_detail(exc, self.api_key), retry_after=delay) from None

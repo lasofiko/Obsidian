@@ -9,11 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, Validat
 from psycopg.types.json import Jsonb
 from sqlalchemy import text
 
+from backend.history_checks import historical_rejection
 from backend.models.contracts import Candidate
+from backend.models.event import Event
 from backend.recommendation_policy import load_recommendation_policy
 from backend.repositories.registry import engine
 from backend.rules import triggers_for
-from shared.contracts import EvidenceItem
+from shared.contracts import EvidenceItem, RawRecord
 
 EVIDENCE = TypeAdapter(EvidenceItem)
 URL = TypeAdapter(HttpUrl)
@@ -69,7 +71,10 @@ def numeric(value):
 def proof_for(event, source):
     record = source["record"]
     candidate = source.get("candidate") or {}
-    if source.get("candidate_status") != "verified" or candidate.get("inn") != event["inn"]:
+    if (not isinstance(record, dict) or not isinstance(candidate, dict)
+            or source.get("candidate_status") != "verified"
+            or candidate.get("inn") != event["inn"]
+            or candidate.get("event_type") != event["event_type"]):
         return None
     try:
         url = URL.validate_python(record["source_url"])
@@ -79,11 +84,13 @@ def proof_for(event, source):
         return None
     document_text = record.get("text") or ""
     primary = source.get("quote")
-    if not primary or primary not in document_text:
+    if not isinstance(document_text, str) or not isinstance(primary, str) or not primary or primary not in document_text:
         return None
     fragments = []
     items = candidate.get("evidence_items") or []
-    if not items and source.get("quote"):
+    if not isinstance(items, list):
+        return None
+    if not items:
         items = [{"source_url": str(url), "quote": source["quote"]}]
     for item in items:
         try:
@@ -94,21 +101,34 @@ def proof_for(event, source):
             fragments.append(proof.model_dump(mode="json"))
     if not any(item["quote"] == primary for item in fragments):
         return None
+    try:
+        archived = Candidate.model_validate({
+            **candidate, "status": "verified", "event_key": source.get("event_key") or event["event_id"],
+            "evidence": primary, "evidence_items": fragments,
+        })
+        original = RawRecord.model_validate(record)
+    except ValidationError:
+        return None
+    if historical_rejection(archived, original):
+        return None
 
     fields = {}
     attributes = event.get("attributes") or {}
     key = source.get("event_key") or ""
+    metadata = record.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
     if event["event_type"] == "construction_tender_won" and key.startswith("eis:"):
         parts = key.split(":", 2)
         if len(parts) == 3:
             fields.update(purchase_number=parts[1], lot=parts[2], winner_inn=event["inn"],
                           supplier_status="Победитель итогового протокола")
-    if record.get("metadata", {}).get("document_type") == "structured_signal" and attributes.get("financial_periods"):
+    if metadata.get("document_type") == "structured_signal" and attributes.get("financial_periods"):
         fields["financial_periods"] = attributes["financial_periods"]
     return {
         "document_id": source["document_id"], "event_id": event["event_id"], "company_id": event["inn"],
         "source_name": record.get("source"), "url": str(url), "title": record.get("title"),
-        "source_type": record.get("metadata", {}).get("document_type") or
+        "source_type": metadata.get("document_type") or
                        ("tender_protocol" if fields.get("purchase_number") else None),
         "published_at": record.get("published_at"), "collected_at": record.get("collected_at"),
         "processed_at": source.get("processed_at"), "event_date": candidate.get("event_date"),
@@ -117,7 +137,7 @@ def proof_for(event, source):
 
 
 def project_event(row, sources, policy, catalog):
-    event = row["payload"]
+    event = Event.model_validate(row["payload"]).model_dump(mode="json")
     attrs = event.get("attributes") or {}
     fields = ProjectionAttributes.model_validate(attrs)
     unique_documents = {}
@@ -267,7 +287,9 @@ def refresh_recommendations(batch_size=250):
                    ce.candidate, ce.status AS candidate_status, ce.event_key, r.processed_at::text AS processed_at
             FROM event_sources s JOIN raw_records r ON r.id=s.raw_record_id
             JOIN company_events ce ON ce.raw_record_id=r.id
+            JOIN event_state state ON state.event_id=s.event_id AND state.revision=ce.revision
             WHERE s.event_id = ANY(%s)
+              AND encode(sha256(convert_to(ce.event_key,'UTF8')), 'hex')=s.event_id
             ORDER BY ce.revision DESC, r.id
         """, (ids,)).mappings():
             proofs[proof["event_id"]].append(proof)

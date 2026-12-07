@@ -27,6 +27,21 @@ SELECT source, COALESCE(payload#>>'{metadata,document_type}', 'unspecified') AS 
        count(*) AS total, count(*) FILTER (WHERE processed_at IS NULL) AS pending
 FROM raw_records GROUP BY 1, 2 ORDER BY 1, 2;
 SELECT status, outcome, count(*) AS records FROM company_events GROUP BY 1, 2 ORDER BY 1, 2;
+SELECT ce.status, ce.candidate->>'reason' AS reason, count(*) AS records
+FROM company_events ce JOIN raw_records r ON r.id=ce.raw_record_id
+WHERE r.payload#>>'{metadata,document_type}'='news_event'
+GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2;
+SELECT to_regclass('source_job_health') IS NOT NULL AS has_durable_queue \gset
+\if :has_durable_queue
+SELECT count(*) FILTER (WHERE processed_at IS NULL AND dead_lettered_at IS NULL) AS pending,
+       count(*) FILTER (WHERE processed_at IS NULL AND next_attempt_at > now()) AS delayed,
+       count(*) FILTER (WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL) AS dead_letter,
+       coalesce(sum(processing_failures), 0) AS failed_attempts,
+       now() - min(enqueued_at) FILTER (WHERE processed_at IS NULL AND dead_lettered_at IS NULL) AS oldest_pending
+FROM raw_records;
+SELECT job_id, last_success_at, successes, errors, last_error
+FROM source_job_health WHERE enabled ORDER BY job_id;
+\endif
 SELECT candidate->>'status' AS status, outcome, count(*) AS records
 FROM candidate_results GROUP BY 1, 2 ORDER BY 1, 2;
 

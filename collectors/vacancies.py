@@ -3,12 +3,14 @@
 import argparse
 import fcntl
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
+from pydantic import ValidationError
 
 from backend.models.contracts import RawDocument
 from backend.models.event import Source
@@ -17,6 +19,7 @@ from ml.entity_resolver import is_valid_inn
 
 API = "https://opendata.trudvsem.ru/api/v1/vacancies"
 PAGE_SIZE = 100
+logger = logging.getLogger(__name__)
 
 
 def vacancy_document(item: dict) -> RawDocument | None:
@@ -56,14 +59,15 @@ def _json(session, url, params):
                 return response.json()
         except requests.Timeout as exc:
             if attempt == 1:
-                raise OSError(f"Работа России: {exc}") from exc
+                raise OSError(f"Работа России: сбой запроса ({type(exc).__name__})") from exc
         except (requests.RequestException, ValueError) as exc:
-            raise OSError(f"Работа России: {exc}") from exc
+            raise OSError(f"Работа России: сбой запроса ({type(exc).__name__})") from exc
 
 
 def collect_vacancies(session, *, inn=None, limit=None, max_pages=100, get_json=_json):
     url = f"{API}/company/inn/{inn}" if inn else API
     seen = set()
+    total = None
     for offset in range(max_pages):
         size = min(PAGE_SIZE, limit) if limit is not None else PAGE_SIZE
         payload = get_json(session, url, {"offset": offset, "limit": size})
@@ -73,6 +77,15 @@ def collect_vacancies(session, *, inn=None, limit=None, max_pages=100, get_json=
         rows = results.get("vacancies") if isinstance(results, dict) else None
         if not isinstance(rows, list):
             raise OSError("Работа России: в ответе нет списка вакансий")
+        meta = payload.get("meta")
+        reported = meta.get("total") if isinstance(meta, dict) else None
+        if limit is None and reported is not None:
+            value = str(reported)
+            if not value.isascii() or not value.isdecimal() or len(value) > 12:
+                raise OSError("Работа России: некорректный счётчик вакансий")
+            if total is not None and total != int(value):
+                raise OSError("Работа России: счётчик изменился при сборе, неполный срез")
+            total = int(value)
         previous_count = len(seen)
         for item in rows:
             if not isinstance(item, dict):
@@ -90,11 +103,42 @@ def collect_vacancies(session, *, inn=None, limit=None, max_pages=100, get_json=
             yield document
             if limit is not None and len(seen) >= limit:
                 return
-        if len(rows) < size:
+        if len(rows) < size or total is not None and (offset + 1) * size >= total:
+            if total is not None and len(seen) != total:
+                raise OSError("Работа России: число вакансий расходится со счётчиком, неполный срез")
             return
         if len(seen) == previous_count:
             raise OSError("Работа России: API повторил страницу")
     raise OSError("Работа России: достигнут предел страниц; полного среза нет")
+
+
+def _archive_revisions(path, documents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as out:
+        fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        out.seek(0)
+        latest = {}
+        line = b""
+        for number, line in enumerate(out, 1):
+            try:
+                document = RawDocument.model_validate_json(line)
+            except ValidationError:
+                logger.warning("Повреждённая строка архива вакансий %d", number)
+                continue
+            latest[document.document_id] = document
+        added = 0
+        for document in documents:
+            if latest.get(document.document_id) == document:
+                continue
+            if line and not line.endswith(b"\n"):
+                out.write(b"\n")
+            line = document.model_dump_json().encode("utf-8") + b"\n"
+            out.write(line)
+            latest[document.document_id] = document
+            added += 1
+        out.flush()
+        os.fsync(out.fileno())
+    return added
 
 
 def compare_snapshots(previous, current):
@@ -121,20 +165,19 @@ def main(argv: list[str] | None = None) -> int:
     if min(args.limit, args.max_pages) < 1:
         parser.error("limit и max-pages должны быть положительными")
     try:
+        documents = []
+        collection_error = None
         with requests.Session() as session:
-            documents = list(collect_vacancies(
-                session, inn=args.inn, limit=None if args.snapshot else args.limit, max_pages=args.max_pages,
-            ))
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.open("a+", encoding="utf-8") as out:
-            fcntl.flock(out, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            out.seek(0)
-            seen = {RawDocument.model_validate_json(line).document_id for line in out}
-            added = [document for document in documents if document.document_id not in seen]
-            out.writelines(document.model_dump_json() + "\n" for document in added)
-            out.flush()
-            os.fsync(out.fileno())
-        print(f"Получено вакансий: {len(documents)}; добавлено в файл: {len(added)}")
+            try:
+                documents.extend(collect_vacancies(
+                    session, inn=args.inn, limit=None if args.snapshot else args.limit, max_pages=args.max_pages,
+                ))
+            except OSError as exc:
+                collection_error = exc
+        added = _archive_revisions(args.output, documents)
+        print(f"Получено вакансий: {len(documents)}; добавлено в файл: {added}")
+        if collection_error is not None:
+            raise collection_error
         if args.snapshot:
             path = args.output.with_name(f"{args.output.stem}-{args.inn}-snapshots.jsonl")
             current = {

@@ -1,7 +1,8 @@
 from bs4 import BeautifulSoup
+import pytest
 from streamlit.testing.v1 import AppTest
 
-from frontend import recommendation_feed, studio, workspace_admin, workspace_catalog
+from frontend import data_provider, recommendation_feed, studio, workspace_admin, workspace_catalog
 
 
 def rendered(page):
@@ -10,7 +11,7 @@ def rendered(page):
 
 def test_analytics_counts_companies_and_card_recommendations_once():
     rows = [
-        {"status": "ok", "inn": "9900000001", "event_type": "production_launch",
+        {"status": "ok", "inn": "9900000001", "event_type": "production_launch", "evidence": [{"quote": "Цитата"}],
          "triggers": [{"product": "Кредит"}, {"product": "Кредит"}, {"product": "Гарантия"}]},
         {"status": "ok", "inn": "9900000001", "event_type": "funding_received", "triggers": []},
         {"status": "review", "triggers": []},
@@ -20,7 +21,7 @@ def test_analytics_counts_companies_and_card_recommendations_once():
     markup = rendered(page)
     metrics = {entry.dt.text: entry.strong.text for entry in markup.select(".workspace-metrics > div")}
     assert metrics == {"Записи в ленте": "3", "Подтверждённые события": "2",
-                       "Компании с ИНН": "1", "Карточки с рекомендацией": "1"}
+                       "Компании с ИНН": "1", "Карточки с продуктовым правилом": "1"}
     def frequencies():
         return {bar.span.text: int(bar.b.text) for bar in rendered(page).select(".studio-bar-row")}
 
@@ -47,11 +48,19 @@ def test_analytics_grouping_keeps_every_known_industry():
 
 
 def test_workspace_redirects_selection_links_and_keeps_feed_filters(monkeypatch):
+    quote = "Судья И. И. Иванов постановил взыскать задолженность."
+    source = {"name": "Картотека арбитражных дел", "url": "https://example.test/decision.pdf"}
     matched = {"event_id": "one", "inn": "9900000001", "company_name": "Компания",
-               "event_type": "production_launch", "sources": [], "triggers": []}
-    monkeypatch.setattr(studio, "load_candidates", lambda: [])
+               "event_type": "court_enforcement", "sources": [source], "triggers": [],
+               "evidence": [{"quote": quote, "source_url": source["url"]}]}
+
+    def unexpected_request(url, **_):
+        raise AssertionError(f"Unexpected request: {url}")
+
+    monkeypatch.setenv("FACTSCOPE_MODE", "local")
+    monkeypatch.setattr(data_provider, "_api_get", unexpected_request)
     monkeypatch.setattr(studio, "load_filter_options", lambda: {})
-    monkeypatch.setattr(studio, "load_pipeline_status", lambda: None)
+    monkeypatch.setattr(studio, "pipeline_summary", lambda **_: None)
     monkeypatch.setattr(studio, "load_events", lambda *_: [matched])
     monkeypatch.setattr(studio, "notification_panel", lambda: None)
     page = AppTest.from_string("""
@@ -68,12 +77,70 @@ studio(False, lambda: st.text("Поиск в реестре"))
     assert page.segmented_control(key="studio_nav").options == ["Рекомендации", "Лента", "Отраслевой радар", "Аналитика"]
     assert page.text[0].value == "Поиск в реестре"
     assert rendered(page).select_one(".event-company").text == "Компания"
-    page.pills(key="studio_status").set_value("archive").run()
+    assert rendered(page).select_one(".event-evidence blockquote").text == quote
+    assert rendered(page).select_one(".v5-product") is None
+    page.button(key="v5_event_event:one_open_source").click().run()
+    assert not page.exception and rendered(page).select_one(".studio-quote").text == quote
+    assert any(link.proto.url == source["url"] for link in page.get("link_button"))
+    page.text_input(key="studio_filter_search").set_value("Компания").run()
     page.segmented_control(key="studio_nav").set_value("analytics").run()
     page.segmented_control(key="studio_nav").set_value("feed").run()
-    assert page.pills(key="studio_status").value == "archive" and page.info
+    assert page.session_state["studio_applied_filters"] == {"search": "Компания"}
+    assert page.pills(key="studio_status").options == ["Все события · 1", "Подтверждённые · 1"]
+    page.button(key="studio_companies").click().run()
+    assert not page.exception and any("Компаний с ИНН 1" in caption.value for caption in page.caption)
+    page.segmented_control(key="studio_nav").set_value("feed").run()
     page.button(key="studio_clear_filters").click().run()
-    assert page.pills(key="studio_status").value == "all"
+    assert "studio_applied_filters" not in page.session_state
+
+
+def test_archive_materials_require_explicit_demo_mode(monkeypatch):
+    source = {"name": "Источник", "url": "https://example.test/material"}
+    observation = {"id": "test", "company_name": "Учебная компания", "kind": "news",
+                   "event_type": "production_launch", "source": source, "evidence": "Учебная цитата"}
+    monkeypatch.setattr(studio, "load_events", lambda *_: [])
+    requests = []
+
+    def load_demo(filters):
+        requests.append(filters)
+        return [observation]
+
+    monkeypatch.setattr(studio, "load_demo_observations", load_demo)
+    assert studio.load_rows({}, False) == [] and not requests
+    rows = studio.load_rows({}, True)
+    assert requests == [{}]
+    assert [(row["id"], row["status"], row["triggers"]) for row in rows] == [("obs:test", "scenario", [])]
+
+
+def test_factual_card_retains_product_match_without_showing_an_active_offer():
+    row = {"status": "ok", "company_name": "Компания", "event_type": "production_launch",
+           "evidence": [{"quote": "Компания запустила линию."}], "sources": [],
+           "triggers": [{"type": "product", "rule_id": "production_credit", "product": "Кредит",
+                         "reason": "Запуск новой линии", "situation": "Расширение производства"}]}
+    page = AppTest.from_string(
+        f"from frontend.studio import _event_card\n_event_card({row!r}, 'matched', expanded=True)"
+    ).run()
+    assert not page.exception
+    markup = rendered(page)
+    assert markup.select_one(".v5-product") is None
+    assert markup.select_one(".event-offer small").text == "Продукт по правилу"
+    assert markup.select_one(".event-offer h4").text == "Кредит"
+    assert markup.select_one(".event-offer p").text == "Запуск новой линии"
+    assert any("Расширение производства" == caption.value for caption in page.caption)
+
+
+@pytest.mark.parametrize(("title", "expected"), [
+    ('ооо "Северный Ветер"', "СВ"),
+    ('АО «РЖД»', "Р"),
+    ('ИП И. И. Иванов', "ИИ"),
+])
+def test_company_mark_uses_name_initials(title, expected):
+    page = AppTest.from_string(
+        f"from frontend.workspace_cards import workspace_summary\nworkspace_summary({title!r})"
+    ).run()
+    assert not page.exception
+    mark = rendered(page).select_one(".v5-company-mark")
+    assert mark.text == expected and mark["aria-hidden"] == "true"
 
 
 def _workspace_app():
@@ -102,7 +169,7 @@ def test_v5_catalog_uses_api_and_opens_rule_filter(monkeypatch):
         raise AssertionError(path)
 
     monkeypatch.setattr(studio, "notification_panel", lambda: None)
-    monkeypatch.setattr(studio, "pipeline_summary", lambda: None)
+    monkeypatch.setattr(studio, "pipeline_summary", lambda **_: None)
     monkeypatch.setattr(workspace_catalog, "recommendation_api", api)
     monkeypatch.setattr(recommendation_feed, "recommendation_api", api)
     page = _workspace_app()
@@ -110,6 +177,8 @@ def test_v5_catalog_uses_api_and_opens_rule_filter(monkeypatch):
     page.run()
     page.text_input(key="catalog_search").set_value("кредит").run()
     assert not page.exception and [heading.value for heading in page.subheader] == ["Проверочный триггер"]
+    page.button(key="catalog_reset").click().run()
+    assert [heading.value for heading in page.subheader] == ["Проверочный триггер", "Риск-сигнал"]
     page.button(key="catalog_pick_test-rule").click().run()
     assert not page.exception and page.query_params["page"] == "recommendations"
     assert seen[-1]["trigger_id"] == "test-rule"

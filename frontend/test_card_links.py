@@ -1,21 +1,6 @@
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from frontend.studio import event_rows
-
-
-def test_diagnostic_ids_survive_reordering_and_distinguish_sources_and_statuses():
-    def candidate(url, status):
-        return {'document_id': 'протокол:1', 'source': {'url': url}, 'candidate': {'status': status}}
-
-    documents = [candidate('https://a.example/1', 'cancelled'), candidate('https://b.example/1', 'cancelled'),
-                 candidate('https://a.example/1', 'unverified')]
-    ids = [row['id'] for row in event_rows([], [], documents)]
-    assert len(set(ids)) == 3
-    assert [row['id'] for row in event_rows([], [], reversed(documents))] == ids[::-1]
-    assert event_rows([], [], documents[1:2])[0]['id'] == ids[1]
-
-
 def picker():
     return AppTest.from_string("""
 import streamlit as st

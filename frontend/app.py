@@ -81,23 +81,31 @@ def company_card(company, demo):
 
 def registry_search():
     st.caption("Поиск по реестру МСП. Наличие компании в реестре не означает наличие банковской рекомендации.")
-    query = st.text_input("Название компании или ИНН", key="registry_search")
-    if st.button("Найти в реестре"):
+    with st.form("registry_lookup", border=False):
+        query = st.text_input("Название компании или ИНН", key="registry_search", max_chars=200).strip()
+        submitted = st.form_submit_button("Найти в реестре")
+    if submitted:
         st.session_state.pop("registry_results", None)
+        st.session_state.pop("registry_submitted_query", None)
         st.session_state.pop("registry_error", None)
-        if not query.strip():
+        if not query:
             st.session_state["registry_error"] = "Введите название или ИНН."
         else:
-            try:
-                st.session_state["registry_results"] = load_companies(query.strip())
-            except DataUnavailable as exc:
-                st.session_state["registry_error"] = str(exc)
+            with st.spinner("Ищем компании в реестре МСП…"):
+                try:
+                    st.session_state["registry_results"] = load_companies(query)
+                    st.session_state["registry_submitted_query"] = query
+                except DataUnavailable as exc:
+                    st.session_state["registry_error"] = str(exc)
     if error := st.session_state.get("registry_error"):
         st.error(error)
     if (results := st.session_state.get("registry_results")) is not None:
-        st.caption(f"Найдено: {len(results)} (не более 50 записей)")
+        summary = f"Найдено {len(results)} (до 50 записей)"
+        if submitted_query := st.session_state.get("registry_submitted_query"):
+            summary = f"Запрос «{submitted_query}» · {summary.lower()}"
+        st.text(summary)
         if not results:
-            st.info("Ничего не найдено.")
+            st.info("В реестре нет компаний по этому запросу. Проверьте ИНН или измените название.")
         for company in results:
             with st.container(border=True):
                 panel = expandable_card(company["name"], "registry_" + company["inn"])
@@ -183,9 +191,9 @@ def constructor(mode):
                     filters["date_to"] = st.date_input("По дату события / публикации" if archive_demo else "По дату события", value=None, key="date_to")
         left, right = st.columns(2)
         with left:
-            submit = st.button("Сформировать выборку", type="primary", use_container_width=True)
+            submit = st.button("Сформировать выборку", type="primary", width="stretch")
         with right:
-            st.button("Сбросить фильтры", on_click=reset_filters, use_container_width=True)
+            st.button("Сбросить фильтры", on_click=reset_filters, width="stretch")
     if submit:
         st.session_state.pop("selection", None)
         st.session_state.pop("selection_observations", None)

@@ -49,7 +49,7 @@ WITH policy AS (
     GROUP BY feature.key, value.term
 ), risks AS (
     SELECT e.payload->>'inn' AS inn, bool_or(t.payload->>'risk_hold'='true') AS hold
-    FROM triggers t JOIN events e USING(event_id) WHERE t.payload->>'type'='risk' GROUP BY 1
+    FROM triggers t JOIN visible_events e USING(event_id) WHERE t.payload->>'type'='risk' GROUP BY 1
 ), candidates AS (
     SELECT p.event_id, p.inn, p.event_date, p.detected_at, p.formed_at, p.valid_until, p.deadline, p.amount,
         p.confidence, p.significance, p.product_score, p.potential, p.needs_review, p.summary,
@@ -57,7 +57,7 @@ WITH policy AS (
         split_part(c.payload->>'main_okved', '.', 1) AS industry, c.inn IS NOT NULL AS in_registry,
         coalesce(c.payload->>'name', e.payload->>'company_name') AS company_name,
         coalesce(st.favorite, false) AS favorite, coalesce(st.working, false) AS working,
-        risks.inn IS NOT NULL AS has_risk, coalesce(risks.hold, false) AS hold,
+        risks.inn IS NOT NULL AS has_risk, (coalesce(risks.hold, false) OR moderation.action IS NOT DISTINCT FROM 'hold') AS hold,
         coalesce(p.summary->>'identification'='matched' AND c.inn IS NOT NULL, false) AS matched,
         EXISTS(SELECT FROM recommendation_actions a
             WHERE a.manager_id=policy.manager AND a.event_id=p.event_id AND a.inn=p.inn AND a.action='hidden') AS hidden,
@@ -69,24 +69,43 @@ WITH policy AS (
         coalesce(p.deadline BETWEEN policy.today AND policy.today + policy.urgency, false) AS urgent,
         GREATEST(0, 100::numeric * (1-(policy.today-p.event_date)::numeric / p.freshness_days)) AS recency,
         c.inn IS NOT NULL AND p.event_date <= policy.today AND p.valid_until >= policy.today
-            AND NOT p.needs_review AND NOT coalesce(risks.hold, false)
-            AND p.summary->>'has_products'='true' AS eligible,
+            AND p.summary->>'identification'='matched' AND NOT p.needs_review
+            AND NOT coalesce(risks.hold, false) AND moderation.action IS DISTINCT FROM 'hold'
+            AND p.summary->>'has_products'='true' AND proof.available
+            AND cardinality(validity.products)>0 AS eligible,
+        proof.available AS has_proof,
         validity.rules AS active_rules, validity.products AS active_products,
         boost.key AS featured_rule, coalesce((boost.data->>'boost')::integer, 0) AS featured_bonus,
         personalized.preference
-    FROM recommendation_events p JOIN events e USING(event_id)
+    FROM recommendation_events p JOIN visible_events e USING(event_id)
     CROSS JOIN policy
     LEFT JOIN LATERAL (
         SELECT company.inn, company.region, company.payload FROM companies company WHERE company.inn=p.inn LIMIT 1
     ) c ON true
     LEFT JOIN risks ON risks.inn=p.inn
+    LEFT JOIN LATERAL (
+        SELECT a.action FROM event_state state JOIN admin_reviews a
+          ON a.target='signal:' || state.event_id AND a.revision=state.revision
+        WHERE state.event_id=p.event_id ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+    ) moderation ON true
+    CROSS JOIN LATERAL (
+        SELECT coalesce(p.summary->>'has_evidence'='true' AND jsonb_path_exists(p.evidence,
+            'strict $[*] ? (@.company_id == $inn && @.event_id == $id).fragments[*].quote ? (@.type() == "string" && @ != "")',
+            jsonb_build_object('inn',p.inn,'id',p.event_id), true), false) AS available
+    ) proof
     LEFT JOIN recommendation_company_status st ON st.manager_id=policy.manager AND st.inn=p.inn
     CROSS JOIN LATERAL (
-        SELECT ARRAY(SELECT item.rule_id FROM jsonb_each_text(p.summary->'rule_windows') AS item(rule_id, expires)
-                     WHERE item.expires >= policy.today::text) AS rules,
-               ARRAY(SELECT DISTINCT products.name FROM jsonb_each_text(p.summary->'rule_windows') AS item(rule_id, expires)
-                     CROSS JOIN LATERAL jsonb_array_elements_text(p.summary->'rule_products'->item.rule_id) AS products(name)
-                     WHERE item.expires >= policy.today::text) AS products
+        SELECT coalesce(array_agg(DISTINCT item.rule_id) FILTER (WHERE products.name IS NOT NULL),
+                        ARRAY[]::text[]) AS rules,
+               coalesce(array_agg(DISTINCT products.name) FILTER (WHERE products.name IS NOT NULL),
+                        ARRAY[]::text[]) AS products
+        FROM jsonb_each_text(CASE WHEN jsonb_typeof(p.summary->'rule_windows')='object'
+                            THEN p.summary->'rule_windows' ELSE '{}'::jsonb END) AS item(rule_id, expires)
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+           CASE WHEN jsonb_typeof(p.summary->'rule_products'->item.rule_id)='array'
+                THEN p.summary->'rule_products'->item.rule_id ELSE '[]'::jsonb END) AS products(name)
+        WHERE item.expires ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND item.expires >= policy.today::text
+          AND products.name ~ '[^[:space:]]'
     ) validity
     LEFT JOIN LATERAL (
         SELECT item.key, item.data FROM jsonb_each(policy.featured) AS item(key,data)
@@ -118,6 +137,7 @@ WITH policy AS (
         ) observed ON true
     ) personalized ON true
     WHERE (CAST(:scope_inn AS text) IS NULL OR p.inn=:scope_inn)
+      AND p.inn=e.payload->>'inn' AND p.summary->>'event_type'=e.payload->>'event_type'
       AND NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
 ), opportunities AS (
     SELECT inn, count(DISTINCT summary->>'opportunity_key') AS independent
@@ -147,10 +167,10 @@ VIEW = {
     "urgent": "eligible AND urgent AND NOT working AND NOT hidden",
     "new": "eligible AND is_new AND NOT working AND NOT hidden",
     "complex": "eligible AND independent > 1 AND NOT working AND NOT hidden",
-    "favorite": "favorite AND NOT hidden",
-    "working": "working AND NOT hidden",
+    "favorite": "eligible AND favorite AND NOT hidden",
+    "working": "eligible AND working AND NOT hidden",
     "review": "(needs_review OR NOT in_registry OR hold) AND NOT hidden",
-    "risk": "summary->>'risk'='true' AND NOT hidden",
+    "risk": "matched AND has_proof AND summary->>'risk'='true' AND NOT hidden",
 }
 
 SUMMARY_COLUMNS = """
@@ -211,7 +231,8 @@ def ranking_snapshot(conn, filters, parameters):
         SELECT (SELECT revision FROM recommendation_projection_state),
             (SELECT last_value FROM recommendation_change_id),
             (SELECT ranking_revision FROM recommendation_managers WHERE id=CAST(:manager AS uuid)),
-            (SELECT concat_ws(':', report->>'version', report->>'sha256') FROM company_registry_snapshot)
+            (SELECT concat_ws(':', report->>'version', report->>'sha256') FROM company_registry_snapshot),
+            (SELECT id FROM admin_reviews ORDER BY created_at DESC, id DESC LIMIT 1)
     """), parameters).one()
     scope = filters.model_dump_json(exclude={"cursor"})
     context = (tuple(revisions), str(parameters["today"]), parameters["manager"],
@@ -232,7 +253,7 @@ def filters_for(filters, parameters):
             parameters[key] = value
     for key, column in (("trigger_id", "rule_ids"), ("product", "product_ids"), ("source", "source_names")):
         if value := getattr(filters, key):
-            if filters.view in ("recommended", "urgent", "new", "complex") and key in ("trigger_id", "product"):
+            if filters.view in ("recommended", "urgent", "new", "complex", "favorite", "working") and key in ("trigger_id", "product"):
                 scope = "active_rules" if key == "trigger_id" else "active_products"
                 conditions.append(f":{key}=ANY({scope})")
             else:
@@ -357,44 +378,47 @@ def opportunity_score(event_id, inn, manager=None):
 
 
 def recommendation_detail(event_id, limit=20, offset=0):
-    with engine.connect() as conn:
-        # Keep the selected opportunity first. Risks are loaded as real events, without an age limit.
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn, conn.begin():
         company = conn.execute(text("""
             SELECT p.inn, c.payload AS company FROM recommendation_events p
-            JOIN events e USING(event_id) LEFT JOIN companies c ON c.inn=p.inn
-            WHERE p.event_id=:id AND NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
+            JOIN visible_events e USING(event_id) JOIN companies c ON c.inn=p.inn
+            WHERE p.event_id=:id AND p.summary->>'identification'='matched'
+              AND p.summary->>'has_evidence'='true'
+              AND NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
         """), {"id": event_id}).mappings().first()
         if company is None:
             return None
-        rows = conn.execute(text("""
-            SELECT p.event_id, p.event_date, p.detected_at, p.valid_until, p.deadline,
-                   p.amount, p.needs_review, p.summary, p.evidence,
-                   EXISTS (SELECT FROM triggers t WHERE t.event_id=p.event_id AND t.payload->>'type'='risk') AS risk
-            FROM recommendation_events p JOIN events e USING(event_id)
-            WHERE p.inn=:inn AND NOT EXISTS (SELECT FROM recommendation_dirty d WHERE d.event_id=p.event_id)
-            ORDER BY (p.event_id=:id) DESC, risk DESC, p.event_date DESC NULLS LAST, p.event_id
-            LIMIT :limit OFFSET :offset
-        """), {"inn": company["inn"], "id": event_id, "limit": limit + 1, "offset": offset}).mappings().all()
-        hold, has_risk = conn.execute(text("""
-            SELECT coalesce(bool_or(t.payload->>'risk_hold'='true'),false), count(*)>0
-            FROM triggers t JOIN events e USING(event_id)
-            WHERE e.payload->>'inn'=:inn AND t.payload->>'type'='risk'
-        """), {"inn": company["inn"]}).one()
-    today = datetime.now(BUSINESS_ZONE).date()
+        parameters, _, _ = ranking_params(None)
+        parameters.update(scope_inn=company["inn"], id=event_id, limit=limit + 1, offset=offset)
+        selection = conn.execute(text(RANKING + """
+            SELECT chosen.hold AS selected_hold, chosen.has_risk AS selected_risk, page.*
+            FROM candidates chosen LEFT JOIN LATERAL (
+                SELECT r.event_id, r.event_date, r.detected_at, r.valid_until, r.deadline,
+                       r.amount, r.needs_review, r.summary, p.evidence, r.eligible,
+                       r.active_rules, r.active_products, (r.summary->>'risk'='true') AS risk
+                FROM ranked r JOIN recommendation_events p USING(event_id)
+                WHERE r.matched AND r.has_proof
+                ORDER BY (r.event_id=:id) DESC, risk DESC, r.event_date DESC NULLS LAST, r.event_id
+                LIMIT :limit OFFSET :offset
+            ) page ON true
+            WHERE chosen.event_id=:id AND chosen.matched AND chosen.has_proof
+            ORDER BY (page.event_id=:id) DESC, page.risk DESC, page.event_date DESC NULLS LAST, page.event_id
+        """), parameters).mappings().all()
+        if not selection:
+            return None
+        hold, has_risk = selection[0]["selected_hold"], selection[0]["selected_risk"]
+        rows = [source for source in selection if source["event_id"] is not None]
+    profile = supplement_legal_name(company["company"], company["inn"])
     events = []
     for source in rows[:limit]:
         row = dict(source)
-        row["eligible"] = bool(company["company"] and not row["needs_review"] and not hold
-                               and row["summary"]["has_products"] and row["event_date"] and row["valid_until"]
-                               and row["event_date"] <= today <= row["valid_until"])
-        summary = row["summary"]
-        row["active_rules"] = [rule_id for rule_id, expires in summary.get("rule_windows", {}).items()
-                               if expires >= today.isoformat()]
-        row["active_products"] = sorted({product for rule_id in row["active_rules"]
-                                         for product in summary["rule_products"].get(rule_id, [])})
+        row.pop("selected_hold")
+        row.pop("selected_risk")
+        if not row["eligible"]:
+            row["active_rules"], row["active_products"] = [], []
         events.append(row)
-    profile = supplement_legal_name(company["company"], company["inn"])
-    return {"company": profile, "inn": company["inn"], "id": event_id, "events": events, "hold": hold, "has_risk": has_risk,
+    return {"company": profile, "inn": company["inn"], "id": event_id, "events": events,
+            "hold": hold, "has_risk": has_risk,
             "next_offset": offset + limit if len(rows) > limit else None}
 
 
@@ -413,22 +437,21 @@ def supplement_legal_name(company, inn):
 
 
 def filter_options():
-    _, _, catalog = ranking_params(None)
+    parameters, _, catalog = ranking_params(None)
     with engine.connect() as conn:
-        data = conn.execute(text("""
-            WITH available AS (
-                SELECT c.region, split_part(c.payload->>'main_okved','.',1) AS industry,
-                    c.payload->>'category' AS category, p.summary
-                FROM recommendation_events p JOIN events e USING(event_id)
-                CROSS JOIN LATERAL (
-                    SELECT company.region, company.payload FROM companies company WHERE company.inn=p.inn LIMIT 1
-                ) c
+        data = conn.execute(text(RANKING + """
+            , available AS (
+                SELECT region, industry, category, summary FROM candidates
+                WHERE eligible OR (matched AND has_proof AND summary->>'risk'='true')
             )
             SELECT ARRAY(SELECT DISTINCT region FROM available WHERE region IS NOT NULL ORDER BY 1) AS regions,
                    ARRAY(SELECT DISTINCT industry FROM available WHERE industry IS NOT NULL ORDER BY 1) AS industries,
                    ARRAY(SELECT DISTINCT category FROM available WHERE category IS NOT NULL ORDER BY 1) AS categories,
                    ARRAY(SELECT DISTINCT summary->>'event_type' FROM available ORDER BY 1) AS event_types,
-                   ARRAY(SELECT DISTINCT jsonb_array_elements_text(summary->'source_names') FROM available ORDER BY 1) AS sources
-        """)).mappings().one()
+                   ARRAY(SELECT DISTINCT jsonb_array_elements_text(
+                       CASE WHEN jsonb_typeof(summary->'source_names')='array'
+                       THEN summary->'source_names' ELSE '[]'::jsonb END
+                   ) FROM available ORDER BY 1) AS sources
+        """), parameters).mappings().one()
     return {**dict(data), "triggers": {rule.id: rule.name for rule in catalog.values()},
             "products": {rule.product_id: rule.product for rule in catalog.values() if rule.type == "product"}}

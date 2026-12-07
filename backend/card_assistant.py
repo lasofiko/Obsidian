@@ -79,7 +79,7 @@ def projected_card(detail, event):
 
 def reason_lines(card):
     if card.get("hold"):
-        return ["Автоматическое предложение приостановлено из-за сохранённого риск-события. Проверьте раздел рисков."]
+        return ["Автоматическое предложение приостановлено. Проверьте решение по событию и связанные риски."]
     if not card.get("evidence"):
         return ["В карточке нет сохранённого подтверждения для объяснения банковского предложения."]
     if card.get("eligible") is False:
@@ -150,7 +150,7 @@ def explain(card, question, *, focus=None, score=None, risks=()):
         lines.extend(score_lines(score))
     elif action == "risk":
         if card.get("hold"):
-            lines.append("Автоматическое предложение приостановлено из-за сохранённого риск-события.")
+            lines.append("Автоматическое предложение приостановлено.")
         if risks:
             evidence = [item for risk in risks for item in risk.get("evidence", [])]
             for risk in risks:

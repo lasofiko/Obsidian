@@ -21,7 +21,7 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
                 JOIN company_events ce USING(raw_record_id)
                 WHERE s.event_id=e.event_id AND ce.candidate->>'event_date' IS NOT NULL
                 ORDER BY ce.revision DESC, ce.id LIMIT 1) AS event_date
-        FROM events e
+        FROM visible_events e
         LEFT JOIN companies c ON c.inn=e.payload->>'inn'
         LEFT JOIN LATERAL (
             SELECT jsonb_agg(CASE WHEN jsonb_array_length(latest.evidence_items) > 0
@@ -33,11 +33,12 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
             FROM (
                 SELECT DISTINCT ON (r.source, r.payload->>'source_url')
                     r.source, r.payload->>'source_url' AS url, s.evidence, s.raw_record_id,
-                    ce.candidate->'evidence_items' AS evidence_items
+                    CASE WHEN jsonb_typeof(ce.candidate->'evidence_items')='array'
+                         THEN ce.candidate->'evidence_items' ELSE '[]'::jsonb END AS evidence_items
                 FROM event_sources s
                 JOIN raw_records r ON r.id=s.raw_record_id
                 LEFT JOIN company_events ce USING(raw_record_id)
-                WHERE s.event_id=e.event_id
+                WHERE s.event_id=e.event_id AND r.payload->>'source_url' ~* '^https?://[^/@[:space:]]+([/?#]|$)'
                 ORDER BY r.source, r.payload->>'source_url',
                          ce.revision DESC NULLS LAST, ce.id NULLS LAST, s.raw_record_id
             ) latest
@@ -53,7 +54,8 @@ def select_events(search=None, event_type=None, region=None, category=None, okve
           AND EXISTS (SELECT 1 FROM triggers t WHERE t.event_id=e.event_id
               AND (CAST(:rule_id AS text) IS NULL OR t.rule_id=:rule_id OR t.payload->'matched_rule_ids' ? :rule_id)
               AND (CAST(:product AS text) IS NULL OR t.payload->>'product'=:product
-                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t.payload->'additional','[]'::jsonb)) a WHERE a->>'product'=:product)))
+                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.payload->'additional')='array'
+                   THEN t.payload->'additional' ELSE '[]'::jsonb END) a WHERE a->>'product'=:product)))
         ) selected
         WHERE (CAST(:date_from AS text) IS NULL OR event_date >= :date_from)
           AND (CAST(:date_to AS text) IS NULL OR event_date <= :date_to)
@@ -95,7 +97,7 @@ def filter_options():
                     JOIN company_events ce USING(raw_record_id)
                     WHERE s.event_id=e.event_id AND ce.candidate->>'event_date' IS NOT NULL
                     ORDER BY ce.revision DESC, ce.id LIMIT 1) AS event_date
-                FROM events e LEFT JOIN companies c ON c.inn=e.payload->>'inn')
+                FROM visible_events e LEFT JOIN companies c ON c.inn=e.payload->>'inn')
             SELECT ARRAY(SELECT DISTINCT region FROM matched WHERE region IS NOT NULL ORDER BY region) AS regions,
                 ARRAY(SELECT DISTINCT company->>'category' FROM matched WHERE company->>'category' IS NOT NULL ORDER BY 1) AS categories,
                 ARRAY(SELECT DISTINCT o.okved FROM matched c JOIN company_okveds o USING(inn) ORDER BY 1) AS okveds,
@@ -105,7 +107,7 @@ def filter_options():
                       WHERE t.payload->>'product' IS NOT NULL ORDER BY 1) AS products,
                 ARRAY(SELECT DISTINCT event_date FROM matched WHERE event_date IS NOT NULL ORDER BY 1) AS event_dates
         """)).mappings().one())
-        payloads = conn.exec_driver_sql("SELECT payload FROM events").scalars().all()
+        payloads = conn.exec_driver_sql("SELECT payload FROM visible_events").scalars().all()
     options["rule_ids"] = sorted({r for event in payloads for t in event["triggers"]
                                   for r in [t["rule_id"], *t.get("matched_rule_ids", [])]})
     options["products"] = sorted({p for event in payloads for t in event["triggers"]

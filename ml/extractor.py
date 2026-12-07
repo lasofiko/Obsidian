@@ -131,7 +131,10 @@ def extract_candidate(
         description=f"Победитель строительной закупки № {facts.purchase_number}, лот {facts.lot} — {company.name}.",
         event_date=facts.event_date,
         evidence=facts.evidence,
-        evidence_items=[LocatedEvidence.from_text(kind, quote, document.source.url, document.text)
+        evidence_items=[LocatedEvidence.from_text(
+                            kind, quote, document.source.url, document.text,
+                            start=validation.identity_start if kind == "identity" else None,
+                        )
                         for kind, quote in quotes if quote],
     )
 

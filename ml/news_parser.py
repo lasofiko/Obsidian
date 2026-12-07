@@ -1,12 +1,14 @@
 """Извлечение событий из собранных новостей. Запуск: python -m ml.news_parser --help."""
 
 import argparse
+from contextlib import closing
 import fcntl
 import hashlib
 import json
 import logging
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from backend.models.contracts import Inn, RawDocument, Text
 from backend.models.event import Source
-from collectors.news_storage import RawNews, news_lock, update_news_statuses
+from collectors.news_storage import RawNews, archive_rows, news_lock, prepare_archive_append, update_news_statuses
 from ml.entity_resolver import company_name_key, is_valid_inn, normalize_text
 from ml.llm_adapter import ClassificationError, DocumentTooLong, GatewayError, GatewayUnavailable, JsonModel, model_from_environment
 from ml.news_filter import score_news
@@ -43,6 +45,7 @@ EventType = Literal[
 Stage = Literal["planned", "announced", "in_progress", "completed", "cancelled"]
 FUTURE = re.compile(r"\b(?:планиру\w*|намерен\w*|построит\w*|запустит\w*|увеличит\w*|расширит\w*|будет\s+открыт\w*)\b")
 OPENED = re.compile(r"\b(?:открыл\w*|запустил\w*|открыт[аоы]?|запущен[аоы]?|введ[её]н[аоы]?|начал\w*|расширил\w*|увеличил\w*)\b")
+ADVERTISER_LABEL = re.compile(r"\bрекламодатель\s*:\s*", re.I)
 NEGATED_PRODUCTION_ACTION = re.compile(
     r"\b(?:не\s+(?:(?:был[оаи]?|успел\w*|смог\w*|начал\w*|планиру\w*)\s+)?|отказ\w*\s+от\s+)"
     r"(?:откр\w*|запус\w*|ввод\w*|вве\w*|нача\w*|расшир\w*|увелич\w*|модерниз\w*|"
@@ -99,6 +102,8 @@ class NewsResult(BaseModel):
     status: Literal["extracted", "partial", "no_events", "filtered_out"]
     events: list[NewsEvent]
     diagnostics: list[str]
+    content_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    extraction_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 @dataclass(frozen=True)
@@ -168,6 +173,7 @@ company_role и inn оставь null.
 
 evidence — один дословный непрерывный фрагмент основного текста с действием,
 стадией и названием компании или отрасли. Без пересказа, многоточий и склейки.
+Исключай рекламные блоки, включая сведения о рекламодателе.
 Сохраняй в цитате явно указанные условия расчётов, обеспечения, вид техники,
 потребность в финансировании, если они относятся к этому действию и компании.
 Используй название компании в том виде, в котором оно есть в цитате. ИНН укажи
@@ -185,8 +191,14 @@ def _named(name: str, evidence: str) -> bool:
 
 def _validate_evidence(document: RawDocument, event: NewsEvent) -> None:
     _, separator, body = document.text.partition("\n\n")
-    if event.evidence not in (body if separator else document.text):
+    if not separator:
+        body = document.text
+    if event.evidence not in body:
         raise ValueError("цитата отсутствует в тексте статьи")
+    if ADVERTISER_LABEL.search(event.evidence) or any(
+        body.startswith(event.evidence, label.end()) for label in ADVERTISER_LABEL.finditer(body)
+    ):
+        raise ValueError("цитата относится к рекламному блоку")
     name = event.company_name or event.industry
     if not name or not _named(name, event.evidence):
         raise ValueError("цитата не называет компанию или отрасль")
@@ -288,33 +300,41 @@ def _defer_gateway(state: NewsRetryState, error: ClassificationError) -> float:
 
 
 def _process_batch(source, output, seen: set[str], model: JsonModel | None, limit: int | None, min_score: int | None,
-                   state: NewsRetryState, checkpoint: Callable[[], None]) -> BatchReport:
-    failures = attempted = events = filtered = quarantined = ready_count = 0
+                   state: NewsRetryState, checkpoint: Callable[[], None], reusable=None) -> BatchReport:
+    failures = attempted = events = filtered = quarantined = ready_count = reused = 0
     untried = []
     retries = []
     delayed = []
     pending_ids = set()
     now = time.time()
-    version = hashlib.sha256(f"{PARSER_VERSION}\0{NEWS_PROMPT}".encode()).hexdigest()
-    for line in source:
-        # Сборщик может параллельно дописывать последнюю строку.
-        if not line.endswith("\n"):
-            break
-        document = RawNews.model_validate_json(line)
+    version_parts = [PARSER_VERSION, NEWS_PROMPT]
+    if reusable is not None:
+        version_parts.extend((os.getenv("LLM_BASE_URL", ""), os.getenv("LLM_MODEL", ""),
+                              os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
+                              os.getenv("NEWS_MODEL_REVISION", "")))
+    version = hashlib.sha256("\0".join(version_parts).encode()).hexdigest()
+    for document in archive_rows(source, RawNews):
         if document.status == "parsed" or document.document_id in seen or document.document_id in pending_ids:
             continue
+        digest = hashlib.sha256(document.text.encode()).hexdigest()
         title, _, body = document.text.partition("\n\n")
         relevance = score_news(title, body, threshold=min_score) if min_score is not None else None
         if relevance is not None and not relevance["send_to_llm"]:
             _write_result(output, seen, NewsResult(
                 document_id=document.document_id, source=document.source, status="filtered_out", events=[],
                 diagnostics=[relevance["reason"]],
+                content_digest=digest if reusable is not None else None,
             ))
             filtered += 1
             continue
         pending_ids.add(document.document_id)
-        digest = hashlib.sha256(document.text.encode()).hexdigest()
         key = f"{document.document_id}:{version}:{digest}"
+        if reusable is not None and (saved := reusable.get((version, digest))):
+            _write_result(output, seen, saved.model_copy(update={
+                "document_id": document.document_id, "source": document.source,
+            }))
+            reused += 1
+            continue
         retry = state.articles.get(key)
         if retry and retry.retry_at is None:
             quarantined += 1
@@ -324,13 +344,20 @@ def _process_batch(source, output, seen: set[str], model: JsonModel | None, limi
             ready_count += 1
             window = retries if retry else untried
             if limit is None or len(window) < limit:
-                window.append((document, key, retry))
+                window.append((document, key, retry, digest))
 
     gateway_retry_at = state.gateway_retry_at if state.gateway_retry_at and state.gateway_retry_at > time.time() else None
     gateway_blocked = False
+    reused_in_window = 0
     if not gateway_retry_at:
         # Preserve arrival order within each group and drain untried articles first.
-        for document, key, retry in chain(untried, retries):
+        for document, key, retry, digest in chain(untried, retries):
+            if reusable is not None and (saved := reusable.get((version, digest))):
+                _write_result(output, seen, saved.model_copy(update={
+                    "document_id": document.document_id, "source": document.source,
+                }))
+                reused_in_window += 1
+                continue
             if limit is not None and attempted >= limit:
                 break
             if model is None:
@@ -365,6 +392,10 @@ def _process_batch(source, output, seen: set[str], model: JsonModel | None, limi
                 logger.warning("%s: %s (%s/%s%s)", document.document_id, exc, attempts, MAX_ARTICLE_ATTEMPTS,
                                ", требуется проверка" if retry_at is None else "")
                 continue
+            if reusable is not None:
+                result = result.model_copy(update={"content_digest": digest, "extraction_revision": version})
+                if result.status in {"extracted", "no_events"}:
+                    reusable[(version, digest)] = result
             _write_result(output, seen, result)
             if retry or state.gateway_retry_at is not None:
                 state.articles.pop(key, None)
@@ -375,16 +406,17 @@ def _process_batch(source, output, seen: set[str], model: JsonModel | None, limi
             if result.status == "partial":
                 logger.warning("%s: %s", document.document_id, "; ".join(result.diagnostics))
 
-    logger.info("Статей для модели: %s, отсеяно: %s, событий: %s, ошибок: %s, на проверке: %s",
-                attempted, filtered, events, failures, quarantined)
+    logger.info("Запросов модели: %s, повторно использовано: %s, отсеяно: %s, событий: %s, ошибок: %s, на проверке: %s",
+                attempted, reused + reused_in_window, filtered, events, failures, quarantined)
     if gateway_blocked or gateway_retry_at is not None:
         return BatchReport(errors=failures, retry_at=gateway_retry_at)
     now = time.time()
-    return BatchReport(errors=failures, has_ready=attempted < ready_count or any(t <= now for t in delayed),
+    return BatchReport(errors=failures, has_ready=attempted + reused_in_window < ready_count or any(t <= now for t in delayed),
                        retry_at=min((t for t in delayed if t > now), default=None))
 
 
-def run_news_batch(input_path: Path, output_path: Path, *, limit: int | None, min_score: int | None = 2) -> BatchReport:
+def run_news_batch(input_path: Path, output_path: Path, *, limit: int | None, min_score: int | None = 2,
+                   update_status=True, reuse_equivalent=False) -> BatchReport:
     """Process a bounded work batch without sleeping. Deadlines are Unix timestamps."""
     input_path = input_path.resolve()
     output_path = output_path.resolve()
@@ -396,17 +428,38 @@ def run_news_batch(input_path: Path, output_path: Path, *, limit: int | None, mi
     retry_path = output_path.with_name(output_path.name + ".retry.json")
     if input_path == retry_path:
         raise ValueError("Файл статей совпадает с файлом состояния повторов")
-    with news_lock(processing_lock), input_path.open(encoding="utf-8") as source, output_path.open("a+", encoding="utf-8") as output:
+    with (
+        news_lock(processing_lock),
+        input_path.open("rb") as source,
+        output_path.open("a+", encoding="utf-8", errors="surrogateescape") as output,
+    ):
         fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             state = NewsRetryState.model_validate_json(retry_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             state = NewsRetryState()
         output.seek(0)
-        seen = {NewsResult.model_validate_json(line).document_id for line in output}
+        if not update_status and reuse_equivalent:
+            from ml.news_index import NewsArchiveIndex
+
+            index_path = output_path.with_name(output_path.name + ".index.sqlite3")
+            prepare_archive_append(output)
+            with closing(sqlite3.connect(index_path)) as conn, conn, output_path.open("rb") as saved:
+                index = NewsArchiveIndex(conn, NewsResult)
+                index.sync(source, saved)
+                return _process_batch(index.pending_lines(source), output, set(), None, limit, min_score, state,
+                                      lambda: _save_retry_state(retry_path, state), reusable=index)
+        seen = set()
+        reusable = {} if reuse_equivalent else None
+        for row in archive_rows(output, NewsResult, complete_only=False):
+            seen.add(row.document_id)
+            if reusable is not None and row.extraction_revision and row.content_digest and row.status in {"extracted", "no_events"}:
+                reusable[(row.extraction_revision, row.content_digest)] = row
+        prepare_archive_append(output)
         report = _process_batch(source, output, seen, None, limit, min_score, state,
-                                lambda: _save_retry_state(retry_path, state))
-        update_news_statuses(input_path, seen)
+                                lambda: _save_retry_state(retry_path, state), reusable=reusable)
+        if update_status:
+            update_news_statuses(input_path, seen)
         return report
 
 

@@ -28,6 +28,15 @@ def registry_ready():
         """))
 
 
+def _refresh_company_count(conn, count=None):
+    if conn.scalar(text("SELECT to_regclass('company_registry_totals')")) is not None:
+        conn.execute(text("""
+            UPDATE company_registry_totals
+            SET company_count = COALESCE(CAST(:count AS bigint), (SELECT count(*) FROM companies))
+            WHERE singleton
+        """), {"count": count})
+
+
 def import_companies(records, batch_size=1000, *, snapshot=None, control_dataset=False):
     if batch_size < 1:
         raise ValueError("batch_size должен быть положительным")
@@ -63,6 +72,8 @@ def import_companies(records, batch_size=1000, *, snapshot=None, control_dataset
                                  [dict(inn=company.inn, code=c, main=c == company.main_okved) for c in codes])
         if control_dataset and loaded:
             conn.execute(text("INSERT INTO control_registry_import DEFAULT VALUES ON CONFLICT DO NOTHING"))
+        if loaded:
+            _refresh_company_count(conn)
 
 
 def _replace_snapshot(records, report):
@@ -113,6 +124,7 @@ def _replace_snapshot(records, report):
                 INSERT INTO company_registry_snapshot (singleton, report) VALUES (true, %s)
                 ON CONFLICT (singleton) DO UPDATE SET report = EXCLUDED.report
             """, (Jsonb(report),))
+        _refresh_company_count(conn, saved)
     return {**report, "status": "loaded"}
 
 

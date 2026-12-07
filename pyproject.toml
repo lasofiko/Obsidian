@@ -7,6 +7,7 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "pydantic>=2.9,<3",
     "beautifulsoup4>=4.12,<5",
+    "soupsieve>=4,<5",
     "pypdf>=6.21,<7",
     "psycopg[binary]>=3.2,<4",
     "streamlit>=1.40,<2",

@@ -97,3 +97,15 @@ def test_historical_tender_metadata_inn_must_be_for_published_lot(winner_lot, re
                        }})
     candidate = published(record, "construction_tender_won", evidence=WINNER, key=f"eis:{PURCHASE}:4")
     assert bool(historical_rejection(candidate, record)) is rejection
+
+
+def test_historical_tender_rejects_identity_from_customer_not_winner():
+    text = TEXT.replace(IDENTITY, f"Заказчик: {COMPANY}, ИНН {INN}.")
+    record = RawRecord(source="Протокол", source_url="https://example.test/tender", source_record_id="tender",
+                       text=text)
+    candidate = published(record, "construction_tender_won", evidence=WINNER, key=f"eis:{PURCHASE}:4")
+    candidate.evidence_items = [
+        LocatedEvidence.from_text(kind, quote, record.source_url, record.text)
+        for kind, quote in [("decision", WINNER), ("identity", f"{COMPANY}, ИНН {INN}"), ("scope", SCOPE)]
+    ]
+    assert "реквизитах" in historical_rejection(candidate, record)

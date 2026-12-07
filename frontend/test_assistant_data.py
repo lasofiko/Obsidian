@@ -54,6 +54,19 @@ def test_empty_recommendations_explain_where_to_find_events(monkeypatch):
     assert "artifact" not in reply
 
 
+def test_factual_event_reports_products_as_rule_matches():
+    context = {
+        "event_id": "event", "company_name": "Компания А", "events": [{
+            "status": "ok", "triggers": [{"type": "product", "product": "Кредит"}],
+            "evidence": [{"url": "https://example.test/record"}],
+        }],
+    }
+    table = assistant_data.make_data_reply("Покажи таблицу событий", context)["artifact"]
+    assert table["rows"][0]["Продукт по правилу"] == "Кредит"
+    chart = assistant_data.make_data_reply("Построй диаграмму по продуктам", context)["artifact"]
+    assert chart["rows"] == [{"Продукт по правилу": "Кредит", "Событий": 1}]
+
+
 def test_assistant_groups_card_follow_up_and_preserves_blocked_status():
     context = {
         "company_name": "Компания А", "inn": "1234567890", "hold": True,

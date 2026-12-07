@@ -1,11 +1,14 @@
 """Moderation of stored documents and published signal revisions."""
 from pydantic import ValidationError
+from psycopg.types.json import Jsonb
 
 from backend.database.events import apply_revision, notify
 from backend.models.contracts import Candidate, RawDocument
+from backend.repositories.documents import mark_processed, save_raw_batch
 from backend.pipeline import build_event, event_id_for
 from backend.repositories.registry import engine
 from backend.rules import load_rules
+from shared.contracts import RawRecord
 
 
 class ReviewChanged(Exception):
@@ -66,6 +69,36 @@ def list_reviews(view, limit, offset):
             query + " LIMIT %s OFFSET %s", (limit, offset)).mappings()]
 
 
+def quality_summary():
+    """Aggregate the latest decision for each source document without returning evidence text."""
+    from sqlalchemy import text
+
+    from backend.pipeline_monitor import queue_status
+    from backend.repositories.recommendations import RANKING, ranking_params
+
+    parameters, _, _ = ranking_params(None)
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn, conn.begin():
+        counts = conn.exec_driver_sql("""
+            WITH latest AS (
+                SELECT DISTINCT ON (source_name, document_id) candidate, outcome
+                FROM candidate_results ORDER BY source_name, document_id, processed_at DESC, document_digest
+            ), outcomes AS (
+                SELECT outcome, count(*) AS total FROM latest GROUP BY outcome
+            )
+            SELECT count(*) AS evaluated_documents,
+                count(*) FILTER (WHERE latest.candidate->>'status'='verified' AND company.inn IS NOT NULL)
+                    AS matched_verified_documents,
+                count(*) FILTER (WHERE coalesce(latest.candidate->>'event_type','') IN ('','unknown','unclassified'))
+                    AS unclassified_documents,
+                (SELECT coalesce(jsonb_object_agg(outcome,total),'{}'::jsonb) FROM outcomes) AS outcomes,
+                (SELECT count(*) FROM (""" + _CANDIDATES + """) review_queue) AS waiting_for_review,
+                (SELECT count(*) FROM visible_events) AS visible_events
+            FROM latest LEFT JOIN companies company ON company.inn=latest.candidate->>'inn'
+        """).mappings().one()
+        eligible = conn.scalar(text(RANKING + "SELECT count(*) FROM candidates WHERE eligible"), parameters)
+        return {**counts, "eligible_recommendations": eligible, "queue": queue_status(conn)}
+
+
 def _lock_state(conn, event_id):
     conn.exec_driver_sql(
         "INSERT INTO event_state(event_id) VALUES (%s) ON CONFLICT DO NOTHING", (event_id,))
@@ -92,22 +125,57 @@ def _approve(conn, reference, row, comment):
     document_data = conn.exec_driver_sql(
         "SELECT document FROM candidate_results WHERE document_digest=decode(%s,'hex')", (reference,)
     ).scalar_one()
-    document = RawDocument.model_validate(document_data)
-    if not candidate.evidence_matches(document):
-        raise ReviewChanged("Цитата отсутствует в исходном документе.")
+    try:
+        document = RawDocument.model_validate(document_data)
+        if not candidate.evidence_matches(document):
+            raise ReviewChanged("Цитата отсутствует в исходном документе.")
+        raw = RawRecord(source=document.source.name, source_url=document.source.url,
+                        source_record_id=document.document_id, text=document.text,
+                        metadata=document_data.get("metadata", {}), published_at=document_data.get("published_at"))
+    except ValidationError as exc:
+        raise ReviewChanged("Архив исходного документа повреждён.") from exc
     event = build_event(document, candidate, load_rules())
     if not event:
         raise ReviewChanged("Для события не сработало ни одно правило. Оно не опубликовано.")
-    outcome = apply_revision(conn, candidate, event, moderated=True)
+    source_key = (raw.source, raw.source_record_id, raw.text, str(raw.source_url),
+                  Jsonb(raw.metadata), raw.published_at)
+    lookup = """
+        SELECT id, processed_at FROM raw_records
+        WHERE source=%s AND source_record_id=%s AND payload->>'text'=%s AND payload->>'source_url'=%s
+          AND coalesce(payload->'metadata','{}'::jsonb)=%s
+          AND (%s::timestamptz IS NULL OR payload->>'published_at'=%s)
+        ORDER BY id DESC LIMIT 1 FOR UPDATE
+    """
+    lookup_key = (*source_key, raw.model_dump(mode="json")["published_at"])
+    record = conn.exec_driver_sql(lookup, lookup_key).one_or_none()
+    inserted = False
+    if record is None:
+        # Legacy imports stored the original only in candidate_results.
+        inserted = save_raw_batch(conn, [raw]) == 1
+        record = conn.exec_driver_sql(lookup, lookup_key).one()
+    raw_id, processed_at = record
+    if processed_at is None and not inserted:
+        raise ReviewChanged("Исходный документ уже поставлен на повтор. Дождитесь проверки.")
+    outcome = apply_revision(conn, candidate, event, raw_id, moderated=True)
     if outcome != "review_published":
         raise ReviewChanged("Сигнал изменился во время проверки. Обновите очередь.")
+    payload = Jsonb(candidate.model_dump(mode="json"))
+    conn.exec_driver_sql("""
+        INSERT INTO company_events(raw_record_id,event_key,revision,status,candidate,outcome)
+        VALUES (%s,%s,%s,'verified',%s,%s)
+        ON CONFLICT(raw_record_id) DO UPDATE SET event_key=EXCLUDED.event_key, revision=EXCLUDED.revision,
+            status=EXCLUDED.status, candidate=EXCLUDED.candidate, outcome=EXCLUDED.outcome
+    """, (raw_id, candidate.event_key, candidate.revision, payload, outcome))
+    conn.exec_driver_sql("""
+        UPDATE candidate_results SET candidate=%s,outcome=%s
+        WHERE document_digest=decode(%s,'hex') AND source_name=%s AND document_id=%s
+    """, (payload, outcome, reference, raw.source, raw.source_record_id))
     conn.exec_driver_sql("""
         INSERT INTO event_sources(event_id,raw_record_id,evidence)
-        SELECT %s,id,%s FROM raw_records
-        WHERE source=%s AND source_record_id=%s AND payload->>'text'=%s AND payload->>'source_url'=%s
-        ORDER BY id DESC LIMIT 1 ON CONFLICT DO NOTHING
-    """, (event_id, candidate.evidence, document.source.name, document.document_id,
-          document.text, str(document.source.url)))
+        VALUES (%s,%s,%s) ON CONFLICT DO NOTHING
+    """, (event_id, raw_id, candidate.evidence))
+    if inserted:
+        mark_processed(conn, raw_id)
     return outcome
 
 

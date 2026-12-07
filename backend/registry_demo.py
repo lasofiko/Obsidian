@@ -4,12 +4,11 @@ import json
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import text
-
 from backend.models.contracts import Candidate
 from backend.processing import process_queue
 from backend.repositories.registry import engine, import_companies
 from backend.rules import PROCUREMENT_CONTRACT
+from backend.runtime import require_control_database
 from shared.contracts import Company, EventCandidate, Evidence, RawRecord
 
 CASES = Path(__file__).resolve().parents[1] / "data/evaluation/development.json"
@@ -48,8 +47,7 @@ def contract_examples(inn, company_name, *, closed, today):
 
 def run_demo(*, contract_terms=None):
     with engine.connect() as conn:
-        if conn.scalar(text("SELECT current_database()")) not in {"factscope_test", "factscope_demo"}:
-            raise RuntimeError("Контрольный адаптер DEV-01 требует БД factscope_test или factscope_demo")
+        require_control_database(conn)
     case = json.loads(CASES.read_text())[0]
     registry = case["registry"]
     expected = case["expected"]

@@ -139,6 +139,11 @@ COMPANY_FIELDS = re.compile(
     r")(?=\s*(?:$|[,;)|!?]|\.\s*$|\b(?:инн|оквэд|кпп|огрн)\b))",
     re.I,
 )
+CUSTOMER_ROLE = re.compile(
+    r"^[ \t]*(?:\d+[.)][ \t]+)?(?:заказчик|(?:наименование|реквизиты)\s+заказчика|организатор\s+закупки)\b"
+    r"(?:[ \t]*[:–—|-]|[ \t]+(?=ооо|пао|оао|зао|ао|ип\b)|[ \t]*(?:\r?\n|$))",
+    re.I,
+)
 APPLICATION = r"(?:заявк(?:а|у|е|и|ой|ою)|(?:регистрационный\s+)?номер\s+заявки)"
 BID_NUMBER = r"(?:no\.?\s*)?(?P<bid>[0-9][\w./-]*?)(?=\s|[,;:|)!?]|\.(?![\w/.-])|$)"
 WINNING_BID = re.compile(rf"(?:участник\w*\s+(?:с\s+)?(?:{APPLICATION}\s+)?|{APPLICATION}\s+){BID_NUMBER}")
@@ -151,6 +156,7 @@ class ProtocolValidation:
     error: str | None = None
     cancellation: str | None = None
     cancellation_start: int | None = None
+    identity_start: int | None = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +265,28 @@ def validate_identity(text: str, facts: TenderFacts) -> str | None:
         return "Цитата не подтверждает регион регистрации победителя"
     if facts.company_okved and fields["okved"] != {facts.company_okved}:
         return "Цитата не подтверждает ОКВЭД победителя"
+    return None
+
+
+UNCONFIRMED_TENDER_IDENTITY = "Контекст цитаты о реквизитах не подтверждает связь с победителем этого лота"
+
+
+def _identity_start_for_lot(text: str, quote: str, purchase: str, lot: str) -> int | None:
+    for mention in re.finditer(rf"(?<!\w){re.escape(quote)}(?!\w)", text):
+        preceding = normalize_lot(text[:mention.start()])
+        purchases = PURCHASE_REFERENCE.findall(preceding)
+        if purchases and purchases[-1] != purchase:
+            continue
+        lots = LOT_REFERENCE.findall(preceding)
+        if lots and (lots[-1][0] or lots[-1][1]) != lot:
+            continue
+        line_start = text.rfind("\n", 0, mention.start()) + 1
+        previous_line_start = text.rfind("\n", 0, max(0, line_start - 1)) + 1
+        previous_line = text[previous_line_start:line_start].strip()
+        if (CUSTOMER_ROLE.match(text[line_start:mention.end()])
+                or CUSTOMER_ROLE.fullmatch(previous_line)):
+            continue
+        return mention.start()
     return None
 
 
@@ -635,6 +663,9 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
 
     if error := validate_identity(text, facts):
         return ProtocolValidation(revision=revision, error=error)
+    identity_start = _identity_start_for_lot(text, facts.identity_evidence, facts.purchase_number, lot)
+    if identity_start is None:
+        return ProtocolValidation(error=UNCONFIRMED_TENDER_IDENTITY)
     decision_names, decision_bids = _winner_references(context, company_name=facts.company_name)
     expected_names = {company_name_key(facts.company_name), company_name_key(winner_registry_name(facts))}
     decision_inns = {inn for name, inn in decision_names if name in expected_names and inn}
@@ -646,4 +677,4 @@ def validate_protocol(text: str, facts: TenderFacts, *, source_lot: str | None =
             return ProtocolValidation(
                 error="В лоте найдены одноимённые участники с разными ИНН. Нужен ИНН или номер заявки победителя в решении."
             )
-    return ProtocolValidation(revision=revision)
+    return ProtocolValidation(revision=revision, identity_start=identity_start)

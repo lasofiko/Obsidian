@@ -181,7 +181,7 @@ def _show_inbox(notices, read, available):
         elif not st.session_state.get("studio_notice_history_loaded"):
             st.caption("Загружается история уведомлений…")
         if not notices:
-            if available:
+            if available and st.session_state.get("studio_notice_history_loaded"):
                 st.caption("Уведомлений пока нет.")
             return
 

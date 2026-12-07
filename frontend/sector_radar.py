@@ -68,12 +68,13 @@ def _show_companies(program):
             st.session_state[page_key] = page_count
         page = st.number_input("Страница компаний", min_value=1, max_value=page_count, step=1,
                                key=page_key, width=180)
-    try:
-        companies = load_sector_companies(program.program_id, limit=COMPANY_PAGE_SIZE,
-                                          offset=(page - 1) * COMPANY_PAGE_SIZE, inn=inn)
-    except DataUnavailable as exc:
-        st.error(str(exc))
-        return
+    with st.spinner("Загружаем компании из подборки…"):
+        try:
+            companies = load_sector_companies(program.program_id, limit=COMPANY_PAGE_SIZE,
+                                              offset=(page - 1) * COMPANY_PAGE_SIZE, inn=inn)
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            return
     if not companies:
         st.info("Компания с этим ИНН отсутствует в текущей подборке." if inn
                 else "На этой странице компаний пока нет. Обновите программу.")
@@ -120,11 +121,12 @@ def _show_program(program):
 
 
 def show_sector_radar():
-    try:
-        programs = load_sector_programs()
-    except DataUnavailable as exc:
-        st.error(str(exc))
-        return
+    with st.spinner("Загружаем отраслевые программы…"):
+        try:
+            programs = load_sector_programs()
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            return
     if not programs:
         with st.container(border=True, key="sector_empty"):
             st.markdown(":material/apartment:")
