@@ -116,8 +116,8 @@ def _api_headers(token=None):
     return headers
 
 
-def _api_get(url, **kwargs):
-    if headers := _api_headers():
+def _api_get(url, *, token=None, **kwargs):
+    if headers := _api_headers(token):
         response = requests.get(url, headers=headers, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308):
             raise requests.RequestException("Unexpected API redirect")
@@ -247,11 +247,13 @@ def load_company(inn):
         raise DataUnavailable("Не удалось загрузить сведения из реестра. Повторите запрос.") from exc
 
 
-def load_company_contacts(inn: str, website: str | None = None) -> CompanyContacts:
+def load_company_contacts(inn: str, website: str | None = None, *, token=None) -> CompanyContacts:
     base = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
     try:
         response = _api_get(f"{base}/api/companies/{quote(inn, safe='')}/contacts",
-                                params={"website": website} if website else None, timeout=22)
+                                params={"website": website} if website else None, timeout=22, token=token)
+        if response.status_code == 401:
+            raise DataUnavailable("Войдите как менеджер, чтобы искать контакты компании.")
         if response.status_code == 404:
             raise DataUnavailable("Компания с этим ИНН не найдена в реестре МСП.")
         if response.status_code == 422:

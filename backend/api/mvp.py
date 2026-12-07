@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 
 from backend.api.admin_reviews import require_operational_admin
+from backend.api.recommendations import optional_manager, require_manager
 from backend.models.event import Event, SelectionEvent
 from backend.pipeline_monitor import latest_run, public_data_status, queue_status, readiness, source_status
 from backend.processing import process_queue
@@ -143,7 +144,10 @@ def company(inn: str):
 
 
 @router.get("/api/companies/{inn}/contacts", response_model=CompanyContacts)
-def company_contacts(inn: Inn, website: str | None = Query(None, min_length=1, max_length=2048)):
+def company_contacts(inn: Inn, request: Request, website: str | None = Query(None, min_length=1, max_length=2048),
+                     manager=Depends(optional_manager)):
+    if request.app.state.mode == "production":
+        require_manager(manager)
     record = company(inn)
     try:
         return collect_contacts(inn, ogrn=record.ogrn, website=website)

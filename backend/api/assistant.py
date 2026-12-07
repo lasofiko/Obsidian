@@ -121,14 +121,19 @@ def explain_card(request: AssistantRequest, response: Response, manager=Depends(
     fallback = intent(request.question)
     if request.kind == "overview" and fallback == "unknown" and "кого взять в работу" in request.question.casefold():
         fallback = "overview"
-    focus, model_used = intent_model.resolve(request.question, request.kind, fallback)
-    answer = explain_request(request, manager, focus, model_used)
+    # Anonymous public visitors can use deterministic explanations, but not the paid gateway.
+    allow_model = not (http_request is not None and http_request.app.state.mode == "production" and manager is None)
+    if not allow_model:
+        focus, model_used = fallback, False
+    else:
+        focus, model_used = intent_model.resolve(request.question, request.kind, fallback)
+    answer = explain_request(request, manager, focus, model_used, allow_model=allow_model)
     if model_used:
         return answer.model_copy(update={"model_used": True})
     return answer
 
 
-def explain_request(request, manager, focus, model_used):
+def explain_request(request, manager, focus, model_used, *, allow_model=True):
     if request.kind == "overview":
         if INN_IN_QUESTION.search(request.question):
             return Explanation(mode="insufficient", answer="Откройте карточку компании, о которой задан вопрос.")
@@ -166,7 +171,7 @@ def explain_request(request, manager, focus, model_used):
         risks = [card]
     answer = explain(card, request.question, focus=focus, score=score, risks=risks)
     # Send card data only for an active, unrestricted recommendation.
-    if (not model_used and focus in {"summary", "reason"} and not INN_IN_QUESTION.search(request.question)
+    if (allow_model and not model_used and focus in {"summary", "reason"} and not INN_IN_QUESTION.search(request.question)
             and not card.get("hold") and not card.get("has_risk") and not card.get("risk_review")
             and card.get("eligible") is True):
         return select_summary(answer, focus, model=intent_model)

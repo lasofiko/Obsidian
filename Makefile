@@ -26,7 +26,7 @@ lint:
 config-check:
 	POSTGRES_PASSWORD=ci-config $(DC) --env-file .env.example --profile tools config --quiet
 	POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_demo $(DC) --env-file .env.example -f docker-compose.yml -f deploy/compose.demo.yml config --quiet
-	COMPOSE_PROJECT_NAME=factscope-live POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_live FACTSCOPE_API_KEY=ci-config FACTSCOPE_LIVE_SITE_ADDRESS=factscope.example FACTSCOPE_UI_AUTH_HASH=ci-config FACTSCOPE_PG_VOLUME=factscope-live_pgdata $(DC) --env-file deploy/live.env -p factscope-live -f docker-compose.yml -f deploy/compose.live.yml config --quiet
+	COMPOSE_PROJECT_NAME=factscope-live POSTGRES_PASSWORD=ci-config POSTGRES_DB=factscope_live FACTSCOPE_API_KEY=ci-config FACTSCOPE_LIVE_SITE_ADDRESS=factscope.example FACTSCOPE_PG_VOLUME=factscope-live_pgdata $(DC) --env-file deploy/live.env -p factscope-live -f docker-compose.yml -f deploy/compose.live.yml config --quiet
 demo:
 	$(PYTHON) scripts/check-stack.py demo
 smoke:

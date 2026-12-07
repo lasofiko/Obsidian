@@ -68,6 +68,32 @@ def test_candidate_explanation_requires_admin_in_production(monkeypatch):
         assert response.status_code == 401
 
 
+def test_public_visitor_cannot_use_contact_collector_in_production(monkeypatch):
+    from backend.api import mvp
+
+    configure(monkeypatch, "production")
+    with patch.object(mvp, "collect_contacts") as collect:
+        with TestClient(main.create_app()) as client:
+            assert client.get("/api/companies/6163219921/contacts", headers=SERVICE_HEADERS).status_code == 401
+            assert client.get("/api/admin/session", headers=SERVICE_HEADERS).status_code == 401
+        collect.assert_not_called()
+
+
+def test_public_assistant_does_not_call_paid_model(monkeypatch):
+    from backend.api import assistant
+    from shared.card_assistant import Explanation
+
+    configure(monkeypatch, "production")
+    with patch.object(assistant.intent_model, "resolve") as resolve, \
+            patch.object(assistant, "explain_request", return_value=Explanation(answer="Ответ", mode="card")):
+        with TestClient(main.create_app()) as client:
+            response = client.post("/api/assistant/explain", headers=SERVICE_HEADERS,
+                                   json={"kind": "overview", "question": "Расскажите что-нибудь"})
+            assert response.status_code == 200
+            assert response.json()["model_used"] is False
+        resolve.assert_not_called()
+
+
 def test_demo_api_is_disabled_before_database_access(monkeypatch):
     configure(monkeypatch, "local")
     with TestClient(main.create_app()) as client:

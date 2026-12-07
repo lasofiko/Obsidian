@@ -2,6 +2,7 @@
 import io
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -48,6 +49,17 @@ class AssistantLLMTests(unittest.TestCase):
         request = AssistantRequest(kind="recommendation", reference=REFERENCE, question=question)
         with patch.object(assistant.recommendations, "recommendation_detail", return_value=detail(hold)):
             return assistant.explain_card(request, Response(), manager=None)
+
+    def test_public_production_assistant_never_uses_gateway(self):
+        http_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(mode="production")))
+        with patch.object(assistant.recommendations, "recommendation_detail", return_value=detail()), \
+                patch("ml.llm_adapter.urlopen") as gateway:
+            for question in ("Почему рекомендована компания?", "Какой следующий шаг?"):
+                with self.subTest(question=question):
+                    request = AssistantRequest(kind="recommendation", reference=REFERENCE, question=question)
+                    result = assistant.explain_card(request, Response(), manager=None, http_request=http_request)
+                    self.assertFalse(result.model_used)
+            gateway.assert_not_called()
 
     def test_model_understands_question_not_covered_by_keywords(self):
         with patch("ml.llm_adapter.urlopen", return_value=gateway_reply('{"intent":"reason"}')) as gateway:

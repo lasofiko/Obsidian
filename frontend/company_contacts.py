@@ -1,6 +1,7 @@
 """Поиск публичных контактов из раскрытой карточки компании."""
 from dataclasses import dataclass
 from html import escape
+import os
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -20,9 +21,9 @@ class _Search:
     error: str | None = None
     used_site: bool = False
 
-    def run(self, inn, website):
+    def run(self, inn, website, *, token=None):
         try:
-            result = load_company_contacts(inn, website or None)
+            result = load_company_contacts(inn, website or None, token=token) if token else load_company_contacts(inn, website or None)
         except DataUnavailable as exc:
             self.error = str(exc)
             return
@@ -85,6 +86,11 @@ def _contact_links(contacts):
 
 @st.fragment
 def company_contacts(inn: str, key: str):
+    token = st.session_state.get("rec_token") or st.session_state.get("admin_token")
+    if os.getenv("FACTSCOPE_MODE") == "production" and not token:
+        st.caption("Поиск контактов доступен после входа менеджера.")
+        st.session_state.pop("company_contact_searches", None)
+        return
     # A company can appear in several open cards. Share results, but keep each form independent.
     searches = st.session_state.setdefault("company_contact_searches", {})
     prefix = f"contacts_{key}_{inn}"
@@ -109,5 +115,5 @@ def company_contacts(inn: str, key: str):
         st.markdown("**Контакты компании**")
         if first or retry:
             with st.spinner("Проверяем сайт компании…" if website.strip() else "Ищем контакты по ИНН…"):
-                search.run(inn, website.strip())
+                search.run(inn, website.strip(), token=token)
         _show_result(search)

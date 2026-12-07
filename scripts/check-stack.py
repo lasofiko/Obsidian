@@ -1,5 +1,4 @@
 """Run acceptance checks only against fresh, uniquely named Compose projects."""
-from base64 import b64encode
 import json
 import os
 from pathlib import Path
@@ -49,9 +48,6 @@ def run_checks(mode, directory):
                FACTSCOPE_API_PORT="0", FACTSCOPE_UI_PORT="0")
     opener = build_opener(ProxyHandler({}))
     second_api_key = token_urlsafe(32)
-    proxy_password = "ci-proxy-fixture"
-    # Bcrypt hash of the disposable test password above, never used by a deployed site.
-    proxy_password_hash = "$2y$05$Z6nq5RwGLYJrayzMyQblSOt1uDnfTzvRk4K2xyudELQXpZGhk3bY."
 
     def dc(*args, second=False, override=None, settings=None, capture=False, check=True):
         name = project + ("-second" if second else "")
@@ -66,7 +62,6 @@ def run_checks(mode, directory):
             TENDER_PROTOCOLS_FILE="/app/tender-input/unavailable.json", POLL_INTERVAL_SECONDS="2",
             POSTGRES_DB="factscope_stack_ci", FACTSCOPE_API_KEY=second_api_key,
             FACTSCOPE_HTTP_PORT="0", FACTSCOPE_HTTPS_PORT="0", FACTSCOPE_LIVE_SITE_ADDRESS="localhost",
-            FACTSCOPE_UI_AUTH_HASH=proxy_password_hash,
         ) if second else {"FACTSCOPE_PG_VOLUME": volume}
         return subprocess.run(options + list(args), cwd=ROOT, env={**env, **project_env, **(settings or {})},
                               check=check, capture_output=capture, text=True)
@@ -216,6 +211,12 @@ def run_checks(mode, directory):
             else:
                 raise AssertionError("Рабочий API ответил без ключа сервиса")
             assert second_get("/events") == []
+            try:
+                second_get("/api/admin/session")
+            except HTTPError as exc:
+                assert exc.code == 401
+            else:
+                raise AssertionError("Кабинет администратора доступен без учётных данных")
             assert address("frontend", 8501, True) != address("frontend", 8501)
             dc("exec", "-T", "sources", "python", "-c",
                "from pathlib import Path; assert not Path('/app/signal-input/ci-marker').exists()", second=True)
@@ -273,7 +274,7 @@ assert any(entry.get_text() == sys.argv[2] for entry in markup.select(".v5-card-
 recommended.session_state["rec_company_7700000009"] = True
 recommended.run()
 assert not recommended.exception and any(entry.value == "7700000009" for entry in recommended.code)
-assert any("Найти контакты" == button.label for button in recommended.button)
+assert any("Поиск контактов доступен после входа менеджера" in caption.value for caption in recommended.caption)
 """, card["event_id"], recommendation["company_name"], second=True)
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)
@@ -288,14 +289,7 @@ assert any("Найти контакты" == button.label for button in recommend
                     return False
                 tls = ssl.create_default_context(cadata=root.stdout)
                 https = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
-                try:
-                    https.open(proxy_health, timeout=5).close()
-                except HTTPError as exc:
-                    assert exc.code == 401
-                else:
-                    raise AssertionError("Рабочий интерфейс ответил без аутентификации")
-                credentials = b64encode(f"factscope:{proxy_password}".encode()).decode("ascii")
-                with https.open(Request(proxy_health, headers={"Authorization": f"Basic {credentials}"}), timeout=5) as response:
+                with https.open(proxy_health, timeout=5) as response:
                     return response.read().strip() == b"ok"
 
             wait_for(proxy_ready, "Caddy не передал ответ Streamlit по HTTPS")

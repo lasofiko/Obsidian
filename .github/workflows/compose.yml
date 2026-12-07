@@ -141,13 +141,12 @@ jobs:
             -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" -- "$SSH_USER@$SSH_HOST" \
             "set -eu; release=\$HOME/factscope-live/releases/$GITHUB_SHA; mkdir -p \"\$release\"; tar -xzf - -C \"\$release\"; exec python3 \"\$release/scripts/deploy_live.py\""
-      - name: Check public HTTPS authentication
+      - name: Check public HTTPS endpoint
         if: steps.revision.outputs.deploy == 'true'
         env:
           PUBLIC_URL: ${{ vars.LIVE_PUBLIC_URL }}
         run: |
           : "${PUBLIC_URL:?Configure LIVE_PUBLIC_URL}"
           [[ "$PUBLIC_URL" == https://factscope.ru || "$PUBLIC_URL" == https://factscope.ru/ ]]
-          status=$(curl --proto '=https' --retry 8 --retry-delay 3 --retry-connrefused \
-            --max-time 15 -sS -o /dev/null -w '%{http_code}' "${PUBLIC_URL%/}/_stcore/health")
-          test "$status" = 401
+          test "$(curl --proto '=https' --retry 8 --retry-delay 3 --retry-connrefused \
+            --max-time 15 -fsS "${PUBLIC_URL%/}/_stcore/health")" = ok
