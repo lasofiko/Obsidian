@@ -1,51 +1,68 @@
 """Adapt real archived news and normalized official exports to the existing inbox."""
 import hashlib
 import json
+import logging
 import os
 import re
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.models.contracts import Candidate, RawDocument
 from backend.repositories.ml_registry import PostgresRegistry
 from backend.rules import load_catalog
-from ml.entity_resolver import CompanyQuery, company_name_key, normalize_text, resolve_company
+from ml.entity_resolver import CompanyQuery, company_name_key, normalize_company, normalize_text, resolve_company
 from ml.news_parser import NewsEvent, NewsResult, _validate_evidence
 from ml.validator import date_is_named, INN, QUOTED_COMPANY
 from shared.contracts import RawRecord
 
+logger = logging.getLogger(__name__)
+
 
 def _lines(path, model, *, complete_only=False):
-    with Path(path).open(encoding="utf-8") as file:
-        for line in file:
-            if complete_only and not line.endswith("\n"):
+    with Path(path).open("rb") as file:
+        for line_number, line in enumerate(file, 1):
+            if complete_only and not line.endswith(b"\n"):
                 # The collector/parser may still be appending this record.
                 break
-            if line.strip():
-                yield model.model_validate_json(line)
+            if not line.strip():
+                continue
+            try:
+                row = model.model_validate_json(line)
+            except ValidationError:
+                logger.warning("%s:%s — строка не соответствует формату %s", path, line_number, model.__name__)
+                continue
+            yield line_number, row
 
 
 def news_records(raw_path, result_path):
     # Read completed results before the raw archive: a concurrent parser may
     # publish a result for an article appended after the first raw-file read.
     results = list(_lines(result_path, NewsResult, complete_only=True))
-    documents = {doc.document_id: doc for doc in _lines(raw_path, RawDocument, complete_only=True)}
-    for result in results:
+    documents = {doc.document_id: doc for _, doc in _lines(raw_path, RawDocument, complete_only=True)}
+    for line_number, result in results:
         doc = documents.get(result.document_id)
         if doc is None or doc.source != result.source:
-            raise ValueError("Новостной результат не связан с исходным документом")
-        for event in result.events:
-            signature = event.model_dump_json(exclude={"description"})
-            key = hashlib.sha256(signature.encode()).hexdigest()
-            yield RawRecord(source=doc.source.name, source_url=doc.source.url,
-                            source_record_id=f"news:{doc.document_id}:{key}", text=doc.text,
-                            metadata={"document_type": "news_event", "news_event": event.model_dump(mode="json")})
+            logger.warning("%s:%s — не найден исходный документ с тем же источником", result_path, line_number)
+            continue
+        if not doc.source.name.strip():
+            logger.warning("%s:%s — в исходном документе отсутствует название источника", result_path, line_number)
+            continue
+        yield from records_for_news(doc, result)
 
 
-def configured_inputs():
+def records_for_news(doc, result):
+    for event in result.events:
+        signature = event.model_dump_json(exclude={"description"})
+        key = hashlib.sha256(signature.encode()).hexdigest()
+        yield RawRecord(source=doc.source.name, source_url=doc.source.url,
+                        source_record_id=f"news:{doc.document_id}:{key}", text=doc.text,
+                        metadata={"document_type": "news_event", "news_event": event.model_dump(mode="json")})
+
+
+def configured_news_paths():
     raw, result = os.getenv("NEWS_INPUT_FILE"), os.getenv("NEWS_RESULTS_FILE")
     if bool(raw) != bool(result):
         raise ValueError("NEWS_INPUT_FILE и NEWS_RESULTS_FILE задаются вместе")
@@ -55,15 +72,24 @@ def configured_inputs():
         if raw_file.is_file() and result_file.is_file():
             raw, result = raw_file, result_file
     if raw and result:
-        yield lambda: news_records(raw, result)
-    if path := os.getenv("OFFICIAL_SIGNALS_FILE"):
+        if Path(raw).resolve() == Path(result).resolve():
+            raise ValueError("Архив исходных статей и результатов должен различаться")
+        return Path(raw), Path(result)
+    return None
+
+
+def configured_inputs(*, include_official=True):
+    if paths := configured_news_paths():
+        yield lambda: news_records(*paths)
+    if include_official and (path := os.getenv("OFFICIAL_SIGNALS_FILE")):
         yield lambda: official_records(path)
 
 
 def official_records(path):
-    for record in _lines(path, RawRecord):
+    for line_number, record in _lines(path, RawRecord):
         if record.metadata.get("document_type") != "structured_signal":
-            raise ValueError("Ожидается structured_signal в официальной выгрузке")
+            logger.warning("%s:%s — ожидается запись structured_signal", path, line_number)
+            continue
         yield record
 
 
@@ -147,28 +173,50 @@ def _candidate(inn, name, event_type, day, evidence, attributes, registry):
                      attributes=attributes)
 
 
+def _extract_news_signal(record, registry, catalog, today):
+    try:
+        event = NewsEvent.model_validate_json(json.dumps(record.metadata["news_event"]))
+    except (ValidationError, KeyError):
+        return Candidate(status="unverified", reason="Некорректный формат извлечённого события новости")
+    try:
+        doc = RawDocument(document_id=record.source_record_id, text=record.text,
+                          source={"name": record.source, "url": record.source_url})
+        _validate_evidence(doc, event)
+        if event.event_type in {"tender_won", "court_enforcement", "industry_support"}:
+            raise ValueError("Для закупки, суда и отраслевой программы требуется специализированный первоисточник")
+        if event.scope != "company":
+            raise ValueError("Новость относится к отрасли и не подтверждает событие компании")
+        if event.company_role == "customer":
+            raise ValueError("Новость указывает роль заказчика. Нужна компания, с которой происходит событие")
+        termination = (event.event_type == "large_contract_signed" and event.stage == "cancelled"
+                       and bool(re.search(r"расторг\w*", normalize_text(event.evidence))))
+        if event.stage not in {"completed", "in_progress"} and not termination:
+            raise ValueError("Стадия события не подтверждает состоявшееся или выполняемое действие")
+        if not event.inn:
+            raise ValueError("В цитате нет подтверждённого ИНН компании")
+        if not event.event_date:
+            raise ValueError("В цитате нет полной даты события")
+        named = {company_name_key(" ".join(match.groups()))
+                 for match in QUOTED_COMPANY.finditer(normalize_company(event.evidence))}
+        if named - {company_name_key(event.company_name)}:
+            raise ValueError("В цитате несколько компаний. Требуется однозначное определение участника")
+        if not 0 <= (today - event.event_date).days <= catalog.max_news_age_days:
+            raise ValueError("Дата события вне периода актуальности")
+    except ValueError as exc:
+        return Candidate(status="unverified", reason=str(exc), event_type=event.event_type)
+
+    return _candidate(event.inn, event.company_name, event.event_type, event.event_date, event.evidence,
+                      {"channel": "news", "stage": event.stage, "company_role": event.company_role}, registry)
+
+
 def extract_signal(record, registry=None, catalog=None, today=None):
     registry = registry or PostgresRegistry()
     catalog = catalog or load_catalog()
     today = today or date.today()
-    try:
-        if record.metadata["document_type"] == "news_event":
-            event = NewsEvent.model_validate_json(json.dumps(record.metadata["news_event"]))
-            doc = RawDocument(document_id=record.source_record_id, source={"name": record.source, "url": record.source_url}, text=record.text)
-            _validate_evidence(doc, event)
-            termination = event.event_type == "large_contract_signed" and event.stage == "cancelled" and bool(re.search(r"расторг\w*", normalize_text(event.evidence)))
-            if event.scope != "company" or not event.inn or not event.event_date or (event.stage not in {"completed", "in_progress"} and not termination):
-                raise ValueError("Нужны подтверждённые ИНН, дата, компания и состоявшееся или выполняемое действие")
-            if event.company_role == "customer" or event.event_type in {"tender_won", "court_enforcement", "industry_support"}:
-                raise ValueError("Для закупки, суда и отраслевой программы требуется специализированный источник")
-            named = {company_name_key(" ".join(m.groups())) for m in QUOTED_COMPANY.finditer(normalize_text(event.evidence))}
-            if named - {company_name_key(event.company_name)}:
-                raise ValueError("В цитате несколько компаний; требуется однозначное определение участника")
-            if not 0 <= (today - event.event_date).days <= catalog.max_news_age_days:
-                raise ValueError("Дата события вне периода актуальности")
-            return _candidate(event.inn, event.company_name, event.event_type, event.event_date, event.evidence,
-                              {"channel": "news", "stage": event.stage, "company_role": event.company_role}, registry)
+    if record.metadata.get("document_type") == "news_event":
+        return _extract_news_signal(record, registry, catalog, today)
 
+    try:
         signal = OfficialSignal.model_validate(record.metadata["signal"])
         if record.source_url.scheme != "https" or record.source_url.host not in HOSTS[signal.kind]:
             raise ValueError("Источник не соответствует типу официального события")

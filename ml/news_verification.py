@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from backend.models.event import Source
 from collectors.gosplan import protocol_records_for_purchase
-from collectors.news_storage import RawNews, news_lock
+from collectors.news_storage import RawNews, archive_rows, news_lock
 from ml.deduplicator import normalize_lot
 from ml.entity_resolver import company_name_key
 from ml.news_parser import NewsResult, _validate_evidence
@@ -93,10 +93,8 @@ def verify_protocol(number, article_source, event, records):
 
 
 def _rows(path, model):
-    with path.open(encoding="utf-8") as rows:
-        for line in rows:
-            if line.endswith("\n") and line.strip():
-                yield model.model_validate_json(line)
+    with path.open("rb") as stream:
+        yield from archive_rows(stream, model)
 
 
 def _save_verifications(output, rows):
@@ -116,7 +114,7 @@ def verify_pending_tenders(data_dir: Path, *, lookup=protocol_records_for_purcha
     extracted = data_dir / "news-events.jsonl"
     articles = data_dir / "news.jsonl"
     if not extracted.exists() or not articles.exists():
-        return
+        return False
     output = data_dir / "news-verification.jsonl"
     with news_lock(output.with_suffix(".lock")):
         previous = {}
@@ -131,7 +129,7 @@ def verify_pending_tenders(data_dir: Path, *, lookup=protocol_records_for_purcha
                     if checked is None or checked.retry_at <= now:
                         due.append((checked.checked_at if checked else 0, index, result, event))
         if not due:
-            return
+            return not any(row.status == "source_unavailable" for row in previous.values())
         _, index, result, event = min(due, key=lambda item: item[0])
         article = next((row for row in _rows(articles, RawNews) if row.document_id == result.document_id), None)
         number, proof = None, None
@@ -145,8 +143,9 @@ def verify_pending_tenders(data_dir: Path, *, lookup=protocol_records_for_purcha
         except ValueError as exc:
             reason = str(exc)
         except OSError as exc:
-            reason = f"Первоисточник временно недоступен: {exc}"
-            retry_at = now + RETRY_SECONDS
+            reason = f"Первоисточник временно недоступен ({type(exc).__name__})"
+            retry_at = max(now + RETRY_SECONDS, getattr(exc, "retry_at", None).timestamp()
+                           if getattr(exc, "retry_at", None) else 0)
             status = "source_unavailable"
         assessment = Verification(document_id=result.document_id, event_index=index, checked_at=now,
                                   retry_at=retry_at, news_source=result.source, status=status, purchase_number=number,
@@ -154,3 +153,4 @@ def verify_pending_tenders(data_dir: Path, *, lookup=protocol_records_for_purcha
         previous[(result.document_id, index)] = assessment
         _save_verifications(output, previous.values())
         logger.info("Перепроверка новости %s: %s", result.document_id, reason)
+        return status != "source_unavailable"

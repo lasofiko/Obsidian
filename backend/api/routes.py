@@ -1,6 +1,7 @@
 from sqlalchemy.exc import OperationalError
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from backend.api.admin_reviews import require_operational_admin
 from backend.database.events import list_candidates, list_events, list_notifications
 from backend.models.event import Event
 
@@ -20,7 +21,7 @@ def events():
         raise HTTPException(503, "База событий недоступна") from exc
 
 
-@router.get("/candidates")
+@router.get("/candidates", dependencies=[Depends(require_operational_admin)])
 def candidates():
     try:
         return list_candidates()

@@ -106,6 +106,43 @@ def isolated_db(monkeypatch, request):
         admin.dispose()
 
 
+def test_company_search_preserves_literal_substrings_and_pages_by_inn(isolated_db):
+    rows = [
+        Company(inn="6163219921", name="Контроль 100%_!", region="Ростовская область", as_of="2026-11-10"),
+        Company(inn="616321992199", name="Контроль 100ab!", region="Ростовская область", as_of="2026-11-10"),
+        Company(inn="9706008840", name="Поставщик 6163219921", region="Москва", as_of="2026-11-10"),
+    ]
+    registry.import_companies(rows)
+    client = TestClient(app)
+
+    def inns(**params):
+        response = client.get("/api/companies", params=params)
+        assert response.status_code == 200
+        return [company["inn"] for company in response.json()]
+
+    assert inns(search="%_!") == [rows[0].inn]
+    assert inns(search=rows[0].inn) == [row.inn for row in rows]
+    assert inns(region="Ростовская область", limit=1, after_inn=rows[0].inn) == [rows[1].inn]
+    assert inns(region="Ростовская область", limit=1, offset=1) == [rows[1].inn]
+    assert client.get("/api/companies", params={"after_inn": "foo"}).status_code == 422
+
+
+def test_company_stats_remain_exact_after_import_and_direct_delete(isolated_db):
+    client = TestClient(app)
+    assert client.get("/api/stats").json()["companies"] == 0
+    snapshot = {"version": "2026-11-10", "sha256": "audit", "saved": 1}
+    original = Company(inn="6163219921", name="Компания", as_of=snapshot["version"])
+    registry.import_companies([original], snapshot=snapshot)
+    assert client.get("/api/stats").json()["companies"] == 1
+    extra = Company(inn="9706008840", name="Компания", as_of=snapshot["version"])
+    registry.import_companies([extra, original])
+    assert client.get("/api/stats").json()["companies"] == 2
+    with registry.engine.begin() as conn:
+        assert conn.scalar(text("SELECT company_count FROM company_registry_totals WHERE singleton")) == 2
+        conn.execute(text("DELETE FROM companies WHERE inn=:inn"), {"inn": original.inn})
+    assert client.get("/api/stats").json()["companies"] == 1
+
+
 def test_synthetic_contract_updates_through_worker_and_api(isolated_db):
     client = TestClient(app)
     assert run_demo(contract_terms="open")["published"] == 3
@@ -255,9 +292,12 @@ def test_upgrade_preserves_company_lookup_by_name(isolated_db):
     from ml.entity_resolver import company_name_key
 
     company = Company(inn="6163219921", name="ООО «Регион – Юг»", as_of="2026-11-10")
-    registry.import_companies([company])
     with registry.engine.begin() as conn:
-        conn.execute(text("UPDATE companies SET match_key='ооо регион – юг' WHERE inn=:inn"), {"inn": company.inn})
+        conn.execute(text("""
+            INSERT INTO companies (inn, normalized_name, match_key, as_of, payload)
+            VALUES (:inn, :name, 'ооо регион – юг', :as_of, CAST(:payload AS jsonb))
+        """), dict(inn=company.inn, name=registry.normalized(company.name),
+                   as_of=company.as_of, payload=company.model_dump_json()))
     command.upgrade(Config("alembic.ini"), "head")
     matched, = PostgresRegistry().by_name(company_name_key("ООО Регион-Юг"))
     assert matched.inn == company.inn
@@ -431,7 +471,9 @@ def test_multiple_sources_ambiguous_and_retry(isolated_db):
         raise OSError("контрольная ошибка")
 
     assert process_queue(unavailable, extract)["state"] == "error"
-    assert "контрольная ошибка" in client.get("/api/pipeline/status").json()["error"]
+    error = client.get("/api/pipeline/status").json()["error"]
+    assert "Ошибка сбора источника (OSError)" in error
+    assert "контрольная ошибка" not in error
 
 
 def test_revision_keeps_trigger_date_and_cancellation_blocks_replay(isolated_db):
@@ -535,6 +577,12 @@ def test_worker_binds_separate_cancellation_to_publication(isolated_db, publishe
         assert client.get("/events").json() == []
 
 
+def expire_queue_retries():
+    with registry.engine.begin() as conn:
+        conn.execute(text("UPDATE raw_records SET next_attempt_at=now() WHERE next_attempt_at IS NOT NULL"))
+        conn.execute(text("UPDATE processing_cooldowns SET retry_at=now()"))
+
+
 def test_invalid_document_and_ml_error_do_not_block_queue(isolated_db):
     registry.import_companies([Company(inn="6163219921", name="Контроль", as_of="2026-12-04")],
                               control_dataset=True)
@@ -557,6 +605,8 @@ def test_invalid_document_and_ml_error_do_not_block_queue(isolated_db):
     def unavailable():
         raise OSError("Источник недоступен")
 
+    assert process_queue(unavailable, lambda *_: Candidate(status="unverified", reason="Повтор"))["processed"] == 0
+    expire_queue_retries()
     retry = process_queue(unavailable, lambda *_: Candidate(status="unverified", reason="Повтор"))
     assert retry["processed"] == 1
     assert TestClient(app).get("/api/stats").json()["pending"] == 0
@@ -616,7 +666,7 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
 
     def get(url, *, timeout, params=None):
         assert url.startswith("http://testserver/api/selection") or url in (
-            "http://testserver/candidates", "http://testserver/api/pipeline/status",
+            "http://testserver/candidates", "http://testserver/api/data-status",
             "http://testserver/notifications")
         return client.get(url, params=params)
 
@@ -633,6 +683,8 @@ def test_streamlit_renders_published_event(isolated_db, monkeypatch):
     assert any("ИНН 6163219921" in entry.value for entry in page.html)
     assert any("Победа в строительном тендере" in entry.value for entry in page.html)
     event, = client.get("/api/selection", params={"search": "6163219921"}).json()
+    permalink = client.get(f"/api/events/{event['event_id']}")
+    assert permalink.status_code == 200 and permalink.json()["evidence"] == event["evidence"]
     card_key = f"v5_event_event:{event['event_id']}"
     page.query_params["selected"] = f"event:{event['event_id']}"
     page.run()
@@ -662,6 +714,8 @@ def test_worker_uses_postgres_matcher_and_retries_model_errors(isolated_db, monk
     client = TestClient(app)
     assert client.get("/api/stats").json()["pending"] == 1
     monkeypatch.setattr(ml_integration, "classify_protocol", lambda _: facts())
+    assert process_queue(collect=tuple)["published"] == 0
+    expire_queue_retries()
     assert process_queue(collect=lambda: [])["published"] == 1
     event, = client.get("/events").json()
     assert (event["inn"], event["triggers"][0]["rule_id"]) == (INN, "tender_winner_credit")
@@ -687,6 +741,9 @@ def test_worker_continues_local_extraction_after_gateway_rate_limit(isolated_db,
     client = TestClient(app)
     assert client.get("/api/stats").json()["pending"] == 2
     assert client.get("/api/selection").json()[0]["sources"] == [local["source"]]
+    assert process_queue(collect=tuple)["processed"] == 0
+    assert classify.call_count == 1
+    expire_queue_retries()
     monkeypatch.setattr(ml_integration, "classify_protocol", lambda _: facts(outcome="irrelevant"))
     assert process_queue(collect=tuple)["processed"] == 2
     assert client.get("/api/stats").json()["pending"] == 0
@@ -811,7 +868,7 @@ def test_scheduler_runs_twice_in_separate_process(isolated_db):
                "from backend import worker\n"
                "worker.process_queue = partial(worker.process_queue, collect=tuple)\n"
                "worker.main()")
-    env = dict(os.environ, POLL_INTERVAL_SECONDS="1")
+    env = dict(os.environ, POLL_INTERVAL_SECONDS="1", SOURCE_INGEST_INTERVAL_SECONDS="0")
     process = subprocess.Popen([sys.executable, "-c", program], env=env)
     try:
         deadline = time.monotonic() + 20

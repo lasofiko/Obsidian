@@ -2,6 +2,8 @@
 import argparse
 
 from backend.pipeline import run_once
+from backend.repositories.registry import engine
+from backend.runtime import require_control_database
 
 TEXT = "ООО «Пример» выиграло строительный тендер № 42."
 CANCEL = "Решение о победителе строительного тендера № 42 отменено."
@@ -33,4 +35,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=["verified", "unverified", "cancelled", "unavailable"])
     collect, extract = inputs(parser.parse_args().scenario)
+    with engine.connect() as conn:
+        require_control_database(conn)
     print("Демо. Новых публикаций:", run_once(collect=collect, extract=extract))

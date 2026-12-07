@@ -7,6 +7,7 @@ from backend import ml_integration
 from backend.main import app
 from backend.pipeline import event_id_for
 from backend.processing import process_queue
+from tests.test_backend import expire_queue_retries
 from backend.repositories import registry
 from ml.llm_adapter import GatewayError
 from ml.test_extractor import COMPANY, INN, PURCHASE, SCOPE, TEXT, facts
@@ -47,6 +48,7 @@ def test_arrived_cancellation_blocks_publication(protocols, monkeypatch, order):
             result = process_queue(lambda: [final, cancellation])
             assert result["state"] == "error"
             classify.side_effect = None
+            expire_queue_retries()
             records = []
         else:
             result = process_queue(lambda: [cancellation])

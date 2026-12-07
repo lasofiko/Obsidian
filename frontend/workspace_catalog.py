@@ -6,12 +6,21 @@ from frontend.data_provider import DataUnavailable, recommendation_api
 from frontend.recommendation_feed import show_featured
 
 
+def _reset_catalog_filters():
+    st.session_state.pop("catalog_search", None)
+    st.session_state.pop("catalog_type", None)
+
+
 def show_catalog(open_rule):
-    try:
-        catalog = recommendation_api("/api/trigger-catalog")
-    except DataUnavailable as exc:
-        st.error(str(exc))
-        st.button("Обновить каталог", key="catalog_retry")
+    with st.spinner("Загружаем каталог триггеров…"):
+        try:
+            catalog = recommendation_api("/api/trigger-catalog")
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            st.button("Обновить каталог", key="catalog_retry")
+            return
+    if not catalog["rules"]:
+        st.info("В каталоге пока нет опубликованных правил.")
         return
 
     try:
@@ -29,6 +38,8 @@ def show_catalog(open_rule):
                                   icon=":material/search:").strip().casefold()
             kind = st.selectbox("Тип правила", kinds, format_func=kinds.__getitem__, key="catalog_type",
                                 label_visibility="collapsed")
+        if query or kind != "all":
+            st.button("Сбросить фильтры", key="catalog_reset", type="tertiary", on_click=_reset_catalog_filters)
         rules = [(index, rule) for index, rule in enumerate(catalog["rules"], 1)
                  if (kind == "all" or rule["type"] == kind)
                  and query in f"{rule['name']} {rule.get('product') or ''}".casefold()]

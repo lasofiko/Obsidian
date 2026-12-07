@@ -13,7 +13,7 @@ from frontend.workspace_cards import view_mode, workspace_summary
 
 VIEWS = {"recommended": "Для вас", "events": "Все события", "new": "Новые возможности",
          "favorite": "Избранное", "working": "В работе", "risk": "Риски", "urgent": "Срочные",
-         "complex": "Комплексные", "review": "На проверке"}
+         "complex": "Комплексные"}
 SORT = {"relevance": "По приоритету", "date": "По дате события", "confidence": "По достоверности",
         "amount": "По сумме контракта"}
 FACTORS = {"product": "Релевантность продукта", "significance": "Значимость события", "recency": "Актуальность",
@@ -231,6 +231,8 @@ def _filter_select(options, label, key, value, *, quick=False, disabled=False, o
     option, title = FILTER_SELECTS[key]
     choices = options.get(option) or []
     keys = [None, *choices]
+    if value is not None and value not in keys:
+        keys.append(value)
     formatter = (lambda value: choices.get(value, value)) if isinstance(choices, dict) else {
         "event_type": label, "industry": industry_label,
     }.get(key, str)
@@ -320,7 +322,7 @@ def _toolbar(options, label, featured):
     for key in ("search", "region", "industry"):
         st.session_state[f"rec_quick_{key}"] = active.get(key, "" if key == "search" else None)
     with st.container(horizontal=True, gap="small", key="workspace_toolbar"):
-        st.text_input("Название или ИНН", placeholder="Название компании или ИНН", key="rec_quick_search",
+        st.text_input("Название компании или ИНН", placeholder="Название компании или ИНН", key="rec_quick_search",
                       max_chars=200, label_visibility="collapsed", icon=":material/search:",
                       on_change=_set_quick_filter, args=("search",))
         for key in ("region", "industry"):
@@ -521,14 +523,13 @@ def _company_detail(item, key, label):
     st.caption("ИНН сверён с реестром МСП" if item["matched"] else "Идентификация требует проверки")
     if item["matched"] and inn:
         company_contacts(inn, key)
-    st.markdown("#### Почему рекомендована эта компания")
+    eligible = item.get("eligible") and not detail["hold"]
+    st.markdown("#### Почему рекомендована эта компания" if eligible else "#### Событие компании")
     st.text(item["summary"]["description"])
-    if item.get("eligible"):
+    if eligible:
         st.caption("Подтверждённое событие указывает на потенциальную потребность. Факты и условия по каждому продукту приведены ниже.")
-    else:
-        st.caption("Перед коммерческим предложением нужно проверить применимость события и статус риска.")
+        _score(item)
     st.caption(_risk_status(detail))
-    _score(item)
     if st.button("Объяснить с ИИ", key=f"{key}_ai", icon=":material/auto_awesome:"):
         agent_dialog({"company_id": inn, "inn": inn, "company_name": item["company_name"],
                       "recommendation_id": event_id, "event_id": event_id, "events": detail["events"],
@@ -551,8 +552,14 @@ def _card(item, label, compact=False):
     event, inn = item["summary"], item["company_id"]
     key = f"rec_company_{inn}"
     triggers = event.get("triggers", [])
+    preferred_rule = item.get("selected_trigger") or item.get("featured_rule")
     title = next((trigger["situation"] for trigger in triggers if trigger.get("situation")
-                  and item.get("selected_trigger") in [trigger["rule_id"], *trigger.get("matched_rule_ids", [])]), None)
+                  and preferred_rule in [trigger["rule_id"], *trigger.get("matched_rule_ids", [])]), None)
+    if not title and item.get("eligible"):
+        active = set(item.get("active_rules") or [])
+        title = next((trigger["situation"] for trigger in triggers if trigger.get("situation")
+                      and trigger.get("type") == "product"
+                      and active.intersection([trigger["rule_id"], *trigger.get("matched_rule_ids", [])])), None)
     title = title or next((t["situation"] for t in triggers if t.get("situation")), label(event["event_type"]))
     with st.container(border=True, key=f"{key}_shell"):
         offer = None
@@ -573,17 +580,20 @@ def _card(item, label, compact=False):
 
 
 def show_recommendations(label, pipeline_status):
-    try:
-        options = _call("/api/recommendations/filters")
-    except DataUnavailable as exc:
-        options = {}
-        options_error = str(exc)
-    else:
-        options_error = None
+    st.button("Обновить данные", type="tertiary", key="rec_refresh")
+    pipeline_status()
     if st.query_params.get("assistant") == "1":
         agent_dialog()
-    if options_error:
-        st.warning(options_error)
+    with st.spinner("Загружаем настройки подборки…"):
+        try:
+            options = _call("/api/recommendations/filters")
+        except DataUnavailable:
+            options = {}
+            st.warning("Варианты фильтров недоступны. Поиск по названию компании или ИНН остаётся доступен.")
+    if _token():
+        st.caption("Подборка учитывает настройки и действия менеджера.")
+        if not any(st.session_state.get("rec_preferences", {}).get(key) for key in PREFERENCES):
+            st.caption("Явные предпочтения по отраслям, продуктам и регионам пока не заданы.")
     try:
         featured = _call("/api/triggers/featured")
     except ManagerAccessRequired as exc:
@@ -597,8 +607,11 @@ def show_recommendations(label, pipeline_status):
     with st.container(key="rec_feed", border=True):
         selected = st.session_state.get("rec_trigger")
         if selected:
-            st.subheader(options.get("triggers", {}).get(selected, selected))
+            featured_names = {trigger["trigger_id"]: trigger["name"] for trigger in featured}
+            st.subheader(options.get("triggers", {}).get(selected) or featured_names.get(selected, selected))
             st.button("Вернуться к рекомендациям", key="rec_clear_featured", on_click=_pick_featured, args=(None,))
+        if st.session_state.get("rec_view") not in VIEWS:
+            st.session_state.pop("rec_view", None)
         view = st.pills("Раздел ленты", list(VIEWS), default="recommended", required=True, wrap=False,
                         label_visibility="collapsed", format_func=VIEWS.__getitem__, key="rec_view", disabled=bool(selected))
         if view == "events":
@@ -608,12 +621,6 @@ def show_recommendations(label, pipeline_status):
         if view in ("favorite", "working", "new") and not _token():
             st.info("Войдите, чтобы работать с этим разделом.")
             return
-        if view == "review":
-            if st.button("Открыть диагностику событий", key="rec_diagnostics"):
-                st.session_state["studio_status_value"] = "review"
-                st.session_state.pop("studio_status", None)
-                st.query_params["page"] = "feed"
-                st.rerun()
         params, sort, compact = _toolbar(options, label, selected)
         params.update(view=view, sort=sort, limit=20)
         if selected:
@@ -625,19 +632,20 @@ def show_recommendations(label, pipeline_status):
         cursors = st.session_state.setdefault("rec_cursors", [None])
         if cursors[-1]:
             params["cursor"] = cursors[-1]
-        try:
-            page = _call("/api/recommendations", params=params)
-        except RecommendationPageChanged as exc:
-            _reset_pages()
-            st.session_state["rec_page_notice"] = str(exc)
-            st.rerun()
-        except ManagerAccessRequired as exc:
-            _logout()
-            st.error(str(exc))
-            return
-        except DataUnavailable as exc:
-            st.error(str(exc))
-            return
+        with st.spinner("Загружаем подборку компаний…"):
+            try:
+                page = _call("/api/recommendations", params=params)
+            except RecommendationPageChanged as exc:
+                _reset_pages()
+                st.session_state["rec_page_notice"] = str(exc)
+                st.rerun()
+            except ManagerAccessRequired as exc:
+                _logout()
+                st.error(str(exc))
+                return
+            except DataUnavailable as exc:
+                st.error(str(exc))
+                return
         if notice := st.session_state.pop("rec_page_notice", None):
             st.info(notice)
         if not page["items"]:
@@ -649,7 +657,8 @@ def show_recommendations(label, pipeline_status):
                 st.info("По этим фильтрам компаний нет. Измените условия или сбросьте фильтры.")
             else:
                 st.info("Подходящих компаний нет.")
-            pipeline_status()
+            if len(cursors) == 1:
+                return
         else:
             ids = [row["id"] for row in page["items"]]
             impressions = st.session_state.setdefault("rec_impressions", set())

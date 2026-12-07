@@ -2,11 +2,10 @@
 from collections import Counter
 import csv
 import io
-import json
 import re
-from hashlib import sha256
 from html import escape
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
@@ -15,7 +14,7 @@ from frontend.company_contacts import company_contacts
 from frontend.config import EVIDENCE_LABELS, PAYMENT_EVENT_LABELS
 from frontend.factscope_ai import agent_dialog
 from frontend.recommendation_feed import manager_account, open_catalog_rule, show_recommendations
-from frontend.data_provider import (DataUnavailable, load_candidates, load_company, load_event, load_pipeline_status,
+from frontend.data_provider import (DataUnavailable, load_company, load_data_status, load_event,
                                     load_demo_observations, load_events, load_filter_options)
 from frontend.notifications import notification_panel
 from frontend.sector_radar import show_sector_radar
@@ -36,9 +35,11 @@ LABELS = {'construction_tender_won': 'Победа в строительном �
           'company_registration': 'Регистрация компании', 'financial_statement': 'Финансовая отчётность',
           'bankruptcy_filing': 'Заявление о банкротстве', 'supplier_registry': 'РНП',
           'procurement_activity': 'Участие в закупке', **PAYMENT_EVENT_LABELS}
-STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'review': 'На проверке',
-            'archive': 'Архив', 'scenario': 'Материалы архива'}
+STATUSES = {'all': 'Все события', 'ok': 'Подтверждённые', 'scenario': 'Материалы архива'}
 BADGES = {'ok': 'Подтверждено', 'review': 'Требует проверки', 'archive': 'Отменено', 'scenario': 'Сведения'}
+SOURCE_STATES = {'starting': 'Ожидается первая загрузка', 'current': 'Загружается по расписанию',
+                 'degraded': 'Есть задержки обновления'}
+MOSCOW = ZoneInfo('Europe/Moscow')
 PAGES = {'recommendations': 'Рекомендации', 'feed': 'Лента', 'sector': 'Отраслевой радар', 'analytics': 'Аналитика'}
 WORKSPACE_PAGES = {*PAGES, *ADMIN_PAGES, 'companies', 'triggers'}
 MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_\[\]<>])")
@@ -48,43 +49,17 @@ def label(value):
     return LABELS.get(value, value or 'Тип не установлен')
 
 
-def event_rows(events, observations, candidates):
+def event_rows(events, observations):
     rows = [{**e, 'id': 'event:' + e['event_id'], 'status': 'ok',
              'evidence': e.get('evidence') or []} for e in events]
     for o in observations:
         rows.append({**o, 'id': 'obs:' + o['id'], 'status': 'scenario',
                      'sources': [o['source']], 'triggers': [],
                      'evidence': [{'quote': o['evidence'], 'source_url': o['source']['url']}]})
-    seen = set()
-    for c in candidates:
-        info = c.get('candidate', {})
-        outcome = c.get('outcome')
-        if outcome in {'stale', 'already_processed'}:
-            continue
-        needs_review = (info.get('status') == 'unverified' or outcome == 'winner_conflict'
-                        or outcome == 'no_matching_rule' and info.get('event_type') == 'court_enforcement')
-        status = 'archive' if info.get('status') == 'cancelled' else 'review' if needs_review else None
-        if not status:
-            continue
-        key = (c.get('document_id'), (c.get('source') or {}).get('url'), status)
-        if key in seen:
-            continue
-        seen.add(key)
-        source = c.get('source') or {}
-        proof = info.get('evidence_items') or (
-            [{'quote': info['evidence'], 'source_url': source.get('url')}] if info.get('evidence') else [])
-        fingerprint = sha256(json.dumps(key, ensure_ascii=False).encode('utf-8')).hexdigest()
-        rows.append({**info, 'id': f'candidate:{fingerprint}', 'status': status,
-                     'candidate_reference': c.get('reference'), 'document_id': c.get('document_id'),
-                     'candidate_source': source.get('name'),
-                     'company_name': info.get('company_name') or 'Компания не установлена',
-                     'description': info.get('description') or info.get('reason'),
-                     'sources': [source] if source.get('url') else [], 'triggers': [],
-                     'evidence': proof})
     return rows
 
 
-def load_rows(filters, archive_demo, candidates):
+def load_rows(filters, archive_demo):
     source_filter = filters.get('source')
     api_filters = {k: v for k, v in filters.items() if k != 'source'}
     events = load_events('api', api_filters)
@@ -95,17 +70,7 @@ def load_rows(filters, archive_demo, candidates):
             observations = load_demo_observations(api_filters)
         except DataUnavailable as exc:
             st.warning(f"Частичный результат. {exc}")
-    diagnostics = []
-    if not any(filters.get(k) for k in ('region', 'category', 'okved', 'rule_id', 'product', 'date_from', 'date_to', *advanced)):
-        query = (filters.get('search') or '').strip().casefold()
-        for row in candidates:
-            c = row.get('candidate', {})
-            if filters.get('event_type') and c.get('event_type') != filters['event_type']:
-                continue
-            if query and not any(query in str(c.get(k) or '').casefold() for k in ('company_name', 'inn', 'description', 'reason')):
-                continue
-            diagnostics.append(row)
-    rows = event_rows(events, observations, diagnostics)
+    rows = event_rows(events, observations)
     if source_filter:
         rows = [row for row in rows if any(s.get('name') == source_filter for s in row['sources'])]
     return rows
@@ -117,13 +82,16 @@ def csv_bytes(rows):
         return "'" + value if value.lstrip().startswith(('=', '+', '-', '@')) else value
     out = io.StringIO()
     writer = csv.writer(out, delimiter=';')
-    writer.writerow(['Компания', 'ИНН', 'Событие', 'Статус', 'Дата', 'Регион', 'Источник', 'Продукт'])
+    writer.writerow(['Компания', 'ИНН', 'Событие', 'Статус', 'Дата', 'Регион', 'Источник',
+                     'Продукты по правилам', 'Риск-сигналы'])
     for row in rows:
         writer.writerow([safe(v) for v in (row.get('company_name'), row.get('inn'), label(row.get('event_type')),
                          BADGES[row['status']], row.get('event_date'), row.get('region'),
                          ', '.join(s.get('url', '') for s in row['sources']),
-                         ', '.join(('Приостановлено: ' if p.get('blocked') else '') + (p.get('product') or '')
-                                   for t in row['triggers'] for p in (t, *t.get('additional', []))))])
+                         ', '.join(p['product'] for t in row['triggers'] if t.get('type') == 'product'
+                                   for p in (t, *t.get('additional', [])) if p.get('product')),
+                         ', '.join(t.get('situation') or t.get('product') or t['reason']
+                                   for t in row['triggers'] if t.get('type') == 'risk'))])
     return out.getvalue().encode('utf-8-sig')
 
 
@@ -364,10 +332,15 @@ def filter_panel(options, *, quick=False, toolbar=None):
             st.session_state['studio_applied_filters'] = applied = filters.copy()
 
     conditions = []
-    for field, title in [*fields, ('date_from', 'С'), ('date_to', 'По')]:
+    for field, title in [('search', 'Поиск'), *fields, ('date_from', 'С даты'), ('date_to', 'По дату')]:
         value = applied.get(field)
         if value:
-            text = value.strftime('%d.%m.%Y') if field in ('date_from', 'date_to') else display(value)
+            if field.startswith('date_'):
+                text = value.strftime('%d.%m.%Y')
+            elif field == 'search':
+                text = value
+            else:
+                text = industry_label(value) if field == 'okved' else display(value)
             conditions.append(f'<li>{title} · {escape(str(text))}</li>')
     if conditions:
         st.html('<ul class="workspace-active-filters" aria-label="Применённые условия">'
@@ -473,12 +446,25 @@ def details(row, key='studio', *, show_header=True):
         st.caption('Контрольная разметка новости' if row.get('kind') == 'news'
                    else 'Источник подтверждает публикацию вакансии. Динамику найма нужно проверить отдельно.')
 
+    if row.get('identification') == 'matched':
+        st.caption('ИНН сверён с реестром МСП.')
+    if evidence:
+        source_name = next((s.get('name') for s in sources if s.get('url') == evidence[0].get('source_url')), None)
+        caption = 'Цитата' + (f' · {escape(source_name)}' if source_name else ' из источника')
+        st.html(f'<figure class="event-evidence"><figcaption>{caption}</figcaption>'
+                f'<blockquote>{escape(quote)}</blockquote></figure>')
+    else:
+        st.warning('Подтверждающий фрагмент отсутствует.')
+        if not sources:
+            st.caption('Источник не указан.')
+
     for trigger in row['triggers']:
         is_risk = trigger.get('type') == 'risk'
-        if not is_risk and not evidence:
+        if not evidence:
             continue
-        heading = 'Риск-сигнал' if is_risk else 'Предложение приостановлено — проверка риска' if trigger.get('blocked') else 'Что обсудить с компанией'
-        if situations := trigger.get('situations'):
+        heading = 'Риск-сигнал' if is_risk else 'Продукт по правилу'
+        situations = trigger.get('situations') or [trigger.get('situation') or trigger.get('rule_id')]
+        if situations[0]:
             st.caption(' · '.join(situations))
         if category := trigger.get('category'):
             st.caption('Категория: ' + category)
@@ -490,7 +476,7 @@ def details(row, key='studio', *, show_header=True):
         for check in trigger.get('checks', []):
             st.caption(check)
         for extra in trigger.get('additional', []):
-            st.write(('Приостановлено: ' if extra.get('blocked') else 'Дополнительно: ') + extra['product'])
+            st.text(extra['product'])
             st.caption(extra['reason'])
             for check in extra.get('checks', []):
                 st.caption(check)
@@ -501,25 +487,9 @@ def details(row, key='studio', *, show_header=True):
                    'inventory': 'Запасы', 'raw_material_cost': 'Расходы на сырьё'}
         for metric, change in changes.items():
             st.caption(f'{metrics.get(metric, metric)}: {change:+.1f}% к предыдущему сопоставимому периоду')
-    if row.get('identification') == 'matched':
-        st.caption('Идентификация: ИНН сверён с реестром МСП. Достоверность: подтверждающая цитата и сверка, не вероятность.')
-    if evidence and any(trigger.get('type') == 'product' for trigger in row['triggers']):
-        st.caption('Потребность в финансировании следует уточнить у компании.')
     if reason:
         reason_label = {'review': 'Почему нужна проверка', 'archive': 'Причина отмены'}.get(status, 'Основание')
         st.html(f'<section class="event-reason"><h4>{reason_label}</h4><p>{escape(reason)}</p></section>')
-    elif not row['triggers'] and status == 'ok':
-        st.caption('Банковская рекомендация не сформирована.')
-
-    if evidence:
-        source_name = next((s.get('name') for s in sources if s.get('url') == evidence[0].get('source_url')), None)
-        caption = 'Цитата' + (f' · {escape(source_name)}' if source_name else ' из источника')
-        st.html(f'<figure class="event-evidence"><figcaption>{caption}</figcaption>'
-                f'<blockquote>{escape(quote)}</blockquote></figure>')
-    else:
-        st.warning('Подтверждающий фрагмент отсутствует.')
-        if not sources:
-            st.caption('Источник не указан.')
 
     with st.container(horizontal=True, gap='small', key=f'{key}_card_actions'):
         if evidence or len(sources) > 1:
@@ -555,18 +525,23 @@ def details(row, key='studio', *, show_header=True):
         company_contacts(inn, key)
 
 
+def _analytic_products(row):
+    if row['status'] != 'ok' or not row.get('evidence'):
+        return set()
+    return {p['product'] for t in row['triggers'] if t.get('type') != 'risk'
+            for p in (t, *t.get('additional', [])) if p.get('product')}
+
+
 def analytics(rows):
     if not rows:
-        st.info('В ленте пока нет записей. Сводка появится после загрузки первого события или результата проверки.')
+        st.info('В ленте пока нет записей. Сводка появится после публикации первого события.')
         return
 
     metrics = [
         ('Записи в ленте', len(rows)),
         ('Подтверждённые события', sum(row['status'] == 'ok' for row in rows)),
         ('Компании с ИНН', len({row['inn'] for row in rows if row.get('inn')})),
-        ('Карточки с рекомендацией', sum(any(t.get('type') != 'risk' and not p.get('blocked')
-                                             for t in row['triggers'] for p in (t, *t.get('additional', [])))
-                                         for row in rows)),
+        ('Карточки с продуктовым правилом', sum(bool(_analytic_products(row)) for row in rows)),
     ]
     with st.container(key='studio_metrics'):
         st.html('<dl class="workspace-metrics">' + ''.join(
@@ -588,8 +563,7 @@ def analytics(rows):
         covered = 0
         for row in rows:
             if group == 'product':
-                values = {p['product'] for t in row['triggers'] for p in (t, *t.get('additional', []))
-                          if p.get('product') and not p.get('blocked') and t.get('type') != 'risk'}
+                values = _analytic_products(row)
             elif group == 'event_type':
                 values = [label(row.get('event_type'))]
             elif group == 'status':
@@ -622,36 +596,51 @@ def analytics(rows):
                 st.html(''.join(bars[8:]))
 
 
-def pipeline_summary():
-    try:
-        run = load_pipeline_status()
-    except DataUnavailable as exc:
-        st.warning(str(exc))
-        return
-    if run is None:
-        st.caption('Ожидаем первую загрузку документов.')
-    elif not run['finished_at']:
-        st.caption('Идёт обработка новых документов.')
-    elif run['error']:
-        st.warning(f"Обновление прервалось. Обработано документов — {run['processed']}, "
-                   f"опубликовано событий — {run['published']}.")
-    elif run.get('waiting_for_registry'):
-        st.info('Документы в очереди. Для сверки ИНН требуется загрузить реестр МСП.')
+def pipeline_summary(*, show_counts=False):
+    with st.spinner('Запрашиваем статус обновления…'):
+        try:
+            data = load_data_status()
+        except DataUnavailable:
+            st.warning('Статус обновления недоступен. Нажмите «Обновить данные», чтобы повторить запрос.')
+            return
+    if data.state == 'degraded':
+        st.warning('Данные могут быть неполными. Обновления из источников или обработка задерживаются.')
+    elif data.state == 'updating':
+        st.info('Идёт обработка документов. Показаны уже опубликованные данные.')
+    elif data.state == 'starting':
+        st.info('Ожидается первая успешная обработка документов.')
     else:
-        st.caption(f"За последнее обновление обработано документов — {run['processed']}, новых событий — {run['published']}.")
+        st.caption('Обновление данных работает по расписанию.')
+    if data.last_successful_run_at:
+        latest = data.last_successful_run_at.astimezone(MOSCOW)
+        st.caption(f'Последняя успешная проверка очереди · {latest:%d.%m.%Y %H:%M} мск')
+    if show_counts:
+        st.subheader('Обработка документов и публикация событий')
+        with st.container(horizontal=True, gap='medium'):
+            st.metric('Принято к обработке', data.collected_documents,
+                      help='Документы, уже поступившие на проверку. Часть материалов ещё хранится в архивах источников.')
+            st.metric('Обработано документов', data.processed_documents,
+                      help='Включает документы с подтверждённым событием и документы, по которым подтверждений не хватило.')
+            st.metric('Подтверждённые события', data.verified_events)
+        if data.pending_documents:
+            st.caption(f'В очереди на обработку · {data.pending_documents}')
+        if data.sources:
+            with st.expander('Обновление источников'):
+                for source in data.sources:
+                    summary = f'{source.name} · {SOURCE_STATES[source.state]}'
+                    if source.last_success_at:
+                        latest = source.last_success_at.astimezone(MOSCOW)
+                        summary += f' · Последняя успешная загрузка {latest:%d.%m.%Y %H:%M} мск'
+                    st.text(summary)
 
 
-def _event_product(row):
-    triggers = row.get('triggers', [])
-    for trigger in triggers:
-        if trigger.get('type') == 'risk':
-            return trigger.get('product') or 'Проверить риски компании', 'Риск-сигнал'
+def _event_risk(row):
     if row['status'] != 'ok' or not row.get('evidence'):
-        return None, None
-    for trigger in triggers:
-        if trigger.get('product') and not trigger.get('blocked'):
-            return trigger['product'], 'Банковский продукт'
-    return None, None
+        return None
+    for trigger in row.get('triggers', []):
+        if trigger.get('type') == 'risk':
+            return trigger.get('situation') or trigger.get('product') or label(row.get('event_type'))
+    return None
 
 
 def _latest(rows):
@@ -660,14 +649,14 @@ def _latest(rows):
 
 def _event_card(row, key, *, expanded=False):
     name = row.get('company_name') or 'Компания не установлена'
-    product, product_label = _event_product(row)
+    risk = _event_risk(row)
     date = row.get('event_date')
     with st.container(border=True, key=key + '_shell'):
         workspace_summary(name, meta=(f"ИНН {row['inn']}" if row.get('inn') else None, row.get('region'),
                                       industry_label(row.get('okved'))),
                           event=label(row.get('event_type')), description=row.get('description'),
                           status=(BADGES[row['status']], format_date(date) if date else None),
-                          product=product, product_label=product_label)
+                          product=risk, product_label='Риск-сигнал')
         card = expandable_card('Событие и доказательства', key, expanded=expanded)
         if card.open:
             with card, st.container(key=f'v5_event_details_{key}'):
@@ -806,12 +795,8 @@ def show_page(page, archive_demo):
         if page == 'feed':
             with st.popover('Статус обработки'):
                 pipeline_summary()
-    try:
-        candidates = load_candidates()
-    except DataUnavailable as exc:
-        candidates = []
-        st.warning(f"Часть сведений о статусах недоступна. {exc}")
-
+    if page != 'feed':
+        pipeline_summary(show_counts=page == 'analytics')
     options = {}
     if page != 'analytics':
         try:
@@ -821,11 +806,12 @@ def show_page(page, archive_demo):
                     options[key] = sorted(set(options.get(key, [])) | set(values))
         except DataUnavailable as exc:
             st.warning(str(exc))
-    try:
-        all_rows = load_rows({}, archive_demo, candidates)
-    except DataUnavailable as exc:
-        st.error(str(exc))
-        return
+    with st.spinner('Загружаем события…'):
+        try:
+            all_rows = load_rows({}, archive_demo)
+        except DataUnavailable as exc:
+            st.error(str(exc))
+            return
     linked = st.query_params.get('selected', '')
     if page == 'feed' and re.fullmatch(r'event:[a-f0-9]{64}', linked) and not any(
         row['id'] == linked for row in all_rows
@@ -836,8 +822,11 @@ def show_page(page, archive_demo):
             st.warning(str(exc))
         else:
             if event:
-                all_rows.extend(event_rows([event], [], []))
+                all_rows.extend(event_rows([event], []))
     if page == 'analytics':
+        dates = [row['event_date'] for row in all_rows if row.get('event_date')]
+        if dates:
+            st.caption(f'Даты записей · {format_date(min(dates))} — {format_date(max(dates))}')
         analytics(all_rows)
         if st.query_params.get('assistant') == '1':
             assistant_dialog(all_rows[0] if all_rows else None)
@@ -849,11 +838,15 @@ def show_page(page, archive_demo):
         toolbar = st.container(horizontal=True, gap='small', key='workspace_toolbar')
         filter_panel(options, quick=True, toolbar=toolbar)
         applied = st.session_state.get('studio_applied_filters')
-        try:
-            rows = load_rows(applied, archive_demo, candidates) if applied else all_rows
-        except DataUnavailable as exc:
-            st.error(str(exc))
-            return
+        if applied:
+            with st.spinner('Ищем события по выбранным условиям…'):
+                try:
+                    rows = load_rows(applied, archive_demo)
+                except DataUnavailable as exc:
+                    st.error(str(exc))
+                    return
+        else:
+            rows = all_rows
         with toolbar:
             if page == 'feed':
                 sort = st.selectbox('Сортировка', ['По дате события', 'По названию компании'],
@@ -865,10 +858,14 @@ def show_page(page, archive_demo):
             return
         if sort == 'По названию компании':
             rows = sorted(rows, key=lambda row: (row.get('company_name') or '').casefold())
-        statuses = [s for s in STATUSES if archive_demo or s != 'scenario']
+        statuses = ['all', 'ok']
+        if archive_demo:
+            statuses.append('scenario')
         counts = Counter(row['status'] for row in rows)
         counts['all'] = len(rows)
         saved_status = st.session_state.get('studio_status_value', 'all')
+        if st.session_state.get('studio_status') not in statuses:
+            st.session_state.pop('studio_status', None)
         status = tabs.pills('Статус', statuses, key='studio_status', required=True, wrap=False,
                             label_visibility='collapsed',
                           default=saved_status if saved_status in statuses else 'all',

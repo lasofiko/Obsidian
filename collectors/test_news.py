@@ -240,3 +240,17 @@ class CollectorTest(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "запрещено robots"):
                     client._check_robots(base + "/private")
                 request.assert_called_once_with(base + "/robots.txt")
+
+
+def test_main_reports_every_source_result(tmp_path):
+    from collectors.news import main
+
+    outcomes = []
+    with patch("collectors.news.PublicFetcher"), patch("collectors.news.poll_source", side_effect=[2, 0]):
+        result = main(
+            ["--source", "corpmsp", "--source", "frp", "--output", str(tmp_path / "news.jsonl")],
+            on_source_result=lambda key, ok: outcomes.append((key, ok)),
+        )
+
+    assert result == 1
+    assert outcomes == [("corpmsp", False), ("frp", True)]

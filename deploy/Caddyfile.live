@@ -1,0 +1,10 @@
+https://{$FACTSCOPE_LIVE_SITE_ADDRESS} {
+	basic_auth {
+		{$FACTSCOPE_UI_AUTH_USER} {$FACTSCOPE_UI_AUTH_HASH}
+	}
+
+	reverse_proxy frontend:8501 {
+		header_up -Authorization
+		header_up -X-FactScope-Key
+	}
+}

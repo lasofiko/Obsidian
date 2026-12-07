@@ -1,6 +1,7 @@
 """Shared V5 presentation for event and company summaries."""
 
 from html import escape
+import re
 
 import streamlit as st
 
@@ -10,8 +11,10 @@ def workspace_summary(title, *, meta=(), event=None, description=None, product=N
     def line(values):
         return " · ".join(escape(str(value)) for value in values if value)
 
-    initials = "".join(word[0] for word in title.replace("«", "").replace("»", "").split()
-                       if word not in {"ООО", "АО", "ИП", "ПАО"})[:2].upper() or "—"
+    words = re.findall(r"[^\W_]+", title)
+    if words and words[0].upper() in {"ООО", "АО", "ИП", "ПАО", "ОАО", "ЗАО"}:
+        words = words[1:]
+    initials = "".join(word[0] for word in words[:2]).upper() or "—"
     description_html = (f'<p class="v5-card-summary">{escape(description)}</p>'
                         if description and not compact else "")
     meta_html = f'<p class="v5-card-meta">{line(meta)}</p>' if any(meta) else ""

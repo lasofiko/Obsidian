@@ -35,8 +35,10 @@ def require_manager(manager=Depends(optional_manager)):
 
 @router.get("/recommendations", response_model=FeedPage)
 def list_companies(filters: Annotated[RecommendationFilters, Query()], manager=Depends(optional_manager)):
-    if filters.view in ("favorite", "working", "new") and manager is None:
+    if filters.view in ("favorite", "working", "new", "review") and manager is None:
         raise unauthorized()
+    if filters.view == "review" and not manager["can_moderate"]:
+        raise HTTPException(403, "Требуются права администратора")
     try:
         return recommendations.list_recommendations(filters, manager)
     except recommendations.StaleCursor as exc:

@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 
+from backend.api.admin_reviews import require_operational_admin
 from backend.models.event import Event, SelectionEvent
+from backend.pipeline_monitor import latest_run, public_data_status, queue_status, readiness, source_status
 from backend.processing import process_queue
 from backend.repositories.registry import engine, get_company_by_inn
 from backend.repositories.selection import select_events, filter_options
@@ -9,6 +11,7 @@ from backend.repositories.demo_observations import select_observations, observat
 from backend.repositories.sector import list_matches, list_programs
 from backend.repositories.risk_context import enrich_events
 from backend.rules import load_catalog
+from backend.runtime import DEMO_DATABASE
 from collectors.company_contacts import collect_contacts
 from shared.company_contacts import CompanyContacts
 from shared.contracts import Company, Inn, Trigger
@@ -37,9 +40,11 @@ def sector_companies(program_id: str, limit: int = Query(50, ge=1, le=200), offs
     return matches
 
 
-def _demo_materials():
+def _demo_materials(request: Request):
+    if request.app.state.mode != "demo":
+        raise HTTPException(404, "Демонстрационный раздел недоступен")
     with engine.connect() as conn:
-        if conn.scalar(text("SELECT current_database()")) != "factscope_demo":
+        if conn.scalar(text("SELECT current_database()")) != DEMO_DATABASE:
             raise HTTPException(404, "Демонстрационный раздел недоступен")
         return [dict(row) for row in conn.execute(text(
             "SELECT kind,document_id,payload FROM demo_materials ORDER BY kind,document_id"
@@ -47,23 +52,23 @@ def _demo_materials():
 
 
 @router.get("/api/demo/materials")
-def demo_materials():
-    return _demo_materials()
+def demo_materials(request: Request):
+    return _demo_materials(request)
 
 
 @router.get("/api/demo/observations/filters")
-def demo_observation_filters():
-    return observation_options(_demo_materials())
+def demo_observation_filters(request: Request):
+    return observation_options(_demo_materials(request))
 
 
 @router.get("/api/demo/observations")
-def demo_observations(search: str | None = Query(None, max_length=200), event_type: str | None = None,
+def demo_observations(request: Request, search: str | None = Query(None, max_length=200), event_type: str | None = None,
                       region: str | None = None, category: str | None = None, okved: str | None = None,
                       rule_id: str | None = None, product: str | None = None,
                       date_from: date | None = None, date_to: date | None = None):
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "Начало периода позже окончания")
-    return select_observations(_demo_materials(), search=search, event_type=event_type, region=region,
+    return select_observations(_demo_materials(request), search=search, event_type=event_type, region=region,
                                category=category, okved=okved, rule_id=rule_id, product=product,
                                date_from=date_from, date_to=date_to)
 
@@ -89,22 +94,43 @@ def selection(search: str | None = Query(None, max_length=200), event_type: str 
 
 @router.get("/api/companies", response_model=list[Company])
 def companies(search: str | None = Query(None, max_length=200), region: str | None = None,
-              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+              after_inn: Inn | None = None):
+    conditions = []
+    params = {"limit": limit, "offset": offset}
+    if search and (term := search.strip()):
+        escaped = term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        params["pattern"] = f"%{escaped}%"
+        conditions.append("(lower(payload->>'name') LIKE lower(:pattern) ESCAPE '!' OR inn LIKE :pattern ESCAPE '!')")
+    if region is not None:
+        params["region"] = region
+        conditions.append("region = :region")
+    if after_inn is not None:
+        params["after_inn"] = after_inn
+        conditions.append("inn > :after_inn")
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with engine.connect() as conn:
-        return conn.execute(text("""
-            SELECT payload FROM companies
-            WHERE (CAST(:search AS text) IS NULL OR strpos(lower(payload->>'name'),lower(:search)) > 0
-                OR strpos(inn,:search) > 0)
-            AND (CAST(:region AS text) IS NULL OR region=:region)
-            ORDER BY inn LIMIT :limit OFFSET :offset
-        """), dict(search=search.strip() if search else None, region=region,
-                   limit=limit, offset=offset)).scalars().all()
+        if "pattern" in params:
+            # A generic plan cannot estimate a substring's selectivity and can scan the registry.
+            conn.exec_driver_sql("SET LOCAL plan_cache_mode = force_custom_plan")
+        return conn.execute(text(
+            "SELECT payload FROM companies" + where + " ORDER BY inn LIMIT :limit OFFSET :offset"
+        ), params).scalars().all()
 
 
 @router.get("/health")
 def health():
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+@router.get("/ready")
+def ready():
+    with engine.connect() as conn:
+        failures = readiness(conn)
+    if failures:
+        raise HTTPException(503, {"status": "degraded", "checks": failures})
     return {"status": "ok"}
 
 
@@ -132,28 +158,18 @@ def events(inn: str | None = None, event_type: str | None = None,
            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     with engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT payload FROM events WHERE payload->>'inn'=coalesce(:inn,payload->>'inn')
+            SELECT payload FROM visible_events WHERE payload->>'inn'=coalesce(:inn,payload->>'inn')
             AND payload->>'event_type'=coalesce(:kind,payload->>'event_type')
             ORDER BY created_at DESC,event_id LIMIT :limit OFFSET :offset
         """), dict(inn=inn, kind=event_type, limit=limit, offset=offset)).scalars().all()
         return enrich_events(conn, rows)
 
 
-@router.get("/api/events/{event_id}", response_model=Event)
+@router.get("/api/events/{event_id}", response_model=SelectionEvent)
 def event(event_id: str):
-    with engine.connect() as conn:
-        value = conn.scalar(text("SELECT payload FROM events WHERE event_id=:id"), {"id": event_id})
-        if value is None:
-            raise HTTPException(404, "Событие отсутствует в ленте")
-        sources = conn.execute(text("""
-            SELECT r.payload FROM event_sources s JOIN raw_records r ON r.id=s.raw_record_id
-            WHERE s.event_id=:id ORDER BY r.id
-        """), {"id": event_id}).scalars()
-        for record in sources:
-            source = {"name": record["source"], "url": record["source_url"]}
-            if source not in value["sources"]:
-                value["sources"].append(source)
-        return enrich_events(conn, [value])[0]
+    if selected := select_events(event_id=event_id):
+        return selected[0]
+    raise HTTPException(404, "Событие отсутствует в ленте")
 
 
 @router.get("/api/triggers", response_model=list[Trigger])
@@ -161,7 +177,7 @@ def triggers(inn: str | None = None, limit: int = Query(50, ge=1, le=200),
              offset: int = Query(0, ge=0)):
     with engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT t.event_id,e.payload->>'inn',t.payload,t.formed_at,e.payload FROM triggers t JOIN events e USING(event_id)
+            SELECT t.event_id,e.payload->>'inn',t.payload,t.formed_at,e.payload FROM triggers t JOIN visible_events e USING(event_id)
             WHERE e.payload->>'inn'=coalesce(:inn,e.payload->>'inn')
             ORDER BY e.created_at DESC,t.event_id,t.rule_id LIMIT :limit OFFSET :offset
         """), dict(inn=inn, limit=limit, offset=offset)).all()
@@ -181,20 +197,29 @@ def triggers(inn: str | None = None, limit: int = Query(50, ge=1, le=200),
 def stats():
     with engine.connect() as conn:
         return dict(conn.execute(text("""
-            SELECT (SELECT count(*) FROM companies) AS companies,
+            SELECT registered_company_count() AS companies,
                    (SELECT count(*) FROM events) AS events,
+                   (SELECT count(*) FROM visible_events) AS visible_events,
                    (SELECT count(*) FROM triggers) AS triggers,
-                   (SELECT count(*) FROM raw_records WHERE processed_at IS NULL) AS pending
+                   (SELECT count(*) FROM raw_records WHERE processed_at IS NULL AND dead_lettered_at IS NULL) AS pending
         """)).mappings().one())
+
+
+@router.get("/api/data-status")
+def data_status():
+    with engine.connect() as conn:
+        return public_data_status(conn)
 
 
 @router.get("/api/pipeline/status")
 def status():
     with engine.connect() as conn:
-        row = conn.execute(text("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 1")).mappings().first()
-        return dict(row) if row else None
+        run = latest_run(conn)
+        if run is None:
+            return None
+        return {**run, "queue": queue_status(conn), "sources": source_status(conn)}
 
 
-@router.post("/api/pipeline/run")
+@router.post("/api/pipeline/run", dependencies=[Depends(require_operational_admin)])
 def run():
     return process_queue()

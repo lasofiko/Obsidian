@@ -1,6 +1,28 @@
 services:
+  api:
+    environment: &demo-runtime
+      FACTSCOPE_MODE: demo
+      FACTSCOPE_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      LLM_API_KEY: ""
+      LLM_BASE_URL: ""
+      LLM_MODEL: ""
+      ASSISTANT_LLM_ENABLED: "0"
+  worker:
+    environment:
+      <<: *demo-runtime
+      SOURCE_INGEST_INTERVAL_SECONDS: "0"
+  sources:
+    environment:
+      <<: *demo-runtime
+      NEWS_COLLECTION_INTERVAL_SECONDS: "0"
+      VACANCY_COLLECTION_INTERVAL_SECONDS: "0"
+      NEWS_PARSE_INTERVAL_SECONDS: "0"
+      NEWS_VERIFY_INTERVAL_SECONDS: "0"
   frontend:
     environment:
+      FACTSCOPE_MODE: demo
+      FACTSCOPE_API_KEY: ""
       FACTSCOPE_DEMO_DATA: "1"
       FACTSCOPE_FRONTEND_MODE: api
       API_URL: http://api:8000

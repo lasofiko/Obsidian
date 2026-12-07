@@ -80,6 +80,37 @@ class ExtractorTest(unittest.TestCase):
         self.assertIn("другой компании", candidate.reason)
         self.lookup.assert_not_called()
 
+    def test_rejects_winner_identity_cited_only_in_another_lot(self):
+        text = "\n".join((SCOPE, WINNER, "Лот №5.", IDENTITY))
+        result = extract_candidate(document(text), classify=lambda _: facts(), lookup_company=self.lookup)
+        self.assertEqual(result.status, "unverified")
+        self.lookup.assert_not_called()
+
+    def test_uses_identity_offset_in_the_winning_lot_if_the_quote_is_repeated(self):
+        text = "\n".join(("Лот №5.", IDENTITY, SCOPE, IDENTITY, WINNER))
+        result = extract_candidate(document(text), classify=lambda _: facts(), lookup_company=self.lookup)
+        self.assertEqual(result.status, "verified")
+        identity = next(item for item in result.evidence_items if item.kind == "identity")
+        self.assertEqual(identity.start, text.rindex(IDENTITY))
+
+    def test_rejects_identity_from_another_procurement_with_the_same_lot_number(self):
+        text = "\n".join((SCOPE, WINNER, SCOPE.replace(PURCHASE, "32400000002"), IDENTITY))
+        result = extract_candidate(document(text), classify=lambda _: facts(), lookup_company=self.lookup)
+        self.assertEqual(result.status, "unverified")
+        self.lookup.assert_not_called()
+
+    def test_rejects_identity_from_customer_row_with_the_winners_name(self):
+        company = f"{COMPANY}, ИНН {INN}."
+        for heading in ("Заказчик: ", "Наименование заказчика: ", "Организатор закупки:\n"):
+            customer = heading + company
+            text = "\n".join((SCOPE, customer, WINNER))
+            for identity in (customer, company):
+                with self.subTest(identity=identity, heading=heading):
+                    result = extract_candidate(document(text), classify=lambda _: facts(identity_evidence=identity),
+                                               lookup_company=self.lookup)
+                    self.assertEqual(result.status, "unverified")
+        self.lookup.assert_not_called()
+
     def test_rejects_inn_with_wrong_checksum_even_when_it_is_in_the_winner_row(self):
         invalid_inn = "7700000000"
         bad_identity = IDENTITY.replace(INN, invalid_inn)

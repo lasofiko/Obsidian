@@ -43,3 +43,29 @@ class VacanciesTest(unittest.TestCase):
         self.assertEqual((change["active_before"], change["active_after"], change["change"]), (2, 3, 1))
         with self.assertRaises(ValueError):
             compare_snapshots(after, after)
+
+
+def test_snapshot_rejects_missing_rows_reported_by_source():
+    import pytest
+    from collectors.vacancies import collect_vacancies
+
+    def fetch(_session, _url, params):
+        rows = [job("first")] if params["offset"] == 0 else []
+        return {"status": "200", "meta": {"total": "2"}, "results": {"vacancies": rows}}
+
+    with pytest.raises(OSError, match="неполный срез"):
+        list(collect_vacancies(None, inn=INN, get_json=fetch))
+
+
+def test_archive_keeps_new_vacancy_revision_after_corrupt_line(tmp_path, monkeypatch):
+    from collectors import vacancies
+
+    archive = tmp_path / "vacancies.jsonl"
+    initial = vacancies.vacancy_document(job("first"))
+    revised = initial.model_copy(update={"text": initial.text + "\nНовое условие"})
+    archive.write_bytes(initial.model_dump_json().encode() + b"\n\xff")
+    monkeypatch.setattr(vacancies, "collect_vacancies", lambda *_, **__: iter([revised]))
+    assert vacancies.main(["--output", str(archive)]) == 0
+    assert vacancies.main(["--output", str(archive)]) == 0
+    assert archive.read_bytes().splitlines()[-1].decode() == revised.model_dump_json()
+    assert len(archive.read_bytes().splitlines()) == 3

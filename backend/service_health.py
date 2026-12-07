@@ -37,8 +37,11 @@ def main(service):
 
         engine = postgres_engine()
         try:
+            from backend.pipeline_monitor import worker_current
+
             with engine.connect() as conn:
-                conn.exec_driver_sql("SELECT 1")
+                if not worker_current(conn):
+                    return 1
         except Exception:
             # Never include credentials or connection strings in health output.
             return 1

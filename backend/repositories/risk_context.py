@@ -7,7 +7,7 @@ def enrich_events(conn, events):
         return []
     inns = list({event["inn"] for event in events})
     rows = conn.exec_driver_sql("""
-        SELECT e.payload->>'inn', t.payload FROM triggers t JOIN events e USING(event_id)
+        SELECT e.payload->>'inn', t.payload FROM triggers t JOIN visible_events e USING(event_id)
         WHERE t.payload->>'type'='risk' AND e.payload->>'inn'=ANY(%s)
     """, (inns,)).all()
     risks = {}

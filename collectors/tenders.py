@@ -10,10 +10,11 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Literal
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 from pypdf import PdfReader
@@ -42,6 +43,10 @@ class TenderRateLimited(OSError):
         self.retry_at = retry_at
         self.retry_after = retry_after
         super().__init__(f"HTTP 429 от {url}. Повтор после {retry_at.isoformat()}")
+
+
+# Both procurement adapters must recognize the same OCR-required condition.
+PDFWithoutText = TenderPdfWithoutText
 
 
 def _http_rate_limit(url: str, error: HTTPError) -> TenderRateLimited:
@@ -105,7 +110,7 @@ def _primary_documents() -> Iterator[RawDocument | RawRecord]:
     configured_file = os.environ.get("TENDER_PROTOCOLS_FILE")
     source_error = None
     if mode == "gosplan":
-        from collectors.gosplan import collect_protocol_records
+        from collectors.gosplan import DEFAULT_MAX_PAGES, collect_protocol_records
 
         lookback = int(os.environ.get("GOSPLAN_LOOKBACK_DAYS", "7"))
         if lookback < 1:
@@ -115,6 +120,7 @@ def _primary_documents() -> Iterator[RawDocument | RawRecord]:
             for record in collect_protocol_records(
                 since=since, limit=int(os.environ.get("GOSPLAN_LIMIT", "50")),
                 detail_budget=int(os.environ.get("GOSPLAN_DETAIL_BUDGET", "5")),
+                max_pages=int(os.environ.get("GOSPLAN_MAX_PAGES", str(DEFAULT_MAX_PAGES))),
             ):
                 yield record.as_queue_record()
         except OSError as exc:
@@ -171,8 +177,8 @@ def _collect_manifest(path: Path) -> Iterator[RawDocument | RawRecord]:
         raise OSError("Не получены протоколы: " + "; ".join(failures[:5]))
 
 
-def _download_text(url: str) -> str:
-    return _pdf_text(download(url), url)
+def _download_text(url: str, *, document_id: str) -> str:
+    return protocol_pdf_text(download(url), url, document_id)
 
 
 def _manifest_text(spec: ProtocolSource, originals_dir: Path | None = None) -> str:
@@ -180,7 +186,7 @@ def _manifest_text(spec: ProtocolSource, originals_dir: Path | None = None) -> s
     if "protocol" in spec.metadata and spec.sha256 is None:
         raise OSError("Для протокола с метаданными укажите SHA-256 исходного файла")
     if spec.format == "pdf" and spec.sha256 is None:
-        return _download_text(url)
+        return _download_text(url, document_id=spec.document_id)
     original = originals_dir / f"{spec.sha256}.{spec.format}" if originals_dir and spec.sha256 else None
     if original is not None and original.is_file():
         with original.open("rb") as file:
@@ -195,10 +201,39 @@ def _manifest_text(spec: ProtocolSource, originals_dir: Path | None = None) -> s
         from collectors.gosplan import _docx_text
 
         return _docx_text(payload, url)
-    return _pdf_text(payload, url)
+    return protocol_pdf_text(payload, url, spec.document_id)
 
 
-def download(url: str, *, cache_dir: Path | None = None) -> bytes:
+def _write_bytes(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def protocol_pdf_text(payload: bytes, url: str, document_id: str, *, cache_dir: Path | None = None) -> str:
+    try:
+        return _pdf_text(payload, url)
+    except PDFWithoutText as exc:
+        cache_dir = cache_dir or Path(os.environ.get("GOSPLAN_CACHE_DIR") or DEFAULT_DOWNLOAD_CACHE)
+        directory = cache_dir / "ocr"
+        digest = hashlib.sha256(payload).hexdigest()
+        provenance = json.dumps({
+            "document_id": document_id, "source_url": url, "sha256": digest,
+        }, ensure_ascii=False).encode("utf-8")
+        _write_bytes(directory / f"{digest}.pdf", payload)
+        _write_bytes(directory / f"{hashlib.sha256(provenance).hexdigest()}.json", provenance)
+        raise PDFWithoutText(f"{exc}. Оригинал сохранён для OCR: {digest}.pdf") from exc
+
+
+def download(url: str, *, cache_dir: Path | None = None, headers: dict[str, str] | None = None) -> bytes:
     """Keep the upstream pause across passes, including manifest downloads on the same host."""
     cache_dir = cache_dir or Path(os.environ.get("GOSPLAN_CACHE_DIR") or DEFAULT_DOWNLOAD_CACHE)
     host = urlsplit(url).hostname
@@ -218,7 +253,7 @@ def download(url: str, *, cache_dir: Path | None = None) -> bytes:
             if retry_at > datetime.now(timezone.utc):
                 raise TenderRateLimited(saved["url"], retry_at, saved["retry_after"])
         try:
-            return _download(url)
+            return _download(url, headers)
         except TenderRateLimited as exc:
             temporary = state.with_suffix(".tmp")
             temporary.write_text(json.dumps({
@@ -230,9 +265,14 @@ def download(url: str, *, cache_dir: Path | None = None) -> bytes:
             raise
 
 
-def _download(url: str) -> bytes:
+def _download(url: str, headers: dict[str, str] | None = None) -> bytes:
+    request: str | Request = url
+    if headers:
+        request = Request(url)
+        for key, value in headers.items():
+            request.add_unredirected_header(key, value)
     try:
-        with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+        with urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
             data = response.read(MAX_DOWNLOAD_BYTES + 1)
     except HTTPError as exc:
         try:

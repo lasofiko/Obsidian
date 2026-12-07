@@ -1,0 +1,35 @@
+[
+  {
+    "id": "smartlife-planned-expansion",
+    "source": "Корпорация МСП",
+    "url": "https://www.corpmsp.ru/about/press/news/novosti-korporatsii/v-moskve-uvelichat-proizvodstvo-innovatsionnykh-vitaminov/",
+    "quote": "Российская компания Smartlife, на долю которой приходится около 70% выпуска липосомальных витаминов в стране, увеличит производственные мощности",
+    "event": {
+      "event_type": "production_expansion", "stage": "planned", "scope": "company",
+      "company_name": "Smartlife", "company_role": "main_company"
+    },
+    "reason": "Стадия события"
+  },
+  {
+    "id": "social-program-selection",
+    "source": "Корпорация МСП",
+    "url": "https://www.corpmsp.ru/about/press/news/novosti-korporatsii/na-msp-rf-startoval-otbor-v-programmu-podderzhki-sotsialnykh-predprinimateley-platforma-rosta-kurs-n/",
+    "quote": "На Цифровой платформе МСП.РФ стартовал отбор для участия в новой программе RWB по поддержке социальных предпринимателей",
+    "event": {
+      "event_type": "industry_support", "stage": "in_progress", "scope": "industry",
+      "industry": "поддержке социальных предпринимателей"
+    },
+    "reason": "специализированный первоисточник"
+  },
+  {
+    "id": "identifier-belongs-to-advertiser",
+    "source": "Континент Сибирь",
+    "url": "https://ksonline.ru/626690/tri-novosibirskih-zhk-smenili-zastrojshhika-chto-budet-s-russkim-solntsem-normandiej-neman-i-rafinadom/",
+    "quote": "Рекламодатель: ООО “МАРКЕТИНГ ОНЛАЙН», ИНН 5405089052",
+    "event": {
+      "event_type": "production_expansion", "stage": "completed", "scope": "company",
+      "company_name": "МАРКЕТИНГ ОНЛАЙН", "company_role": "main_company", "inn": "5405089052"
+    },
+    "reason": "рекламному блоку"
+  }
+]

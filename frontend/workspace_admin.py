@@ -140,6 +140,9 @@ def _journal_row(row):
 
 def _rules():
     catalog = recommendation_api("/api/trigger-catalog")
+    if not catalog["rules"]:
+        st.info("Опубликованных правил пока нет.")
+        return
     st.caption("По этим правилам FactScope подбирает продукты и определяет риски при публикации.")
     for rule in catalog["rules"]:
         panel = expandable_card(rule["name"], f"admin_rule_{rule['id']}")
@@ -200,14 +203,15 @@ def show_admin(page):
         exit_button.button("Выйти", on_click=_logout, key="admin_logout")
     if notice := st.session_state.pop("admin_notice", None):
         st.success(notice)
-    try:
-        if page == "admin-rules":
-            admin_api("session", token)
-            _rules()
-        else:
-            _show_list(page, token)
-    except AdminAccessRequired:
-        _logout()
-        st.rerun()
-    except DataUnavailable as exc:
-        st.error(str(exc))
+    with st.spinner("Загружаем данные кабинета…"):
+        try:
+            if page == "admin-rules":
+                admin_api("session", token)
+                _rules()
+            else:
+                _show_list(page, token)
+        except AdminAccessRequired:
+            _logout()
+            st.rerun()
+        except DataUnavailable as exc:
+            st.error(str(exc))

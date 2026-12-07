@@ -13,7 +13,11 @@ from ml.validator import CancellationTarget
 
 
 class ModelRateLimited(RuntimeError):
-    """The shared gateway is saturated; leave the queue pending until next pass."""
+    """The shared gateway is saturated; leave the queue pending."""
+
+    def __init__(self, message, *, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class ModelUnavailable(RuntimeError):
@@ -37,7 +41,7 @@ def _classify(text):
         raise  # Permanent input limitation; the extractor records an unverified candidate.
     except ClassificationError as exc:
         if isinstance(exc, GatewayError) and exc.status == 429:
-            raise ModelRateLimited("API модели вернул HTTP 429; обработка отложена до следующего прохода") from exc
+            raise ModelRateLimited("API модели вернул HTTP 429", retry_after=exc.retry_after) from exc
         if isinstance(exc, GatewayUnavailable) or isinstance(exc, GatewayError) and (
             exc.status in {401, 402, 403, 404, 408} or 500 <= exc.status < 600
         ):
@@ -115,8 +119,7 @@ def extract_registered(document, *, classify=_classify):
     return extract_candidate(document, registry=PostgresRegistry(), classify=classify)
 
 
-def registered_extractor_for_pass():
-    deferred = False
+def registered_extractor_for_pass(*, deferred=False):
 
     def classify_if_available(text):
         nonlocal deferred

@@ -7,6 +7,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import text
 
 from backend.database.events import notify
+from backend.repositories.documents import mark_processed, owns_claim
 from backend.repositories.registry import REGISTRY_WRITE_LOCK, engine
 from backend.repositories.risk_context import enrich_events
 from backend.rules import load_catalog
@@ -34,14 +35,16 @@ def _terms(program):
     return PROGRAM.dump_python(program, mode="json", exclude={"evidence"})
 
 
-def _record_amendment(raw_id, record, metadata):
+def _record_amendment(raw_id, record, metadata, run_id):
     from ml.support_program import assess_support_amendment
 
     targets = metadata.get("applies_to")
     if not isinstance(targets, list) or not targets or not all(isinstance(n, str) for n in targets):
         raise UnsupportedSupportProgram("В поправке не указан исходный приказ")
     with engine.begin() as conn:
-        for number in set(targets):
+        if not owns_claim(conn, raw_id, run_id):
+            return 0
+        for number in sorted(set(targets)):
             status, reason = assess_support_amendment(record, number)
             key = sha256(f"mos:grant:{number}".encode()).hexdigest()
             conn.exec_driver_sql("""
@@ -50,18 +53,20 @@ def _record_amendment(raw_id, record, metadata):
             if status == "requires_review":
                 conn.exec_driver_sql("UPDATE sector_programs SET reason=%s WHERE program_id=%s AND reason IS NULL",
                                      (reason, key))
-        conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_id,))
+        mark_processed(conn, raw_id)
+    return 1
 
 
-def record_program(raw_id, record):
+def record_program(raw_id, record, run_id):
     metadata = record.metadata.get("support_program")
     if isinstance(metadata, dict) and metadata.get("kind") == "amendment":
-        _record_amendment(raw_id, record, metadata)
-        return
+        return _record_amendment(raw_id, record, metadata, run_id)
     program = extract_support_program(record)
     key = sha256(program.program_id.encode()).hexdigest()
     title = f"Гранты Москвы на оборудование и развитие · приказ № {program.order_number}"
     with engine.begin() as conn:
+        if not owns_claim(conn, raw_id, run_id):
+            return 0
         previous = conn.exec_driver_sql(
             "SELECT program FROM sector_programs WHERE program_id=%s FOR UPDATE", (key,)
         ).scalar()
@@ -75,16 +80,9 @@ def record_program(raw_id, record):
             conn.exec_driver_sql("""
                 UPDATE sector_programs SET reason=%s WHERE program_id=%s
             """, ("Для одного приказа получены противоречивые условия. Требуется проверка редакции.", key))
-        conn.exec_driver_sql("UPDATE raw_records SET processed_at=now() WHERE id=%s", (raw_id,))
+        mark_processed(conn, raw_id)
 
-
-def hold_source(source_url, reason):
-    # A replaced document can withdraw an order or change its requirements.
-    # Until it can be verified, its previous cohort must disappear.
-    with engine.begin() as conn:
-        conn.exec_driver_sql("UPDATE sector_programs SET reason=%s WHERE source_url=%s AND reason IS NULL",
-                             (reason, str(source_url)))
-
+    return 1
 
 def _replace_matches(conn, key, program, at, registry_hash):
     conn.exec_driver_sql("DELETE FROM sector_matches WHERE program_id=%s", (key,))

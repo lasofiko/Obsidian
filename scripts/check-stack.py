@@ -1,14 +1,20 @@
 """Run acceptance checks only against fresh, uniquely named Compose projects."""
+from base64 import b64encode
 import json
 import os
 from pathlib import Path
+from secrets import token_urlsafe
+import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.error import URLError
-from urllib.request import build_opener, ProxyHandler
+from urllib.error import HTTPError, URLError
+from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 from uuid import uuid4
+
+from live_stack import save_database_backup
+from rehearse_restore import rehearse
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,6 +48,10 @@ def run_checks(mode, directory):
                TENDER_INPUT_DIR=str(directory), MSP_DATA_DIR=str(directory),
                FACTSCOPE_API_PORT="0", FACTSCOPE_UI_PORT="0")
     opener = build_opener(ProxyHandler({}))
+    second_api_key = token_urlsafe(32)
+    proxy_password = "ci-proxy-fixture"
+    # Bcrypt hash of the disposable test password above, never used by a deployed site.
+    proxy_password_hash = "$2y$05$Z6nq5RwGLYJrayzMyQblSOt1uDnfTzvRk4K2xyudELQXpZGhk3bY."
 
     def dc(*args, second=False, override=None, settings=None, capture=False, check=True):
         name = project + ("-second" if second else "")
@@ -54,7 +64,9 @@ def run_checks(mode, directory):
         project_env = dict(
             TENDER_INPUT_DIR=str(second_directory), MSP_DATA_DIR=str(second_directory),
             TENDER_PROTOCOLS_FILE="/app/tender-input/unavailable.json", POLL_INTERVAL_SECONDS="2",
-            FACTSCOPE_HTTP_PORT="0", FACTSCOPE_HTTPS_PORT="0",
+            POSTGRES_DB="factscope_stack_ci", FACTSCOPE_API_KEY=second_api_key,
+            FACTSCOPE_HTTP_PORT="0", FACTSCOPE_HTTPS_PORT="0", FACTSCOPE_LIVE_SITE_ADDRESS="localhost",
+            FACTSCOPE_UI_AUTH_HASH=proxy_password_hash,
         ) if second else {"FACTSCOPE_PG_VOLUME": volume}
         return subprocess.run(options + list(args), cwd=ROOT, env={**env, **project_env, **(settings or {})},
                               check=check, capture_output=capture, text=True)
@@ -62,8 +74,8 @@ def run_checks(mode, directory):
     def address(service, port, second=False):
         return "http://" + dc("port", service, str(port), second=second, capture=True).stdout.strip()
 
-    def get(url):
-        with opener.open(url, timeout=10) as response:
+    def get(url, headers=None):
+        with opener.open(Request(url, headers=headers or {}), timeout=10) as response:
             return json.load(response)
 
     def wait_for(check, message, timeout=30):
@@ -171,7 +183,19 @@ def run_checks(mode, directory):
             assert len(get(api + "/api/triggers")) == len(notifications) == 1
             assert len(get(api + "/api/trigger-catalog")["rules"]) == 74
             selection = get(api + "/api/selection")
+            assert get(api + "/api/stats")["visible_events"] == len(selection)
             assert len(selection) == 1 and selection[0]["event_id"] == events[0]["event_id"]
+        if os.getenv("FACTSCOPE_REHEARSE_RESTORE") == "1":
+            db_id = dc("ps", "-q", "db", capture=True).stdout.strip()
+
+            def backup_command(command, *, capture=False, **kwargs):
+                return subprocess.run(command, env=env, check=True, capture_output=capture, text=capture, **kwargs)
+
+            dump = save_database_backup(backup_command, db_id, project, env["POSTGRES_DB"], directory / "backups")
+            restored = rehearse(dump, "postgres:16-alpine", env=env)
+            assert restored["companies"] == get(api + "/api/stats")["companies"]
+            assert restored["raw_records"] >= 1 and restored["events"] == restored["triggers"] == 1
+            print(f"Изолированное восстановление PostgreSQL: {restored}", flush=True)
         # Exercise the actual container-to-container API URL used by Streamlit.
         dc("exec", "-T", "frontend", "python", "-c",
            "from frontend.data_provider import load_events; rows=load_events('api', {}); "
@@ -181,7 +205,17 @@ def run_checks(mode, directory):
             projects.append(True)
             dc("up", "--build", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources", second=True)
             second_api = address("api", 8000, True)
-            assert get(second_api + "/events") == []
+
+            def second_get(path):
+                return get(second_api + path, {"X-FactScope-Key": second_api_key})
+
+            try:
+                get(second_api + "/events")
+            except HTTPError as exc:
+                assert exc.code == 401
+            else:
+                raise AssertionError("Рабочий API ответил без ключа сервиса")
+            assert second_get("/events") == []
             assert address("frontend", 8501, True) != address("frontend", 8501)
             dc("exec", "-T", "sources", "python", "-c",
                "from pathlib import Path; assert not Path('/app/signal-input/ci-marker').exists()", second=True)
@@ -202,19 +236,19 @@ today = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y")
 ingest(RawDocument(document_id="ci-rad", text=RAD_TEXT.replace("04.12.2026", today),
                    source={"name": "РАД", "url": "https://tender.lot-online.ru/test"}))
 """, second=True)
-            card, = wait_for(lambda: get(second_api + "/events"), "Worker не опубликовал протокол РАД")
+            card, = wait_for(lambda: second_get("/events"), "Worker не опубликовал протокол РАД")
             assert card["inn"] == "7700000009"
             assert card["triggers"][0]["rule_id"] == "tender_winner_credit"
             recommendation, = wait_for(
-                lambda: get(second_api + "/api/recommendations")["items"],
+                lambda: second_get("/api/recommendations")["items"],
                 "Рекомендательная лента не получила опубликованное событие",
             )
             assert recommendation["id"] == card["event_id"] and recommendation["score"] > 0
-            detail = get(second_api + "/api/recommendations/" + recommendation["id"])
+            detail = second_get("/api/recommendations/" + recommendation["id"])
             assert detail["company"]["inn"] == "7700000009" and detail["events"][0]["evidence"]
-            failure_status = wait_for(lambda: get(second_api + "/api/pipeline/status").get("error"),
-                                      "Worker не записал ошибку недоступного источника")
-            assert "/app/tender-input/unavailable.json" in failure_status
+            wait_for(lambda: any(source["job_id"] == "tenders" and source["state"] == "failed"
+                                 for source in second_get("/api/pipeline/status")["sources"]),
+                     "Сборщик не записал ошибку недоступного источника")
             dc("exec", "-T", "frontend", "python", "-c", """
 import sys
 
@@ -244,8 +278,27 @@ assert any("Найти контакты" == button.label for button in recommend
             dc("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate",
                "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", second=True)
             dc("up", "-d", "--no-deps", "proxy", second=True)
-            proxy = address("proxy", 80, True)
-            wait_for(lambda: streamlit_health(proxy), "Caddy не передал ответ Streamlit")
+            proxy_port = dc("port", "proxy", "443", second=True, capture=True).stdout.strip().rsplit(":", 1)[1]
+            proxy_health = f"https://localhost:{proxy_port}/_stcore/health"
+
+            def proxy_ready():
+                root = dc("exec", "-T", "proxy", "cat", "/data/caddy/pki/authorities/local/root.crt",
+                          second=True, capture=True, check=False)
+                if root.returncode:
+                    return False
+                tls = ssl.create_default_context(cadata=root.stdout)
+                https = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
+                try:
+                    https.open(proxy_health, timeout=5).close()
+                except HTTPError as exc:
+                    assert exc.code == 401
+                else:
+                    raise AssertionError("Рабочий интерфейс ответил без аутентификации")
+                credentials = b64encode(f"factscope:{proxy_password}".encode()).decode("ascii")
+                with https.open(Request(proxy_health, headers={"Authorization": f"Basic {credentials}"}), timeout=5) as response:
+                    return response.read().strip() == b"ok"
+
+            wait_for(proxy_ready, "Caddy не передал ответ Streamlit по HTTPS")
 
             dc("restart", "db")
             dc("up", "-d", "--wait", "--wait-timeout", "150", "worker", "frontend", "sources")

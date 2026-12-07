@@ -9,6 +9,7 @@ from backend.models.contracts import RawDocument, Candidate
 from backend.processing import legacy_document, process_queue
 from backend.repositories.ml_registry import PostgresRegistry
 from backend.repositories.registry import engine, import_companies
+from backend.runtime import require_control_database, require_demo_mode
 from ml.extractor import extract_candidate
 from ml.news_parser import NewsResult
 from shared.contracts import Company, RawRecord
@@ -48,12 +49,10 @@ def load_archive(path):
 
 
 def import_demo(path):
-    companies, tender, expected, materials = load_archive(path)
+    require_demo_mode()
     with engine.connect() as conn:
-        if conn.scalar(text('SELECT current_database()')) != 'factscope_demo':
-            raise RuntimeError('Импорт разрешён только в отдельную БД factscope_demo')
-        if conn.scalar(text('SELECT EXISTS (SELECT FROM company_registry_snapshot)')):
-            raise RuntimeError('Нельзя импортировать демо в БД с полным снимком реестра')
+        require_control_database(conn)
+    companies, tender, expected, materials = load_archive(path)
     import_companies(companies, control_dataset=True)
 
     def no_model(_):

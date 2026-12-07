@@ -6,6 +6,7 @@ from shared.card_assistant import Explanation
 
 INN = "6163219921"
 EVENT_ID = "c" * 64
+QUOTE = "Решение подписал И. И. Иванов. <script>цитата</script>"
 KEY = f"rec_company_{INN}"
 TRIGGERS = ["tender_winner_credit", "store_opening", "secured_tender_win"]
 EVENT = {"event_type": "construction_tender_won", "description": "Результат из контрольного протокола",
@@ -55,7 +56,7 @@ class Api:
         if path == f"/api/recommendations/{EVENT_ID}":
             item = self.item
             proof = {"source_name": "ЕИС", "url": "https://example.test/protocol.pdf",
-                     "fragments": [{"quote": "<script>цитата</script>"}], "structured": {"winner_inn": INN}}
+                     "fragments": [{"quote": QUOTE}], "structured": {"winner_inn": INN}}
             return {"company": {"name": "Сокр. компания", "full_name": "Полное юридическое наименование"},
                     "has_risk": item["has_risk"], "hold": item["hold"],
                     "events": [{"event_id": EVENT_ID, "summary": item["summary"], "eligible": item["eligible"],
@@ -76,8 +77,15 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
     api = Api()
     page = setup(monkeypatch, api)
     assert not page.exception and any(title.value == "Рекомендации для вас" for title in page.title)
+    assert not {"Требуют проверки", "На проверке"}.intersection(page.pills(key="rec_view").options)
+    assert "Риски" in page.pills(key="rec_view").options
+    page.session_state["rec_view"] = "review"
+    page.run()
+    assert not page.exception and page.pills(key="rec_view").value == "recommended"
+    assert not any(params and params.get("view") == "review" for _, _, params, _, _ in api.calls)
     assert [m.value for m in page.metric] == ["1", "0", "0"]
     assert any(card.label.startswith("Компания из теста") for card in page.expander)
+    assert any('class="v5-card-title">Компания из теста<' in entry.value for entry in page.html)
     assert not any(path == f"/api/recommendations/{EVENT_ID}" for path, *_ in api.calls)
     page.button(key="rec_next").click().run()
     assert any(params and params.get("cursor") == "page2" for _, _, params, _, _ in api.calls)
@@ -91,6 +99,17 @@ def test_default_feed_selection_pagination_and_error(monkeypatch):
     api.failure = True
     page.run()
     assert page.error and not any("компаний нет" in item.value.lower() for item in page.info)
+
+
+def test_collapsed_card_uses_featured_or_selected_rule_title(monkeypatch):
+    api = Api()
+    other = {**EVENT["triggers"][0], "rule_id": TRIGGERS[2], "situation": "Обеспеченная победа"}
+    api.item = {**ITEM, "featured_rule": TRIGGERS[2], "active_rules": [TRIGGERS[0], TRIGGERS[2]],
+                "summary": {**EVENT, "triggers": [*EVENT["triggers"], other]}}
+    page = setup(monkeypatch, api)
+    assert not page.exception and any(card.label == "Компания из теста · Обеспеченная победа" for card in page.expander)
+    page.button(key=f"rec_pick_{TRIGGERS[0]}").click().run()
+    assert not page.exception and any(card.label == "Компания из теста · Победа в строительном тендере" for card in page.expander)
 
 
 def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
@@ -114,7 +133,7 @@ def test_expanded_card_quotes_copy_and_contextual_assistant(monkeypatch):
     assert any("Полное юридическое наименование" in c.value for c in page.text)
     assert any(c.value == "Событие подтверждено" for c in page.caption)
     assert any("1\u00a0250\u00a0000,50\u00a0₽" in c.value for c in page.text)
-    assert any("&lt;script&gt;цитата&lt;/script&gt;" in h.value for h in page.html)
+    assert any("Решение подписал И. И. Иванов. &lt;script&gt;цитата&lt;/script&gt;" in h.value for h in page.html)
     assert any("Структурированное доказательство" in c.value for c in page.caption)
     assert any(link.proto.url == "https://example.test/protocol.pdf" for link in page.get("link_button"))
     page.button(key=f"{KEY}_ai").click().run()

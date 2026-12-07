@@ -53,6 +53,9 @@ def deploy(release):
         current = root / "current"
         if current.exists() and not current.is_symlink():
             raise ValueError("Production current path must be a symlink")
+        previous = current.resolve(strict=True) if current.is_symlink() else None
+        if previous and (previous.parent != release.parent or not re.fullmatch(r"[a-f0-9]{40}", previous.name)):
+            raise ValueError("Invalid previous release directory")
         backups = root / "backups"
         backups.mkdir(mode=0o700, exist_ok=True)
         release_backups = release / "backups"
@@ -63,10 +66,13 @@ def deploy(release):
         env = os.environ.copy()
         env.update(COMPOSE_PROJECT_NAME=target["project"], POSTGRES_DB=target["database"],
                    TENDER_INPUT_DIR=target["tender_input_dir"], MSP_DATA_DIR=target["msp_data_dir"],
-                   FACTSCOPE_SITE_ADDRESS="factscope.ru", FACTSCOPE_DEMO_DATA="0")
+                   FACTSCOPE_DEMO_DATA="0")
         command = [sys.executable, str(release / "scripts/live_stack.py"),
                    "--env-file", target["env_file"], "--project", target["project"],
-                   "--database", target["database"], "--volume", target["volume"]]
+                   "--database", target["database"], "--volume", target["volume"],
+                   "--release", release.name]
+        if previous:
+            command.extend(("--previous-release", str(previous)))
         if target["proxy"]:
             command.append("--proxy")
         subprocess.run(command, cwd=release, env=env, check=True)

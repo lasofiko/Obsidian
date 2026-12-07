@@ -55,7 +55,7 @@ def _answer_sources(records, overview):
     return list(documents.values())
 
 
-def _records(context, token):
+def _records(context, token, *, factual_event):
     # Import the workspace presentation rules here because its entry points also open the chat.
     from frontend.recommendation_feed import STAGES, _applicable_products
     from frontend.studio import BADGES, label
@@ -83,14 +83,15 @@ def _records(context, token):
             active = has_evidence and row.get("eligible") and not hold
             products = _applicable_products(summary.get("triggers", []), row["active_products"],
                                             row.get("active_rules")) if active else []
-        elif status == "ok" and evidence and not hold:
+        elif factual_event and status == "ok" and evidence:
             products = [
                 item for trigger in summary.get("triggers", []) if trigger.get("type") == "product"
                 for item in (trigger, *trigger.get("additional", []))
             ]
         else:
             products = []
-        product_names = sorted({item["product"] for item in products if item.get("product") and not item.get("blocked")})
+        product_names = sorted({item["product"] for item in products
+                                if item.get("product") and (factual_event or not item.get("blocked"))})
         sources = _document_sources(evidence)
         datestring = row.get("event_date") or summary.get("event_date")
         region = row.get("region") or summary.get("region") or context.get("region")
@@ -130,10 +131,12 @@ def make_data_reply(question, context, *, token=None, previous=None):
     if any(value != context_inn for value in INN.findall(query)):
         return {"text": "Откройте карточку компании с этим ИНН, чтобы построить отчёт по её данным."}
 
-    records, scope, overview = _records(context, token)
+    factual_event = bool(context.get("event_id") and not context.get("recommendation_id"))
+    product_column = "Продукт по правилу" if factual_event else "Банковский продукт"
+    records, scope, overview = _records(context, token, factual_event=factual_event)
     if not records:
         return {"text": "Сейчас нет активных коммерческих рекомендаций. В разделе «Лента» можно посмотреть "
-                        "все собранные события, включая риски и события на проверке." if overview else
+                        "опубликованные события, в том числе риск-сигналы." if overview else
                         "В открытой карточке пока нет событий для сравнения."}
     if kind == "chart":
         group = group or "Тип события"
@@ -150,14 +153,16 @@ def make_data_reply(question, context, *, token=None, previous=None):
             return {"text": f"В загруженных записях нет данных для группировки «{group.lower()}»."}
         unit = "Компаний" if overview else "Событий"
         ordered = sorted(counts, key=None if group == "Месяц" else lambda name: (-counts[name], name))
-        rows = [{group: name, unit: counts[name]} for name in ordered]
+        display_group = product_column if group == "Банковский продукт" else group
+        rows = [{display_group: name, unit: counts[name]} for name in ordered]
         text = scope
         if len(included) < len(records):
             text += f" В расчёте {len(included)} из {len(records)} записей."
         if group == "Банковский продукт":
             text += " Одна запись может относиться к нескольким банковским продуктам."
         return {"text": text, "sources": _answer_sources(included, overview), "artifact": {
-            "kind": kind, "title": f"Распределение · {group.lower()}", "rows": rows, "group": group, "unit": unit,
+            "kind": kind, "title": f"Распределение · {display_group.lower()}", "rows": rows,
+            "group": display_group, "unit": unit,
         }}
 
     if overview:
@@ -169,7 +174,7 @@ def make_data_reply(question, context, *, token=None, previous=None):
     for record in records:
         row = {name: record[name] for name in columns}
         if "Банковский продукт" in row:
-            row["Банковский продукт"] = ", ".join(row["Банковский продукт"]) or None
+            row[product_column] = ", ".join(row.pop("Банковский продукт")) or None
         rows.append(row)
     return {"text": scope, "sources": _answer_sources(records, overview), "artifact": {
         "kind": kind, "title": "Компании из рекомендованной подборки" if overview else "События открытой карточки",
@@ -219,6 +224,8 @@ def render_data_artifact(artifact, *, key):
              .configure_axis(labelColor=foreground, titleColor=foreground, gridColor=line,
                              domainColor=line, tickColor=line, labelFontSize=12)
              .configure_view(stroke=None))
-    st.altair_chart(chart, theme=None, width="stretch", key=key)
+    largest = max(artifact["rows"], key=lambda row: row[unit])
+    st.altair_chart(chart, theme=None, width="stretch", key=key,
+                    alt=f"{artifact['title']}. Наибольшее значение — {largest[group]} ({largest[unit]}).")
     with st.expander("Данные диаграммы"):
         _render_table("Значения на диаграмме", artifact["rows"])

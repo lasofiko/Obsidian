@@ -73,7 +73,7 @@ class GosplanTest(unittest.TestCase):
             self.assertEqual(older, original)
             self.assertEqual(newer.revision, "2")
             self.assertNotEqual(newer.raw_document.document_id, original.raw_document.document_id)
-            persisted = next(cache.glob("*/*.json"))
+            persisted = cache / "5260200603" / f"{NUMBER}.json"
             self.assertEqual(len(json.loads(persisted.read_bytes())["records"]), 2)
 
     def test_cancellation_has_own_identity_without_inferred_winner_or_event_date(self):
@@ -223,7 +223,8 @@ def test_rad_attachment_limit_keeps_completed_purchase_and_resumes_after_retry(t
     pause_file.write_text(json.dumps(pause))
     deferred["deferred"]["retry_at"] = pause["retry_at"]
     purchase_file.write_text(json.dumps(deferred))
-    cached, resumed = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    latest = {record.purchase_number: record for record in collect_protocol_records(since=SINCE, cache_dir=tmp_path)}
+    cached, resumed = latest[completed["purchase_number"]], latest[NUMBER]
     assert cached == saved and resumed.representation == "docx"
     assert str(resumed.raw_document.source.url) == attachment
 
@@ -343,3 +344,261 @@ def test_manifest_reuses_hashed_original_without_network(tmp_path, monkeypatch):
     original.write_bytes(payload + b"corrupt")
     with pytest.raises(OSError, match="SHA-256"):
         list(collect_documents())
+
+
+def test_full_catalogue_pages_and_retries_budget_backlog_after_lookback(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from collectors import gosplan
+
+    monkeypatch.delenv("GOSPLAN_CUSTOMER", raising=False)
+    monkeypatch.delenv("GOSPLAN_CLASSIFIER", raising=False)
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    states = {
+        str(number): {**purchase(document(guid=str(number))), "purchase_number": str(number)}
+        for number in range(int(NUMBER), int(NUMBER) + 2)
+    }
+    details = []
+    queries = []
+    items = list(map(index_item, states.values()))
+
+    def get_json(url, *, cache_dir):
+        if "?" in url:
+            params = parse_qs(urlsplit(url).query)
+            queries.append(params)
+            start = int(params.get("skip", ["0"])[0])
+            return items[start:start + int(params["limit"][0])]
+        number = url.rsplit("/", 1)[-1]
+        details.append(number)
+        return states[number]
+
+    monkeypatch.setattr(gosplan, "_get_json", get_json)
+    first, = collect_protocol_records(since=SINCE, limit=1, detail_budget=1, cache_dir=tmp_path)
+    assert first.purchase_number == NUMBER
+    assert [query["skip"] for query in queries] == [["0"], ["1"], ["2"]]
+    assert all("customer" not in query and "classifier" not in query for query in queries)
+
+    items.clear()
+    second, = collect_protocol_records(since=SINCE + timedelta(days=8), limit=1, detail_budget=1, cache_dir=tmp_path)
+    assert second.purchase_number == str(int(NUMBER) + 1)
+    assert details == list(states)
+
+
+def test_scanned_manifest_original_is_preserved_and_never_queued(tmp_path, monkeypatch):
+    import hashlib
+
+    from pypdf import PdfWriter
+
+    from collectors import tenders
+
+    scan = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(scan)
+    payload = scan.getvalue()
+    url = "https://example.test/scan.pdf"
+    manifest = tmp_path / "source.json"
+    manifest.write_text(json.dumps([{"document_id": "scan-1", "source": {"name": "ЕТП", "url": url}}]))
+    monkeypatch.setenv("TENDER_PROTOCOLS_FILE", str(manifest))
+    monkeypatch.setenv("TENDER_SOURCE", "manifest")
+    monkeypatch.setenv("GOSPLAN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(tenders, "download", lambda _: payload)
+
+    for _ in range(2):
+        documents = collect_documents()
+        with pytest.raises(OSError, match="OCR"):
+            next(documents)
+
+    ocr_dir = tmp_path / "cache" / "ocr"
+    sha = hashlib.sha256(payload).hexdigest()
+    assert (ocr_dir / f"{sha}.pdf").read_bytes() == payload
+    context, = ocr_dir.glob("*.json")
+    assert json.loads(context.read_bytes()) == {"document_id": "scan-1", "source_url": url, "sha256": sha}
+
+
+def test_catalogue_resumes_at_page_limit_with_explicit_filters(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from collectors import gosplan
+
+    monkeypatch.setenv("GOSPLAN_CUSTOMER", "5260200603")
+    monkeypatch.setenv("GOSPLAN_CLASSIFIER", "42.11")
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    state = purchase(document())
+    queries = []
+
+    def get_json(url, *, cache_dir):
+        if "?" not in url:
+            return state
+        params = parse_qs(urlsplit(url).query)
+        queries.append(params)
+        return [] if params["skip"] == ["1"] else [index_item(state)]
+
+    monkeypatch.setattr(gosplan, "_get_json", get_json)
+    record, = collect_protocol_records(since=SINCE, limit=1, max_pages=1, cache_dir=tmp_path)
+    assert record.purchase_number == NUMBER
+    assert list(collect_protocol_records(since=SINCE + timedelta(days=1), limit=1, max_pages=1, cache_dir=tmp_path)) == []
+    assert [query["skip"] for query in queries] == [["0"], ["1"]]
+    assert queries[0]["updated_before"] == queries[1]["updated_before"]
+    for query in queries:
+        assert query["customer"] == ["5260200603"]
+        assert query["classifier"] == ["42.11"]
+        assert query["updated_after"] == [SINCE.isoformat()]
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("GOSPLAN_CUSTOMER", "../"),
+    ("GOSPLAN_CLASSIFIER", "42;43"),
+])
+def test_catalogue_rejects_malformed_filters_before_fetching(tmp_path, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    with patch("collectors.gosplan._get_json") as fetch:
+        with pytest.raises(ValueError, match=name):
+            list(collect_protocol_records(since=SINCE, cache_dir=tmp_path))
+    fetch.assert_not_called()
+
+
+def test_detail_failure_does_not_starve_next_purchase(tmp_path, monkeypatch):
+    from collectors import gosplan
+
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    bad = purchase(document())
+    good = {**purchase(document(guid="second")), "purchase_number": str(int(NUMBER) + 1)}
+    calls = []
+
+    def get_json(url, *, cache_dir):
+        if "?" in url:
+            return [index_item(bad), index_item(good)]
+        number = url.rsplit("/", 1)[-1]
+        calls.append(number)
+        if number == NUMBER:
+            raise OSError("timeout")
+        return good
+
+    monkeypatch.setattr(gosplan, "_get_json", get_json)
+    with pytest.raises(OSError, match="timeout"):
+        list(collect_protocol_records(since=SINCE, detail_budget=1, cache_dir=tmp_path))
+    record, = collect_protocol_records(since=SINCE, detail_budget=1, cache_dir=tmp_path)
+    assert record.purchase_number == good["purchase_number"]
+    assert calls == [NUMBER, good["purchase_number"]]
+
+
+def test_scanned_gosplan_attachment_is_archived_without_publishing_structured_fallback(tmp_path, monkeypatch):
+    import hashlib
+
+    from pypdf import PdfWriter
+
+    from collectors import gosplan
+
+    scan = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(scan)
+    payload = scan.getvalue()
+    notice = document(kind="purchaseNotice", urlVSRZ=f"{RAD}/app/OfferCard/page?OfferCard.offerUUID=demo")
+    final = document(attachments={"document": {"fileName": "итоги.pdf"}})
+    links = '<a value="итоги.pdf" href="/etp/downloadppf?uuid=file">Итоги</a>'.encode()
+
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    with patch("collectors.gosplan._get_json", side_effect=[[index_item(purchase(notice, final))], purchase(notice, final)]):
+        with patch("collectors.gosplan.download", side_effect=[links, payload]):
+            with pytest.raises(OSError, match="OCR"):
+                next(collect_protocol_records(since=SINCE, cache_dir=tmp_path))
+
+    sha = hashlib.sha256(payload).hexdigest()
+    ocr_dir = tmp_path / "ocr"
+    assert (ocr_dir / f"{sha}.pdf").read_bytes() == payload
+    context, = ocr_dir.glob("*.json")
+    assert json.loads(context.read_bytes()) == {
+        "document_id": "eis223:protocol-id:1",
+        "source_url": f"{RAD}/etp/downloadppf?uuid=file",
+        "sha256": sha,
+    }
+
+
+def test_production_uses_documented_header_on_catalogue_and_details_only(tmp_path, monkeypatch):
+    from collectors import gosplan, tenders
+
+    monkeypatch.setenv("GOSPLAN_ENVIRONMENT", "production")
+    monkeypatch.setenv("GOSPLAN_API_KEY", "synthetic-secret")
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    state = purchase(document())
+    requests = []
+
+    def fetch(request, **_):
+        requests.append(request)
+        if isinstance(request, str):
+            return BytesIO(b"public original")
+        payload = [index_item(state)] if "?" in request.full_url else state
+        return BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(tenders, "urlopen", fetch)
+    record, = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    assert record.purchase_number == NUMBER
+    assert tenders.download("https://tender.lot-online.ru/example", cache_dir=tmp_path) == b"public original"
+    catalogue, details, attachment = requests
+    for request in (catalogue, details):
+        assert request.full_url.startswith("https://v2.gosplan.info/fz223/purchases")
+        assert "synthetic-secret" not in request.full_url
+        assert request.unredirected_hdrs.get("Apikey") == "synthetic-secret"
+    assert attachment == "https://tender.lot-online.ru/example"
+
+
+@pytest.mark.parametrize(("environment", "key", "variable"), [
+    ("unknown", "", "GOSPLAN_ENVIRONMENT"),
+    ("production", "", "GOSPLAN_API_KEY"),
+])
+def test_collect_rejects_bad_api_mode_before_fetching(tmp_path, monkeypatch, environment, key, variable):
+    monkeypatch.setenv("GOSPLAN_ENVIRONMENT", environment)
+    monkeypatch.setenv("GOSPLAN_API_KEY", key)
+    with patch("collectors.gosplan._get_json") as fetch:
+        with pytest.raises(ValueError, match=variable):
+            list(collect_protocol_records(since=SINCE, cache_dir=tmp_path))
+    fetch.assert_not_called()
+
+
+def test_catalogue_collects_223_protocol_variants_from_eis_original(tmp_path, monkeypatch):
+    from collectors import gosplan
+
+    original = "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=7E242FBD883A4E038389081D0175454A"
+    final = document(
+        kind="purchaseProtocolSummingupZKESMBO",
+        typeName="Итоговый протокол",
+        attachments={"document": {"fileName": "итоги.docx", "url": original}},
+    )
+    state = purchase(final)
+    monkeypatch.setattr(gosplan, "sleep", lambda _: None)
+    with patch("collectors.gosplan._get_json", side_effect=[[index_item(state)], state]):
+        with patch("collectors.gosplan.download", return_value=b"docx") as download:
+            with patch("collectors.gosplan._docx_text", return_value="Оригинал итогового протокола"):
+                record, = collect_protocol_records(since=SINCE, cache_dir=tmp_path)
+    download.assert_called_once_with(original, cache_dir=tmp_path)
+    assert record.kind == "final"
+    assert record.representation == "docx"
+    assert str(record.raw_document.source.url) == original
+
+
+def test_official_attachment_filter_rejects_untrusted_paths_hosts_and_query():
+    from collectors.gosplan import _eis_attachment
+
+    endpoint = "zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html"
+    uid = "7E242FBD883A4E038389081D0175454A"
+    assert _eis_attachment(f"https://{endpoint}?uid={uid}") == f"https://{endpoint}?uid={uid}"
+    assert _eis_attachment(f"http://{endpoint}?uid={uid}") is None
+    assert _eis_attachment(f"https://{endpoint}?uid={uid}&redirect=https://example.test/") is None
+    assert _eis_attachment(f"https://zakupki.gov.ru@other.test/?uid={uid}") is None
+    assert _eis_attachment(f"https://zakupki.gov.ru/other?uid={uid}") is None
+
+
+def test_completed_catalogue_advances_next_scan_window(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from collectors import gosplan
+
+    queries = []
+    monkeypatch.setattr(gosplan, "_get_json",
+                        lambda url, **_: queries.append(parse_qs(urlsplit(url).query)) or [])
+    assert list(collect_protocol_records(since=SINCE, cache_dir=tmp_path)) == []
+    assert list(collect_protocol_records(since=SINCE, cache_dir=tmp_path)) == []
+    end = datetime.fromisoformat(queries[0]["updated_before"][0])
+    assert datetime.fromisoformat(queries[1]["updated_after"][0]) == end - timedelta(seconds=1)

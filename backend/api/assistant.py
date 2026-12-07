@@ -1,7 +1,8 @@
 """Read-only views for the FactScope assistant."""
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import TypeAdapter, ValidationError
 
+from backend.api.admin_reviews import require_operational_admin
 from backend.api.recommendations import optional_manager
 from backend.assistant_llm import IntentModel
 from backend.card_assistant import (
@@ -112,7 +113,10 @@ def explain_overview(focus, manager, question):
 
 
 @router.post("/explain", response_model=Explanation)
-def explain_card(request: AssistantRequest, response: Response, manager=Depends(optional_manager)):
+def explain_card(request: AssistantRequest, response: Response, manager=Depends(optional_manager),
+                 http_request: Request = None):
+    if request.kind == "candidate" and http_request is not None:
+        require_operational_admin(http_request, response, manager)
     response.headers["Cache-Control"] = "private, no-store" if manager else "no-store"
     fallback = intent(request.question)
     if request.kind == "overview" and fallback == "unknown" and "кого взять в работу" in request.question.casefold():

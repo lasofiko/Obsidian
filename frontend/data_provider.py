@@ -9,8 +9,8 @@ from urllib.parse import quote
 import requests
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, JsonValue, TypeAdapter
 
-from backend.models.contracts import Candidate
-from backend.models.event import Event, Source, SelectionEvent
+from backend.models.event import Event, SelectionEvent
+from backend.runtime import SERVICE_KEY_HEADER
 from shared.card_assistant import Explanation
 from shared.company_contacts import CompanyContacts
 from shared.contracts import Company, Inn, Text
@@ -35,12 +35,24 @@ class PipelineStatus(BaseModel):
     waiting_for_registry: bool = False
 
 
-class Diagnostic(BaseModel):
-    document_id: str
-    source: Source
-    candidate: Candidate
-    outcome: str
-    reference: str | None = None
+class SourceFreshness(BaseModel):
+    name: Text
+    state: Literal["starting", "current", "degraded"]
+    last_success_at: AwareDatetime | None
+
+
+class DataStatus(BaseModel):
+    state: Literal["starting", "updating", "current", "degraded"]
+    collected_documents: int = Field(ge=0)
+    processed_documents: int = Field(ge=0)
+    verified_events: int = Field(ge=0)
+    pending_documents: int = Field(ge=0)
+    last_run_finished_at: AwareDatetime | None
+    last_successful_run_at: AwareDatetime | None
+    sources: list[SourceFreshness] = Field(default_factory=list)
+
+
+DATA_STATUS = TypeAdapter(DataStatus)
 
 
 class ProgramEvidence(BaseModel):
@@ -95,10 +107,28 @@ SECTOR_COMPANIES = TypeAdapter(list[SectorCompany])
 NOTIFICATIONS = TypeAdapter(list[Notification])
 
 
+def _api_headers(token=None):
+    headers = {}
+    if key := os.getenv("FACTSCOPE_API_KEY"):
+        headers[SERVICE_KEY_HEADER] = key
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _api_get(url, **kwargs):
+    if headers := _api_headers():
+        response = requests.get(url, headers=headers, allow_redirects=False, **kwargs)
+        if response.status_code in (301, 302, 303, 307, 308):
+            raise requests.RequestException("Unexpected API redirect")
+        return response
+    return requests.get(url, **kwargs)
+
+
 def _load_collection(path, adapter, error, *, params=None, timeout=8):
     url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
     try:
-        response = requests.get(url + path, params=params, timeout=timeout)
+        response = _api_get(url + path, params=params, timeout=timeout)
         response.raise_for_status()
         return adapter.validate_python(response.json())
     except (requests.RequestException, ValueError) as exc:
@@ -123,32 +153,29 @@ def load_notifications(after):
                             params={"after": after}, timeout=4)
 
 
+def load_data_status() -> DataStatus:
+    return _load_collection("/api/data-status", DATA_STATUS,
+                            "Статус обновления недоступен. Повторите запрос.", timeout=4)
+
+
 def load_pipeline_status():
     try:
         url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
-        response = requests.get(url + "/api/pipeline/status", timeout=8)
+        response = _api_get(url + "/api/pipeline/status", timeout=8)
         response.raise_for_status()
         row = response.json()
-        return PipelineStatus.model_validate(row).model_dump() if row is not None else None
+        if row is None or isinstance(row, dict) and set(row) == {"queue", "sources"}:
+            return None
+        return PipelineStatus.model_validate(row).model_dump()
     except requests.Timeout as exc:
         raise DataUnavailable("Истекло время ожидания статуса обработки.") from exc
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось получить статус обработки.") from exc
 
 
-def load_candidates():
-    try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/candidates", timeout=8)
-        response.raise_for_status()
-        rows = response.json()
-        return [row.model_dump(mode="json") for row in TypeAdapter(list[Diagnostic]).validate_python(rows)]
-    except (requests.RequestException, ValueError) as exc:
-        raise DataUnavailable("Не удалось получить результаты проверки документов.") from exc
-
-
 def load_demo_materials():
     try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/materials", timeout=8)
+        response = _api_get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/materials", timeout=8)
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, list):
@@ -163,7 +190,7 @@ def load_demo_observations(filters=None, *, options=False):
         url = os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/demo/observations"
         if options:
             url += "/filters"
-        response = requests.get(url, params={k: v for k, v in (filters or {}).items() if v}, timeout=8)
+        response = _api_get(url, params={k: v for k, v in (filters or {}).items() if v}, timeout=8)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict if options else list):
@@ -211,7 +238,7 @@ def load_news_observations():
 
 def load_company(inn):
     try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + f"/api/companies/{inn}", timeout=8)
+        response = _api_get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + f"/api/companies/{quote(inn, safe='')}", timeout=8)
         if response.status_code == 404:
             return None
         response.raise_for_status()
@@ -223,7 +250,7 @@ def load_company(inn):
 def load_company_contacts(inn: str, website: str | None = None) -> CompanyContacts:
     base = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
     try:
-        response = requests.get(f"{base}/api/companies/{quote(inn, safe='')}/contacts",
+        response = _api_get(f"{base}/api/companies/{quote(inn, safe='')}/contacts",
                                 params={"website": website} if website else None, timeout=22)
         if response.status_code == 404:
             raise DataUnavailable("Компания с этим ИНН не найдена в реестре МСП.")
@@ -242,7 +269,7 @@ def load_company_contacts(inn: str, website: str | None = None) -> CompanyContac
 
 def load_companies(search):
     try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/companies",
+        response = _api_get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/companies",
                                 params={"search": search, "limit": 50}, timeout=8)
         response.raise_for_status()
         payload = response.json()
@@ -255,7 +282,7 @@ def load_companies(search):
 
 def load_filter_options():
     try:
-        response = requests.get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/selection/filters", timeout=8)
+        response = _api_get(os.getenv("API_URL", "http://localhost:8000").rstrip("/") + "/api/selection/filters", timeout=8)
         response.raise_for_status()
         options = response.json()
         if not isinstance(options, dict) or any(not isinstance(v, list) or any(not isinstance(x, str) for x in v) for v in options.values()):
@@ -268,11 +295,11 @@ def load_filter_options():
 def load_event(event_id):
     base = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
     try:
-        response = requests.get(f"{base}/api/events/{quote(event_id, safe='')}", timeout=8)
+        response = _api_get(f"{base}/api/events/{quote(event_id, safe='')}", timeout=8)
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        return Event.model_validate(response.json()).model_dump(mode="json")
+        return SelectionEvent.model_validate(response.json()).model_dump(mode="json")
     except (requests.RequestException, ValueError) as exc:
         raise DataUnavailable("Не удалось открыть карточку из уведомления.") from exc
 
@@ -295,9 +322,9 @@ def load_events(mode, filters=None):
     try:
         url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
         if filters is None:
-            response = requests.get(url + "/events", timeout=8)
+            response = _api_get(url + "/events", timeout=8)
         else:
-            response = requests.get(url + "/api/selection", params={k: v for k, v in filters.items() if v}, timeout=8)
+            response = _api_get(url + "/api/selection", params={k: v for k, v in filters.items() if v}, timeout=8)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, list):
@@ -327,7 +354,7 @@ def admin_api(path, token, *, params=None, payload=None):
     try:
         response = requests.request("POST" if payload is not None else "GET",
                                     url + "/api/admin/" + path, params=params, json=payload,
-                                    headers={"Authorization": f"Bearer {token}"},
+                                    headers=_api_headers(token),
                                     timeout=10, allow_redirects=False)
         if response.status_code in (401, 403):
             raise AdminAccessRequired("Введите действующий ключ администратора.")
@@ -345,9 +372,8 @@ def admin_api(path, token, *, params=None, payload=None):
 def recommendation_api(path, *, method="GET", params=None, payload=None, token=None):
     """Call FactScope, keeping manager credentials out of URLs and caches."""
     url = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        response = requests.request(method, url + path, params=params, json=payload, headers=headers,
+        response = requests.request(method, url + path, params=params, json=payload, headers=_api_headers(token),
                                     timeout=10, allow_redirects=False)
         if response.status_code == 401:
             raise ManagerAccessRequired("Ключ менеджера недействителен или доступ отозван.")
