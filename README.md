@@ -94,6 +94,8 @@ docker compose up -d --build --wait
 
 Для обычного перезапуска созданных приложений используйте `make restart`. После изменения образа, схемы или настроек выполните `make up`.
 
+Параметры локального стенда задаются в `.env` по образцу `.env.example`. `FACTSCOPE_API_PORT` и `FACTSCOPE_UI_PORT` задают порты на хосте, `TENDER_SOURCE` выбирает источник закупок, а `MSP_DATA_DIR` указывает каталог снимка реестра. Для внешней модели задайте `DEEPSEEK_API_KEY` и `DEEPSEEK_MODEL` или используйте `LLM_BASE_URL`, `LLM_MODEL` и `LLM_API_KEY` для совместимого шлюза. [Параметры источников и модели](docs/operations.md#настройки-источников-и-модели)
+
 На новом стенде для проверки компаний понадобится снимок ФНС. Пока он не загружен, документы ждут в очереди. Если у команды уже развёрнут `factscope-live` с заполненной базой и настроен `.env.live`, для обновления используйте `make live`. [Первая загрузка реестра](#загрузка-полного-реестра-мсп-и-сбор-закупок) · [Обновление существующего live-стенда](docs/live-start.md)
 
 ## Архитектура
@@ -127,6 +129,21 @@ docker compose up -d --build --wait
 
 </details>
 
+### Стек и структура
+
+| Каталог | Назначение |
+| --- | --- |
+| `collectors/`, `ml/` | Сбор документов, извлечение событий и проверка доказательств |
+| `backend/`, `shared/`, `configs/` | FastAPI, worker с APScheduler, контракты и правила |
+| `frontend/` | Кабинет Streamlit, запросы к FastAPI и графики Altair |
+| `migrations/` | История схемы PostgreSQL в Alembic |
+| `tests/`, `data/evaluation/` | Автоматические тесты и контрольные наборы |
+| `deploy/`, `.github/workflows/` | Compose, Caddy и CI/CD |
+
+### CI/CD
+
+Workflow Compose проверяет синтаксис, конфигурации Compose и изолированный стенд на Linux x86_64 и ARM64. После успешных проверок push в `main` запускает деплой live или demo в зависимости от `DEPLOY_TARGET`. Настройки подключения хранятся в GitHub Variables и Secrets. [Workflow](.github/workflows/compose.yml) · [Настройки окружения](.env.example)
+
 ## Проверка и данные
 
 ### Качество публикации сигналов
@@ -142,17 +159,6 @@ docker compose up -d --build --wait
 ### FactScope AI и DeepSeek
 
 FactScope AI объясняет карточки по сохранённым данным и показывает ссылки на доказательства. Опциональный DeepSeek помогает распознать нестандартный вопрос или выбрать главное из проверенного ответа. [Контракт помощника и настройки](docs/recommendations.md#контракт-factscope-ai)
-
-<details>
-<summary>Замеры раннего прототипа DeepSeek</summary>
-
-В отдельном прогоне на двух карточках и двух вопросах ранний прототип обработал 50 запросов. Медиана времени ответа составила 1,00 с, 95-й перцентиль — 1,31 с. Замеры относятся к версии с генерацией пояснения.
-
-<p align="center">
-  <img src="docs/readme/assistant-benchmark.jpg" width="880" alt="Результаты 50 запросов к DeepSeek в раннем прототипе">
-</p>
-
-</details>
 
 ### Обработка реального протокола
 
@@ -212,4 +218,4 @@ MSP_DB_PATH=/путь/msp.sqlite3 python -m ml.evaluate --case DEV-01 --pdf /п�
 | Юля | [Источники и реестр МСП](collectors/) |
 | Анджелла | [Правила](configs/triggers.yaml), [интерфейс](frontend/) и [контрольные примеры](data/evaluation/) |
 
-[Эксплуатация и диагностика](docs/operations.md) · [Развёртывание демостенда](docs/deploy-demo.md) · [Правила работы команды](AGENTS.md)
+[Эксплуатация и диагностика](docs/operations.md) · [Развёртывание демостенда](docs/deploy-demo.md)

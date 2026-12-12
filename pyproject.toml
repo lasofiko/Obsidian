@@ -18,7 +18,7 @@ dependencies = [
     "Alembic>=1.13,<2",
     "SQLAlchemy>=2,<3",
     "APScheduler>=3.10,<4",
-    "plotly>=5,<7",
+    "altair>=4,<7",
     "pandas",
 ]
 

@@ -27,3 +27,12 @@ backups/
 *.dump
 .cache/
 tender-cache/
+
+*.sqlite*
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.bak
+secrets.toml
+/generated_images/

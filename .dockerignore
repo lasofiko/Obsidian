@@ -31,6 +31,10 @@
 **/*.pem
 **/*.key
 **/*.sqlite*
+**/*.db
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
 **/*.log
 **/.DS_Store
 **/.venv/
